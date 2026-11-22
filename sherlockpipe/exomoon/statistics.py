@@ -326,6 +326,12 @@ class SearchStatistics:
             time, flux, flux_err = self.detrend(time, flux, flux_err)
         self.red_noise_measured = self.measure_red_noise(time, flux, window.half_moon_max_orbit_transit_duration,
                                                          window.moon_transit_duration, flux_err)
+        if getattr(self, "keep_report_data", False):
+            # The data and scales of the measurement, for the red-noise figure of the vetting report.
+            self.report_red_noise = {"time": np.asarray(time), "flux": np.asarray(flux),
+                                     "flux_err": None if flux_err is None else np.asarray(flux_err),
+                                     "exclusion": float(window.half_moon_max_orbit_transit_duration),
+                                     "bin_width": float(window.moon_transit_duration)}
         if self.red_noise_measured is None:
             self.red_noise_factor = 1.0
             logging.warning("Red-noise factor not measured: too little data away from the transits; the SNR "

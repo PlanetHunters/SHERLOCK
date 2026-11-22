@@ -399,6 +399,9 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         result_flux = flux.copy()
         result_flux_err = flux_err.copy() if flux_err is not None else None
         rejected_t0s = []
+        # The epoch data of the vetting report, built here and assigned at the end, never appended to a
+        # list that a copy of this object shares.
+        report_epochs = [] if getattr(self, "keep_report_data", False) else None
         for t0, centre, t0_prior_sigma in zip(self.bary_t0s, *priors):
             window = np.abs(time - t0) < duration_window
             indexes = np.flatnonzero(window)
@@ -407,6 +410,10 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
                                                             duration_window)
             best_t0 = best_theta[0]
             self.ttvs.append(best_t0 - t0)
+            if report_epochs is not None:
+                report_epochs.append({"t0": float(t0), "best_t0": float(best_t0), "time": np.array(time[window]),
+                                      "flux": np.array(flux[window]), "model": np.array(best_model, dtype=float),
+                                      "status": status})
             # C4: a fit that did not converge, or whose t0 stopped at its bound, subtracts the planet
             # at the wrong time, so the epoch is dropped. An rp at its bound is only flagged: it
             # means extra depth, such as a moon inside the transit, which the bound keeps out of
@@ -442,6 +449,8 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
                 result_flux = result_flux[keep]
                 if result_flux_err is not None:
                     result_flux_err = result_flux_err[keep]
+        if report_epochs is not None:
+            self.report_planet_epochs = report_epochs
         self.drop_rejected_epochs(rejected_t0s)
         result_time = self.move_to_barycentre_frame(result_time)
         if mode == 'subtract':
@@ -576,6 +585,10 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         self.planet_impact_param = float(theta[2])
         self.planet_a_over_rstar = float(fold_a)
         self.planet_rp_over_rstar = float(theta[3])
+        if getattr(self, "keep_report_data", False):
+            self.report_fold = {"fold": fold, "start_params": copy.copy(start_params),
+                                "params_best": copy.copy(params_best), "guess": [float(v) for v in guess],
+                                "theta": [float(v) for v in theta]}
         if plot:
             self.plot_fold_fit(fold, start_params, params_best, guess, theta)
 
@@ -838,6 +851,8 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         periods = 1 / freqs
         best_idx = np.argmax(power)
         logging.info("TTV periodogram: best P=%.4f d, power=%.4f", periods[best_idx], power[best_idx])
+        if getattr(self, "keep_report_data", False):
+            self.report_ttv_periodogram = (np.asarray(periods), np.asarray(power))
         self.plot_ttv_periodogram(periods, power)
 
     def is_skip_t0(self, time):

@@ -28,6 +28,23 @@ from sherlockpipe.exomoon.tides import TIDAL_SURVIVAL_AGE_GYR, TIDAL_SURVIVAL_K2
 _WORKER_SEARCH = None
 
 
+class WarningCollector(logging.Handler):
+    """Keep the warnings logged during a run for the vetting report (at most MAX_MESSAGES)."""
+
+    MAX_MESSAGES = 200
+
+    def __init__(self):
+        super().__init__(level=logging.WARNING)
+        self.messages = []
+
+    def emit(self, record):
+        try:
+            if len(self.messages) < self.MAX_MESSAGES:
+                self.messages.append(record.getMessage())
+        except Exception:
+            pass
+
+
 def _set_worker_search(emls):
     """Pool initializer: keep the searching EMLS object in the worker process."""
     global _WORKER_SEARCH
@@ -368,6 +385,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.epochs_flagged_rms = []
         self.epochs_flagged_rp = []
         self.epochs_dropped_coverage = []
+        # Vetting report (see `sherlockpipe.exomoon.report`): the input epochs, and whether the stages keep the
+        # data of their figures for it. Keeping them never changes a computed value.
+        self.input_t0s = [float(t0) for t0 in t0s]
+        self.keep_report_data = False
+        self.report_path = None
         self.bary_t0s = []
         for i, bary_t0 in enumerate(t0s):
             mask = np.abs(time - bary_t0) < self.planet_duration * 2
@@ -513,6 +535,13 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             if len(model) == 0:
                 continue
             label = "Selected hypothesis" if rank == 1 else f"SNR peak {rank}"
+            if getattr(self, "keep_report_data", False):
+                stacks = getattr(self, "report_stacks", None) or []
+                self.report_stacks = stacks + [{"rank": rank, "period": float(period), "alpha": float(alpha),
+                                                "snr": float(snr), "radius": float(radius),
+                                                "it_time": np.asarray(it_time), "it_flux": np.asarray(it_flux),
+                                                "oot_time": np.asarray(oot_time), "oot_flux": np.asarray(oot_flux),
+                                                "model": np.asarray(model)}]
             exomoon_plots.hypothesis_figure(
                 os.path.join(self.object_dir, f"hypothesis_{rank}.png"),
                 exomoon_plots.hypothesis_heading(label, period, alpha, snr, radius, np.mean(oot_flux) - np.mean(it_flux)),
@@ -544,6 +573,9 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         epoch_dir = os.path.join(self.object_dir, "epochs")
         os.makedirs(epoch_dir, exist_ok=True)
         moon_flux = np.ones(len(self.time))
+        if getattr(self, "keep_report_data", False):
+            self.report_moon = {"shown_flux": np.array(shown_flux, dtype=float), "radius": float(radius),
+                                "moon_params": copy.copy(moon_params), "planet_fit": planet_fit}
         # The window shows the moon orbit and at least the planet transit with as much baseline on
         # each side; a narrow moon orbit window can hold fewer points than the search minimum.
         half_window = max(half_orbit, 1.5 * self.planet_duration)
@@ -749,7 +781,60 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             self.time = self.injected_time
             self.flux_err = self.injected_flux_err
 
-    def run(self, plot=False, inject_params=None, null_snrs=None):
+    # Report attributes that each run sets again (see `run`).
+    REPORT_ATTRIBUTES = ("report_fold", "report_planet_epochs", "report_moon", "report_stacks", "report_state",
+                         "report_input_curve", "report_warnings", "report_red_noise", "report_ttv_periodogram")
+
+    def run(self, plot=False, inject_params=None, null_snrs=None, report=None):
+        """Run the full exomoon search over the parameter grid, then write the vetting report.
+
+        The search is `search_run`; the parameters are the same, plus report.
+
+        report : bool or None, optional
+            Write the vetting report ``emls_report.pdf`` into object_dir at the end (see
+            `sherlockpipe.exomoon.report`). Default None: with the figures, that is when plot is True.
+            The report is an output only: the stages keep references to the data of their figures, no
+            computed value changes, and a failure inside the report is logged and never stops the run.
+        """
+        report = bool(plot) if report is None else bool(report)
+        for name in ExoMoonLeastSquares.REPORT_ATTRIBUTES:
+            setattr(self, name, None)
+        self.report_path = None
+        self.keep_report_data = report
+        collector = WarningCollector() if report else None
+        if collector is not None:
+            logging.getLogger().addHandler(collector)
+        try:
+            self.search_run(plot=plot, inject_params=inject_params, null_snrs=null_snrs)
+        finally:
+            if collector is not None:
+                logging.getLogger().removeHandler(collector)
+            self.keep_report_data = False
+        if report:
+            self.report_warnings = collector.messages
+            self.report_path = self.write_report()
+
+    def write_report(self, path=None):
+        """Write the vetting report and never raise: a problem in the report must not stop a search.
+
+        report.py is imported here, inside the guard, so even an import error is only logged.
+
+        Returns
+        -------
+        str or None
+            The path of the PDF, or None when it could not be written.
+        """
+        try:
+            from sherlockpipe.exomoon.report import write_report
+            return write_report(self, path)
+        except (Exception, SystemExit):  # some libraries exit instead of raising; KeyboardInterrupt goes through
+            try:
+                logging.exception("The EMLS report could not be written")
+            except Exception:
+                pass
+            return None
+
+    def search_run(self, plot=False, inject_params=None, null_snrs=None):
         """Run the full exomoon search over the parameter grid.
 
         Parameters
@@ -810,6 +895,9 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                          inject_params['moon_period'], inject_params['moon_radius'], inject_params['initial_alpha'])
             self.inject_flux_time = self.time.copy()
         before_planet_fit = copy.copy(self)
+        if self.keep_report_data:
+            # The whole input curve, for the data gaps and flux steps of the report.
+            self.report_input_curve = (np.array(before_trim.time, dtype=float), np.array(before_trim.flux, dtype=float))
         self.time, self.flux, self.flux_err = self.subtract_planet_transit(self.time, self.flux, self.flux_err, mode=self.subtract_mode, plot=plot)
         self.build_search_templates()
         self.check_model_validity()
@@ -1100,3 +1188,12 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                                inj_t0s if has_injected else None, inject_params)
         except Exception as e:
             logging.warning("Could not write the EMLS figures: %s", e)
+        if self.keep_report_data:
+            self.report_state = {"period_grid": np.asarray(period_grid), "alpha_grid": np.asarray(alpha_grid),
+                                 "snr_matrix": snr_matrix, "snr_spectrum": np.asarray(snr_spectrum, dtype=float),
+                                 "best_period": float(best_snr_period), "best_alpha": float(best_snr_alpha),
+                                 "best_snr": float(selected_snr), "frame_t0s": list(frame_t0s),
+                                 "half_moon_duration": float(half_moon_dur),
+                                 "half_orbit_duration": float(half_orbit_dur_rec),
+                                 "half_max_orbit_duration": float(half_orbit_dur_max),
+                                 "injected": inject_params}
