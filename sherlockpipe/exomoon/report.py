@@ -919,8 +919,9 @@ def epoch_rows(emls, derived):
 
 def _t0_lines(ax, row, scale):
     """Nominal (linear ephemeris) and fitted T0 of an epoch, x relative to the nominal T0 times scale."""
-    ax.axvline(0, color=REFERENCE_COLOR, linestyle=':', linewidth=0.9)
-    ax.axvline((row["best_t0"] - row["t0"]) * scale, color=PLANET_COLOR, linestyle='-.', linewidth=0.9)
+    ax.axvline(0, color='black', linestyle=':', linewidth=1.5, zorder=5, label="nominal T0 (linear ephemeris)")
+    ax.axvline((row["best_t0"] - row["t0"]) * scale, color=PLANET_COLOR, linestyle='-.', linewidth=1.2, zorder=5,
+               label="fitted T0 of this transit")
 
 
 def _context(ax, row, emls, derived, scale):
@@ -1107,13 +1108,17 @@ def epoch_row_pages(emls, derived):
                 except Exception as error:
                     _note_axis(ax, f"panel failed: {error}")
                     rax.set_axis_off()
+                if r == 0 and column == 0 and ax.axison:
+                    handles = [h for h, label in zip(*ax.get_legend_handles_labels()) if "T0" in label]
+                    if handles:
+                        ax.legend(handles=handles, loc='lower left', fontsize=5.5, framealpha=0.9)
                 if r < len(chunk) - 1:
                     rax.set_xlabel("")
                 if row["reason"]:
                     for axis in (ax, rax):
                         if axis.axison:
                             axis.set_facecolor(REJECTED_FILL)
-        fig.text(0.05, 0.008, textwrap.fill("Dotted grey: nominal T0 (linear ephemeris); dash-dot green: fitted T0 "
+        fig.text(0.05, 0.008, textwrap.fill("Dotted black: nominal T0 (linear ephemeris); dash-dot green: fitted T0 "
                  "of the epoch; green band: planet transit (T14); dashed vermillion: selected moon mid-time; hatched: "
                  "data gap; thick grey: start/end of the data; pink background: epoch rejected by the planet stage. "
                  "Column (c) has the same residual as (b) by construction: data and model both add the planet part.",
@@ -1141,6 +1146,9 @@ def _epoch_planet_cell(ax, rax, row, emls, derived, half):
     _t0_lines(rax, row, 24)
     _data_model(ax, rax, hours, record["flux"], record["model"], _bins_for(hours, 0.5), PLANET_COLOR,
                 xlabel="h from nominal T0")
+    # Centred on the nominal T0, so the fitted T0 shows as a shift from the middle of the panel.
+    extent = max(np.nanmax(np.abs(hours)) if len(hours) else 1.0, abs(row["offset_minutes"]) / 60 * 1.2, 1e-3)
+    ax.set_xlim(-extent, extent)
     title = f"T0 {row['t0']:.3f}: {_offset_text(row)}"
     if row["reason"]:
         title += f"\nREJECTED: {row['reason']}"
