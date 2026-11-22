@@ -1,8 +1,10 @@
 """The joint fit of each moon hypothesis: the moon window with the planet depth, mid-time
 and shape corrections, on the stacked epochs.
 """
+import logging
 from numba import njit
 import numpy as np
+from scipy.optimize import linprog
 
 
 @njit(cache=True)
@@ -131,7 +133,7 @@ class JointPlanetFit:
         return columns
 
     @classmethod
-    def planet_fit(cls, flux, inside, planet_columns, epoch_depth=False, flux_err=None):
+    def planet_fit(cls, flux, inside, planet_columns, epoch_depth=False, flux_err=None, bounds=None):
         """Fit the moon window together with the planet corrections, on the stacked epochs.
 
         The stacked points are fitted with a constant, the moon window (1 inside, 0 outside), one
@@ -160,6 +162,9 @@ class JointPlanetFit:
         flux_err : numpy.ndarray, optional
             Flux errors. The fit is then weighted by their inverse variance, and the inflation
             compares with the weighted difference of means; equal errors give the unweighted fit.
+        bounds : dict, optional
+            Keep the depth and shape corrections physical (see `planet_correction_bounds` and
+            `solve_planet_normal`); default None, unconstrained.
 
         Returns
         -------
@@ -169,7 +174,7 @@ class JointPlanetFit:
             "t0_shifts": {epoch index: mid-time correction in days}; "epoch_depths": {epoch index:
             depth correction}, empty without epoch_depth, where "depth" is their mean; "inflation":
             the factor by which the planet terms widen the moon-depth uncertainty against the plain
-            difference of means.
+            difference of means; with bounds, "bounds_active": the constraints held at the bound.
         """
         flux = np.asarray(flux, dtype=float)
         n_points, n_inside = len(flux), int(np.sum(inside))
@@ -184,9 +189,8 @@ class JointPlanetFit:
         inside = np.ascontiguousarray(inside, dtype=np.bool_)
         normal, right = _planet_normal_equations(terms[0], inside, *terms[1:], np.ascontiguousarray(weights),
                                                  flux, n_columns)
-        solved = cls.solve_planet_normal(normal, right, names, n_columns,
-                                                         float(np.sum(weights[inside])),
-                                                         float(np.sum(weights[~inside])))
+        solved = cls.solve_planet_normal(normal, right, names, n_columns, float(np.sum(weights[inside])),
+                                         float(np.sum(weights[~inside])), bounds=bounds)
         if solved is None:
             return unchanged
         fit, planet_coefficients = solved
@@ -241,13 +245,28 @@ class JointPlanetFit:
         return names, n_columns, terms
 
     @classmethod
-    def solve_planet_normal(cls, normal, right, names, n_columns, inside_weight, outside_weight):
+    def solve_planet_normal(cls, normal, right, names, n_columns, inside_weight, outside_weight, bounds=None):
         """Solve the `planet_fit` normal equations; return (fit without "model", coefficients) or None.
 
         A term the stacked points cannot tell from the others (an epoch with only a few points,
         for example) is dropped rather than fitted; None when only the constant and the moon
         window are left. coefficients holds the planet term of every design column (zero for
         the constant, the window and the dropped terms).
+
+        With bounds (see `planet_correction_bounds`), the planet depth and shape corrections are
+        kept in the physical region of `planet_constraints`. The fit is the least-squares solution
+        first; only when it leaves the region is the constrained least squares solved, exactly
+        (`constrained_planet_solution`). The constant and the moon window are never constrained,
+        so the moon amplitude keeps its sign freedom, and it is still the weighted difference of
+        means of the corrected flux in and out of the window (the gradient in those two
+        coefficients stays zero at the constrained optimum).
+
+        The inflation is the moon-amplitude uncertainty over that of a plain difference of means.
+        Free, the planet terms widen it to sqrt((N^-1)_11). A correction held at a bound is not
+        free: with the active constraints A_W x = b_W treated as equalities, the covariance of the
+        coefficients is N^-1 - N^-1 A_W^T (A_W N^-1 A_W^T)^-1 A_W N^-1, so the inflation uses its
+        (1, 1) element. It is never below 1, since holding every planet term fixed leaves the
+        plain difference of means. "bounds_active" lists the constraints held at the bound.
         """
         keep = list(range(n_columns))
         if np.linalg.matrix_rank(normal) < n_columns:
@@ -262,15 +281,184 @@ class JointPlanetFit:
             normal, right = normal[np.ix_(keep, keep)], right[keep]
         normal_inverse = np.linalg.inv(normal)
         coefficients = normal_inverse @ right
+        moon_variance = normal_inverse[1, 1]
+        bounds_active = []
+        if bounds is not None:
+            labels, matrix, limits = cls.planet_constraints(names, bounds)
+            if len(labels) and np.any(matrix @ coefficients > limits):
+                coefficients, active = cls.constrained_planet_solution(normal_inverse, coefficients, matrix, limits)
+                if active:
+                    held = normal_inverse @ matrix[active].T
+                    moon_variance = moon_variance - held[1] @ np.linalg.solve(matrix[active] @ held, held[1])
+                    bounds_active = [labels[index] for index in active]
         planet_coefficients = np.zeros(n_columns)
         planet_coefficients[np.asarray(keep[2:], dtype=np.int64)] = coefficients[2:]
         fitted = dict(zip(names, coefficients[2:]))
-        inflation = float(np.sqrt(normal_inverse[1, 1] / (1 / inside_weight + 1 / outside_weight)))
+        inflation = float(np.sqrt(moon_variance / (1 / inside_weight + 1 / outside_weight)))
         shape = {name: float(fitted.pop(name)) for name in cls.PLANET_SHAPE_TERMS if name in fitted}
         epoch_depths = {name[1]: float(fitted.pop(name)) for name in list(fitted) if isinstance(name, tuple)}
         depth = float(np.mean(list(epoch_depths.values()))) if epoch_depths else float(fitted.pop("depth", 0.0))
-        return ({"depth": depth, "t0_shifts": {name: float(value) for name, value in fitted.items()},
-                 "epoch_depths": epoch_depths, "shape": shape, "inflation": inflation}, planet_coefficients)
+        fit = {"depth": depth, "t0_shifts": {name: float(value) for name, value in fitted.items()},
+               "epoch_depths": epoch_depths, "shape": shape, "inflation": inflation}
+        if bounds is not None:
+            fit["bounds_active"] = bounds_active
+        return fit, planet_coefficients
+
+    @classmethod
+    def planet_constraints(cls, names, bounds):
+        """Return (labels, A, b): the physical region A x <= b of the joint-fit coefficients x.
+
+        x holds the constant, the moon window and the planet terms in the order of names (the
+        layout `solve_planet_normal` solves). The coefficients are changes of the subtracted
+        planet: of its depth k^2 (per epoch or shared), of b^2 and of the quadratic limb darkening
+        u1, u2 (see `planet_shape_derivatives`). After the change:
+
+        - limb darkening in the physical region of the quadratic law, u1 >= 0, u1 + u2 <= 1 and
+          u1 + 2 u2 >= 0 (Kipping 2013, MNRAS 435, 2152: positive intensity everywhere on the
+          disk, decreasing towards the limb);
+        - 0 <= b^2 <= max_impact_squared (see `planet_correction_bounds`);
+        - every planet depth >= 0, no negative planet.
+
+        The mid-time shifts are not constrained. A constraint whose terms are not in the design
+        (shape fit off, or a dropped column) applies with that correction at zero; one with none
+        of its terms is left out.
+        """
+        n = len(names) + 2
+        position = {name: index + 2 for index, name in enumerate(names)}
+        u1, u2 = bounds["u1"], bounds["u2"]
+        rows = [("u1>=0", {"u1": -1.0}, u1),
+                ("u1+u2<=1", {"u1": 1.0, "u2": 1.0}, 1.0 - u1 - u2),
+                ("u1+2u2>=0", {"u1": -1.0, "u2": -2.0}, u1 + 2 * u2),
+                ("b2>=0", {"impact_squared": -1.0}, bounds["impact_squared"]),
+                ("b2<=%.4g" % bounds["max_impact_squared"], {"impact_squared": 1.0},
+                 bounds["max_impact_squared"] - bounds["impact_squared"])]
+        for name in names:
+            if name == "depth":
+                rows.append(("depth>=0", {name: -1.0}, bounds["depth"]))
+            elif isinstance(name, tuple) and name[0] == "depth":
+                rows.append(("depth>=0 (epoch %d)" % name[1], {name: -1.0}, bounds["depth"]))
+        labels, matrix, limits = [], [], []
+        for label, terms, limit in rows:
+            row = np.zeros(n)
+            for name, value in terms.items():
+                if name in position:
+                    row[position[name]] = value
+            if np.any(row != 0):
+                labels.append(label)
+                matrix.append(row)
+                limits.append(float(limit))
+        return labels, np.asarray(matrix, dtype=float).reshape(len(labels), n), np.asarray(limits, dtype=float)
+
+    @classmethod
+    def constrained_planet_solution(cls, normal_inverse, unconstrained, matrix, limits):
+        """Return (x, active): the exact minimum of the least squares subject to matrix x <= limits.
+
+        The objective is the chi-squared of the joint fit, 1/2 x^T N x - x^T r up to a constant,
+        whose unconstrained minimum is `unconstrained` = N^-1 r. It is strictly convex and the
+        region is a polyhedron, so the minimum is unique and a primal active-set method finds it
+        in a finite number of steps (Nocedal & Wright 2006, Algorithm 16.3). The minimum with a
+        working set W of constraints held as equalities is
+        x_W = x* - N^-1 A_W^T (A_W N^-1 A_W^T)^-1 (A_W x* - b_W), with multipliers
+        (A_W N^-1 A_W^T)^-1 (A_W x* - b_W); it stops when x_W is feasible and every multiplier
+        is non-negative (the KKT conditions). Every step is a small solve on the few constrained
+        terms with the inverse already computed, so there is no tolerance or iteration of the
+        solution itself, and it is deterministic. It starts from a feasible point: x* with every
+        correction at zero when the subtracted planet is physical, else the centre of the region
+        (`feasible_planet_start`). active lists the constraints held at the bound, in the order
+        they were added.
+        """
+        n_constraints = len(limits)
+        projected = normal_inverse @ matrix.T
+        reduced = matrix @ projected
+        start = cls.feasible_planet_start(unconstrained, matrix, limits)
+        if start is None:
+            logging.debug("The physical region of the planet corrections is empty for the kept columns; "
+                          "the joint fit is left unconstrained")
+            return unconstrained, []
+        point, working = start, []
+        scale = np.maximum(np.abs(limits), np.abs(matrix) @ np.abs(unconstrained)) + 1e-300
+        for _ in range(10 * n_constraints + 20):
+            if working:
+                multipliers = np.linalg.solve(reduced[np.ix_(working, working)],
+                                              matrix[working] @ unconstrained - limits[working])
+                target = unconstrained - projected[:, working] @ multipliers
+            else:
+                multipliers, target = np.zeros(0), unconstrained
+            step = target - point
+            change = matrix @ step
+            slack = np.maximum(limits - matrix @ point, 0.0)
+            fraction, blocking = 1.0, None
+            for index in range(n_constraints):
+                if index not in working and change[index] > 1e-14 * scale[index]:
+                    ratio = slack[index] / change[index]
+                    if ratio < fraction:
+                        fraction, blocking = ratio, index
+            if blocking is not None:
+                point = point + fraction * step
+                working.append(blocking)
+                continue
+            point = target
+            if len(working) == 0:
+                break
+            weakest = int(np.argmin(multipliers))
+            if multipliers[weakest] >= -1e-12 * np.max(np.abs(multipliers)):
+                break
+            del working[weakest]
+        else:
+            logging.warning("The constrained planet correction did not converge in %d steps; the last feasible "
+                            "point is kept", 10 * n_constraints + 20)
+        return point, working
+
+    @staticmethod
+    def feasible_planet_start(unconstrained, matrix, limits):
+        """Return a point that meets matrix x <= limits, or None when there is none.
+
+        It is the unconstrained solution with every constrained term at zero (the subtracted planet
+        unchanged) when that is feasible, which it is whenever the subtracted planet is physical.
+        Otherwise the constrained terms are set to the centre of the region (the most interior
+        point, a small linear programme), the others kept.
+        """
+        constrained = np.flatnonzero(np.any(matrix != 0, axis=0))
+        start = np.array(unconstrained, dtype=float)
+        start[constrained] = 0.0
+        if np.all(matrix @ start <= limits):
+            return start
+        sub = matrix[:, constrained]
+        norms = np.linalg.norm(sub, axis=1)
+        # maximise t subject to sub y + |row| t <= limits, 0 <= t <= 1.
+        result = linprog(np.r_[np.zeros(len(constrained)), -1.0], A_ub=np.column_stack((sub, norms)),
+                         b_ub=limits, bounds=[(None, None)] * len(constrained) + [(0.0, 1.0)], method="highs")
+        if not result.success:
+            return None
+        start[constrained] = result.x[:-1]
+        if not np.all(matrix @ start <= limits + 1e-12 * (1 + np.abs(limits))):
+            return None
+        return start
+
+    def planet_correction_bounds(self):
+        """Return the reference of the physical region of the planet corrections, or None when it is off.
+
+        {"u1", "u2": the limb darkening of the subtracted planet; "impact_squared": its b^2;
+        "max_impact_squared": the largest corrected b^2; "depth": its k^2}, all from
+        `null_planet_params`, the model the derivative columns are taken at.
+
+        The largest b^2 is (1 + k)^2, the last one with a transit, when the subtracted planet is
+        grazing (b > 1 - k), and (1 - k)^2 otherwise: the b^2 column is the first-order change of a
+        full transit, and a full transit becoming grazing loses its second and third contacts and
+        its flat bottom, a change of shape no linear term in b^2 follows. A grazing solution would
+        need the fold fit itself. No narrower range is imposed: within the full-transit regime the
+        b^2 derivative changes smoothly, and a correction beyond its first-order range is flagged
+        by planet_shape_correction_large (MAX_LINEAR_IMPACT_SQUARED_CORRECTION) instead.
+        """
+        if not getattr(self, "physical_planet_bounds", True):
+            return None
+        params = self.null_planet_params()
+        k = float(params.rp)
+        impact = float(self.impact_parameter(params.a, params.inc, params.ecc, params.w))
+        grazing = impact > 1 - k
+        return {"u1": float(params.u[0]), "u2": float(params.u[1]), "impact_squared": impact ** 2,
+                "max_impact_squared": (1 + k) ** 2 if grazing else (1 - k) ** 2, "depth": k ** 2,
+                "grazing": bool(grazing)}
 
     @classmethod
     def planet_correction(cls, fit, columns):

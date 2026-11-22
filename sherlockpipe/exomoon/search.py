@@ -52,8 +52,13 @@ def _set_worker_search(emls):
 
 
 def _worker_search(search_input):
-    """Score one hypothesis with the worker's EMLS object (see `ExoMoonLeastSquares.grid_search`)."""
-    return _WORKER_SEARCH.search(search_input)
+    """Score one hypothesis with the worker's EMLS object (see `ExoMoonLeastSquares.grid_search`).
+
+    The search scores come with the physical bounds its planet corrections were held at (see
+    `JointPlanetFit.solve_planet_normal`), which the workers cannot keep on the shared object.
+    """
+    scores = _WORKER_SEARCH.search(search_input)
+    return tuple(scores) + (tuple(getattr(_WORKER_SEARCH, "last_planet_bounds_active", ())),)
 
 
 class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanetFit, MoonStacking, SearchStatistics, MoonTemplates, Detrending, MoonInjection, NullDistribution):
@@ -75,7 +80,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                   ttv_prior_width="auto", planet_t0_err=None, planet_period_err=None, null_runs=0,
                   fap_threshold=0.01, null_seed=0, detrend_window=None, duration_from_fit=True,
                  detrend_mask='auto', fix_impact_param=False, retrograde=True, null_stop_fap=0.1,
-                 scramble_runs=0, scramble_trigger_fap=0.1, ttv_prior_from_data=True, moon_windows_follow_ttv=True):
+                 scramble_runs=0, scramble_trigger_fap=0.1, ttv_prior_from_data=True, moon_windows_follow_ttv=True,
+                 physical_planet_bounds=True):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -227,6 +233,12 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             (P, alpha) and a prograde one at (P, -alpha), so the phase grid already holds the
             retrograde moons; only their wider stable region needs the longer periods. False keeps
             the prograde limit.
+        physical_planet_bounds : bool, optional
+            True (default) keeps the planet depth and shape corrections fitted with every moon
+            hypothesis in the physical region (limb darkening of Kipping 2013, an impact parameter
+            with a transit, no negative depth; see `JointPlanetFit.planet_constraints`), in the
+            grid, the selection, the nulls and the injections alike. False leaves them unbounded,
+            only to reproduce the frozen paper version (tag emls-paper-v1).
         """
         self.object_dir = object_dir
         self.cpus = cpus
@@ -381,6 +393,14 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.planet_shape_impact = None
         self.fit_planet_shape = True
         self.planet_shape_corrections = None
+        # Physical region of the planet corrections (see `planet_correction_bounds`), set with the
+        # derivative columns; whether the best hypothesis holds a correction at its bound, and which.
+        self.physical_planet_bounds = bool(physical_planet_bounds)
+        self.planet_bounds = None
+        self.last_planet_bounds_active = ()
+        self.planet_shape_at_bound = None
+        self.planet_shape_bounds_active = None
+        self.planet_bounds_hypotheses = None
         self.epochs_dropped_fit = []
         self.epochs_flagged_rms = []
         self.epochs_flagged_rp = []
@@ -448,6 +468,9 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         """
         column = self.search_planet_depth_column()
         split = self.split_scenarios(search_input, self.time, self.flux, self.flux_err, self.bary_t0s, extra=column)
+        self.last_planet_bounds_active = ()
+        if split is not None and column is not None:
+            self.last_planet_bounds_active = tuple(split[9].get("bounds_active", ()))
         if split is None:
             no_data = np.array([])
             scores = (ExoMoonLeastSquares.MAX_RESIDUAL, ExoMoonLeastSquares.MAX_RESIDUAL, self.min_radius, np.nan)
@@ -775,6 +798,28 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             )
         return period_grid, alpha_grid, search_inputs, all_residuals
 
+    def log_planet_bounds(self, all_residuals):
+        """Log once per search how many grid hypotheses hold a planet correction at a physical bound.
+
+        Sets planet_bounds_hypotheses: {"hypotheses", "at_bound", "by_bound": {label: count}}, the
+        per-epoch depth bounds counted together; None with the bounds off.
+        """
+        if self.planet_bounds is None:
+            self.planet_bounds_hypotheses = None
+            return
+        counts, at_bound = {}, 0
+        for scores in all_residuals:
+            active = scores[5] if len(scores) > 5 else ()
+            if active:
+                at_bound += 1
+                for label in {"depth>=0" if label.startswith("depth>=0") else label for label in active}:
+                    counts[label] = counts.get(label, 0) + 1
+        self.planet_bounds_hypotheses = {"hypotheses": len(all_residuals), "at_bound": at_bound,
+                                         "by_bound": dict(sorted(counts.items()))}
+        logging.info("Planet corrections held at a physical bound in %d of %d hypotheses%s", at_bound,
+                     len(all_residuals), (": " + ", ".join(f"{label} {count}" for label, count in sorted(counts.items())))
+                     if counts else "")
+
     def take_injected_time(self):
         """After an injection that moved the planet (planet_ttv), use the shifted, sorted times."""
         if getattr(self, "injected_time", None) is not None:
@@ -915,6 +960,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         if unusable_template_count > 0:
             logging.warning("%d/%d scenarios had no usable template (depth 0 at observed times)",
                             unusable_template_count, len(all_residuals))
+        self.log_planet_bounds(all_residuals)
         best_residuals_per_scenarios = []
         best_residuals_spectra = []
         best_residuals_spectra_values = []
@@ -1006,6 +1052,12 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             values = [entry["depth_ppm"] for entry in self.planet_epoch_depths]
             logging.info("Planet depth fitted per epoch with the best moon: mean %+.0f ppm, scatter %.0f ppm over %d "
                          "epochs", np.mean(values), np.std(values), len(values))
+        if self.planet_bounds is not None and self.last_planet_fit is not None:
+            self.planet_shape_bounds_active = list(self.last_planet_fit.get("bounds_active", []))
+            self.planet_shape_at_bound = bool(self.planet_shape_bounds_active)
+            if self.planet_shape_at_bound:
+                logging.info("The best moon holds the planet corrections at the physical bound: %s",
+                             ", ".join(self.planet_shape_bounds_active))
         if self.last_planet_fit is not None and self.last_planet_fit.get("shape"):
             self.planet_shape_corrections = dict(self.last_planet_fit["shape"])
             if "impact_squared" in self.planet_shape_corrections and self.planet_shape_impact is not None:

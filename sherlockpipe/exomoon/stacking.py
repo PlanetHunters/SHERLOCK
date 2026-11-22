@@ -155,7 +155,8 @@ class MoonStacking:
             raw_flux = scenario_flux
             planet_fit = self.planet_fit(raw_flux, np.abs(scenario_time) <= half_window,
                                                         scenario_extra, epoch_depth=self.fit_planet_epoch_depth,
-                                                        flux_err=scenario_flux_err)
+                                                        flux_err=scenario_flux_err,
+                                                        bounds=getattr(self, "planet_bounds", None))
             scenario_flux = raw_flux - planet_fit["model"]
         # Clipped in units of each point's error, so points of a noisier cadence are not clipped
         # more often than the others; with equal errors it is the same clipping as on the flux.
@@ -170,7 +171,8 @@ class MoonStacking:
             raw_flux = raw_flux[~outliers_args].flatten()
             planet_fit = self.planet_fit(raw_flux, np.abs(scenario_time) <= half_window,
                                                         scenario_extra, epoch_depth=self.fit_planet_epoch_depth,
-                                                        flux_err=scenario_flux_err)
+                                                        flux_err=scenario_flux_err,
+                                                        bounds=getattr(self, "planet_bounds", None))
             scenario_flux = raw_flux - planet_fit["model"]
         #TODO check whether to use this mean or the real scenario_flux
         #scenario_flux = self.running_mean_equal_length(scenario_flux, len(scenario_flux) // 100)
@@ -285,7 +287,8 @@ class MoonStacking:
         inside_weight = float(np.sum(weights[inside_points]))
         n_columns = stack["n_columns"]
         solved = self.solve_planet_normal(normal, right, list(stack["names"]), n_columns,
-                                                         inside_weight, float(np.sum(weights)) - inside_weight)
+                                          inside_weight, float(np.sum(weights)) - inside_weight,
+                                          bounds=getattr(self, "planet_bounds", None))
         if solved is None:
             return unchanged
         fit, coefficients = solved

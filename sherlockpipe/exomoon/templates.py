@@ -68,6 +68,9 @@ class MoonTemplates:
         self.planet_depth_column = self.planet_depth_derivative(self.time)
         self.planet_t0_column, self.planet_epoch_index = self.planet_t0_derivative(self.time)
         self.planet_shape_columns = self.planet_shape_derivatives(self.time)
+        # The physical region the joint fit keeps the planet corrections in, at the model the columns are
+        # taken at (see `planet_correction_bounds`); None with physical_planet_bounds off.
+        self.planet_bounds = self.planet_correction_bounds()
 
     def moon_signal(self, time, moon_t0s, radius):
         """Return the flux of a moon of the given radius transiting at moon_t0s, with the fitted geometry."""

@@ -720,6 +720,9 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
         "planet_t0_shifts": emls.planet_t0_shifts, "planet_epoch_depths": emls.planet_epoch_depths,
         "epoch_depth_comparison": getattr(emls, "epoch_depth_comparison", None),
         "planet_shape_corrections": emls.planet_shape_corrections,
+        "planet_shape_at_bound": emls.planet_shape_at_bound,
+        "planet_shape_bounds_active": emls.planet_shape_bounds_active,
+        "planet_bounds_hypotheses": emls.planet_bounds_hypotheses,
         "fold_fit": {"status": emls.fold_fit_status, "duration": emls.planet_duration,
                      "impact": emls.planet_impact_param, "inc": emls.planet_inc,
                      "a_over_rstar": emls.planet_a_over_rstar},
@@ -763,7 +766,7 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
                  "had taken part of the moon as planet depth), and planet_t0_shifts the mid-time shift it fits for each "
                  "epoch with that moon; planet_shape_corrections the shared changes of the subtracted squared impact parameter "
                  "(impact_squared, fitted in b^2 because the flux is even in b; impact is the resulting change of b) "
-                 "and limb darkening (u1, u2) it fits with that moon. planet_shape_correction_large marks a b^2 correction beyond 0.1 (a change of b of 0.1 at b = 0.5), where its first-order column is approximate. planet_shape_check is a flag: its bin errors are scaled by the red-noise factor, and a moon inside the transit fails it as a planet residual does. planet_fit_absorbed_fraction measures what "
+                 "and limb darkening (u1, u2) it fits with that moon. planet_shape_at_bound tells whether the best moon holds a planet correction at the bound of its physical region (limb darkening of Kipping 2013, a transit that stays full or grazing as fitted, no negative depth), planet_shape_bounds_active which bounds, and planet_bounds_hypotheses how many grid hypotheses do. planet_shape_correction_large marks a b^2 correction beyond 0.1 (a change of b of 0.1 at b = 0.5), where its first-order column is approximate. planet_shape_check is a flag: its bin errors are scaled by the red-noise factor, and a moon inside the transit fails it as a planet residual does. planet_fit_absorbed_fraction measures what "
                  "the fold fit absorbs before that correction.",
     }
     with open(os.path.join(output_dir, "emls_results.json"), "w") as file:
