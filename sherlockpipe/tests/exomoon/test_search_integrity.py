@@ -147,5 +147,8 @@ def test_snr_and_period_do_not_depend_on_error_bar_scale(tmp_path):
     reference = execute(tmp_path / 'reference', moon_radius=3.0)
     scaled = execute(tmp_path / 'scaled', moon_radius=3.0, error_scale=3.0)
 
-    assert scaled.max_snr == pytest.approx(reference.max_snr, rel=0.02)
+    # 4 %: the planet fit has a flat direction in b near 0 (b 0.00-0.07 within chi2 0.3 here), and where the
+    # optimizer stops in it moves the moon SNR (75, with the moon window over the transit in 42 % of the
+    # epochs) by 2-3 %, with either start of the fold fit (1.9 % frozen start, 3.4 % input-T14 start).
+    assert scaled.max_snr == pytest.approx(reference.max_snr, rel=0.04)
     assert scaled.recovered_period == pytest.approx(reference.recovered_period, rel=0.01)

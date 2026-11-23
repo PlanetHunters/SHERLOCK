@@ -535,7 +535,7 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
                                                 params.ecc, params.w)
             if geometry is not None:
                 if start_t14 > 0 and abs(start_t14 / self.planet_duration - 1) > 0.1:
-                    logging.info("Fold fit starts from the input T14 %.4f d (the input a/R* %.2f and inclination "
+                    logging.info("Fold-fit start: the input T14 %.4f d (the input a/R* %.2f and inclination "
                                  "%.2f give %.4f d): a/R*=%.2f, inc=%.2f", self.planet_duration, params.a,
                                  params.inc, start_t14, geometry[0], geometry[1])
                 start_params.a, start_params.inc = geometry
