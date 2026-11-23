@@ -63,7 +63,12 @@ def test_a_constant_planet_residual_fails_the_scrambled_nulls(residual_scrambled
     emls = residual_scrambled
     # The scrambled searches find the residual as well as the real one does.
     assert np.median(emls.scramble_snrs) > 0.8 * emls.max_snr
-    assert emls.scramble_fap > 0.1
+    # With moon_motion each epoch's window has its own duration, which fits the 1.2 h residual dip better in the
+    # real search (SNR 6.86 against 5.78 frozen; scrambled maximum 7.15 against 6.50): the false-alarm probability
+    # drops from 0.59 to 0.058, its bootstrap upper value (the one the decision uses) is 0.11, still ten times the
+    # 0.01 threshold.
+    assert emls.scramble_fap > 0.03
+    assert emls.scramble_fap_upper > 5 * emls.fap_threshold
     assert emls.scramble_passed is False
 
 
