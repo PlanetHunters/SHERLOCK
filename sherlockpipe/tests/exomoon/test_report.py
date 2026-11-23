@@ -215,3 +215,50 @@ def test_report_errors_never_stop_a_run(tmp_path, monkeypatch):
     monkeypatch.setattr(report, "write_report", explode)
     emls = small_run(tmp_path, report=True)
     assert emls.report_path is None and np.isfinite(emls.max_snr)
+
+
+# --- planet-fit banner -----------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize('status, expected', [
+    (None, None),
+    ({"converged": True, "at_bound": []}, None),
+    ({"converged": True, "at_bound": ["t14"]}, "STOPPED AT ITS BOUND IN T14"),
+    ({"converged": False, "at_bound": []}, "DID NOT CONVERGE"),
+])
+def test_planet_fit_alert(tmp_path, status, expected):
+    alert = report.planet_fit_alert(fake_run(tmp_path, fold_fit_status=status, planet_duration=0.355,
+                                             catalog_planet_duration=0.6916))
+    if expected is None:
+        assert alert is None
+    else:
+        assert expected in alert and "T14 8.5 h fitted, 16.6 h input" in alert
+
+
+def test_banner_on_every_page_moves_the_content_down(tmp_path):
+    kept = []
+
+    def section(emls, derived):
+        fig = report._page("one", emls, derived)
+        ax = fig.add_axes([0.1, 0.1, 0.8, 0.8])
+        kept.append(ax)
+        return [fig, report._page("two", emls, derived)]
+
+    path = report.write_report(fake_run(tmp_path, fold_fit_status={"converged": True, "at_bound": ["t14"]}),
+                               sections=(("s", section),))
+    assert pdf_pages(path) == 2
+    assert kept[0].get_position().y1 <= report.ALERT_SPACE + 1e-9
+    flags = __import__('json').load(open(os.path.splitext(path)[0] + "_flags.json"))
+    assert "STOPPED AT ITS BOUND" in flags["planet_fit_alert"]
+
+
+def test_no_banner_for_a_clean_planet_fit(tmp_path):
+    kept = []
+
+    def section(emls, derived):
+        fig = report._page("one", emls, derived)
+        kept.append(fig.add_axes([0.1, 0.1, 0.8, 0.85]))
+        return [fig]
+
+    report.write_report(fake_run(tmp_path, fold_fit_status={"converged": True, "at_bound": []}),
+                        sections=(("s", section),))
+    assert kept[0].get_position().y1 == pytest.approx(0.95)

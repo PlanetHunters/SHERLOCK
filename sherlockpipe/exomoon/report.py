@@ -548,6 +548,31 @@ def compute_flags(emls, derived):
     return rows
 
 
+def planet_fit_alert(emls):
+    """Return the banner text when the planet fold fit stopped at a bound or did not converge, else None.
+
+    The moon is searched in what is left after the planet is subtracted, so a planet fitted with a
+    bound active leaves residuals that the search can take for a moon: on Kepler-896 b the T14 bound
+    kept the fit at 8.5 h against the 16.6 h of the transit and the edges left behind gave a moon at
+    SNR 10. The banner is on every page so it is not read as one flag among many.
+    """
+    status = getattr(emls, "fold_fit_status", None)
+    if not status:
+        return None
+    at_bound = list(status.get("at_bound") or [])
+    if status.get("converged", True) and not at_bound:
+        return None
+    reason = ("did not converge" if not status.get("converged", True) else "") + \
+        (" and " if not status.get("converged", True) and at_bound else "") + \
+        (f"stopped at its bound in {', '.join(at_bound)}" if at_bound else "")
+    t14 = getattr(emls, "planet_duration", None)
+    catalog = getattr(emls, "catalog_planet_duration", None)
+    durations = f" (T14 {24 * t14:.1f} h fitted, {24 * catalog:.1f} h input)" if _finite(t14) and _finite(catalog) \
+        and catalog > 0 else ""
+    return (f"PLANET FIT {reason.upper()}{durations}: the planet may not be subtracted correctly, so the moon "
+            f"signal may be a planet residual. Check page 2, panel (a), before reading any moon result.")
+
+
 # ======================================================================================================================
 # Pages
 # ======================================================================================================================
@@ -562,6 +587,24 @@ def _page(title, emls, derived):
     fig.text(0.988, 0.975, f"decision: {level}", fontsize=10, weight='bold', color=INK, va='top', ha='right',
              bbox=dict(boxstyle='round,pad=0.3', facecolor=colour, edgecolor='0.6', linewidth=0.6))
     return fig
+
+
+ALERT_TOP = 0.95      # top of the planet-fit banner (figure fraction)
+ALERT_SPACE = 0.935   # the page content is compressed below this height when the banner is drawn
+
+
+def _add_alert(fig, alert):
+    """Draw the planet-fit banner under the page title, moving the page content down to make room."""
+    for ax in fig.axes:
+        box = ax.get_position()
+        ax.set_position([box.x0, box.y0 * ALERT_SPACE, box.width, box.height * ALERT_SPACE])
+    for text in fig.texts:
+        x, y = text.get_position()
+        if y < ALERT_TOP:
+            text.set_position((x, y * ALERT_SPACE))
+    fig.text(0.5, ALERT_TOP, textwrap.fill(alert, 165), fontsize=8, weight='bold', color='#8a1c00', va='top',
+             ha='center', bbox=dict(boxstyle='round,pad=0.35', facecolor=WARN_FILL, edgecolor='#c0392b',
+                                    linewidth=1.2))
 
 
 def _style(ax):
@@ -1343,6 +1386,7 @@ def _write_flags(emls, derived, path):
         content = {"decision": derived.get("decision"), "max_snr": getattr(emls, "max_snr", None),
                    "fap": getattr(emls, "fap", None), "fap_upper": getattr(emls, "fap_upper", None),
                    "in_transit_fraction": derived.get("in_transit_fraction"),
+                   "planet_fit_alert": planet_fit_alert(emls),
                    "flags": compute_flags(emls, derived)}
         with open(path, "w") as file:
             json.dump(content, file, indent=1, default=str)
@@ -1370,6 +1414,11 @@ def write_report(emls, path=None, sections=None):
                    "error": str(error)}
     emls.report_derived = derived
     try:
+        alert = planet_fit_alert(emls)
+    except Exception:
+        logging.exception("EMLS report: the planet-fit alert could not be computed")
+        alert = None
+    try:
         with rc_context(REPORT_RC), PdfPages(partial) as pdf:
             for title, section in sections:
                 try:
@@ -1382,6 +1431,11 @@ def write_report(emls, path=None, sections=None):
                         figures = []
                 for figure in figures:
                     try:
+                        if alert:
+                            try:
+                                _add_alert(figure, alert)
+                            except Exception:
+                                logging.exception("EMLS report: the planet-fit banner could not be drawn")
                         pdf.savefig(figure)
                     except Exception as error:
                         logging.exception("EMLS report: a page of section %s could not be saved", title)
