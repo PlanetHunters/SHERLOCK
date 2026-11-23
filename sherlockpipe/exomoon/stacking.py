@@ -87,9 +87,11 @@ class MoonStacking:
             time_moon_transit = time[time_orbit_range_args]
             flux_moon_transit = flux[time_orbit_range_args]
             flux_err_moon_transit = flux_err[time_orbit_range_args]
-            time_moon_transit = time_moon_transit - (moon_t1 + half_moon_transit_duration)
             if windows is not None:
-                time_moon_transit = time_moon_transit / windows[1][index]
+                # The same operations as `split_stacked`, so both paths give the same times bit for bit.
+                time_moon_transit = (time_moon_transit - (t0 + windows[0][index])) / windows[1][index]
+            else:
+                time_moon_transit = time_moon_transit - (moon_t1 + half_moon_transit_duration)
             # fig_transit, axs = plt.subplots(1, 1, figsize=(8, 8))
             # axs.scatter(time_moon_transit, flux_moon_transit, color='gray', alpha=1, rasterized=True,
             #             label="Flux Transit ")

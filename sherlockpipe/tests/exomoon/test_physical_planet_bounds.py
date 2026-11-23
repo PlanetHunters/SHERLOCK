@@ -277,7 +277,7 @@ def unphysical_planet_residual(tmp_path, **kwargs):
 
 def test_without_bounds_the_scores_are_those_of_the_frozen_code(tmp_path):
     wrong, inputs = unphysical_planet_residual(tmp_path, physical_planet_bounds=False,
-                                               fold_start_from_input_duration=False)
+                                               fold_start_from_input_duration=False, moon_motion=False)
     assert len(inputs) == 1000
     for index, residual, baseline, snr, inflation, shape, depth in FROZEN_SCORES:
         scores = wrong.search(inputs[index])

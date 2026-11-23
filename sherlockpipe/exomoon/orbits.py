@@ -600,8 +600,8 @@ class MoonOrbits:
         moon_t0 = planet_t0 + moon_tau * max_moon_t0_tau
         return moon_t0, moon_phase
 
-    # Root tolerance of the implicit moon offsets, in days (well below a second).
-    MOON_OFFSET_TOLERANCE = 1e-9
+    # Root tolerance of the implicit moon offsets, in days (0.01 s).
+    MOON_OFFSET_TOLERANCE = 1e-7
 
     @classmethod
     def solve_moon_offset(cls, phase, tau, omega, level=0.0, pick="nearest", guess=None):
@@ -613,12 +613,12 @@ class MoonOrbits:
         the roots. Every root lies in [level - tau, level + tau]. With kappa = tau omega =
         v_m / v_p < 1 the left side grows monotonically and the root is unique. With kappa >= 1 the
         moon can move backwards on the sky faster than the planet moves forwards, and up to about
-        2 kappa / pi + 1 roots exist: the interval is sampled at phase steps below 1/32 rad, every
-        sign change is refined, and pick chooses the root, 'nearest' the one nearest guess (default
-        the frozen offset level + tau cos(phase + omega level)), 'first' the earliest, 'last' the
-        latest. Two roots closer than a sampling step (the moon grazing the target and turning back)
-        can be missed; the root returned is still a root. Roots are refined by Newton steps kept
-        inside their bracket (bisection when a step leaves it) to MOON_OFFSET_TOLERANCE.
+        2 kappa / pi + 1 roots exist: the interval is split at the turning points of the left side
+        (where 1 + kappa sin(phase + omega Delta) = 0, known in closed form), every monotonic piece
+        with a sign change holds one root, all are refined, and pick chooses the root, 'nearest' the
+        one nearest guess (default the frozen offset level + tau cos(phase + omega level)), 'first'
+        the earliest, 'last' the latest. Roots are refined by Newton steps kept inside their bracket
+        (bisection when a step leaves it) to MOON_OFFSET_TOLERANCE.
 
         Parameters
         ----------
@@ -631,8 +631,8 @@ class MoonOrbits:
         level : float or array_like, optional
             Target position over v_p, days: 0 for the centre line, -/+ half the moon transit
             duration for the first and last contacts.
-        pick : str, optional
-            'nearest', 'first' or 'last'.
+        pick : str or array_like of str, optional
+            'nearest', 'first' or 'last', for all epochs or each.
         guess : array_like, optional
             Reference offset of 'nearest'.
 
@@ -652,21 +652,26 @@ class MoonOrbits:
         lo, hi = level - tau, level + tau
         if kappa < 1:
             return cls._refine_moon_offset(phase, tau, omega, kappa, level, lo, hi, guess)
-        samples = int(np.ceil(64 * kappa)) + 9
-        steps = np.linspace(0.0, 1.0, samples)
-        grid = lo[:, None] + (hi - lo)[:, None] * steps[None, :]
+        # The left side turns where its slope 1 + kappa sin(psi) is zero, psi = phase + omega Delta at
+        # -asin(1 / kappa) and pi + asin(1 / kappa) (mod 2 pi): between consecutive turning points it is
+        # monotonic, so those segments bracket every root exactly once.
+        turns = np.array([-np.arcsin(1 / kappa), np.pi + np.arcsin(1 / kappa)])
+        count = int(np.ceil(2 * kappa / (2 * np.pi))) + 1
+        psi_lo = phase + omega * lo
+        start = np.floor((psi_lo[:, None] - turns[None, :]) / (2 * np.pi))
+        cycles = start[:, :, None] + np.arange(count + 1)[None, None, :]
+        points = ((turns[None, :, None] + 2 * np.pi * cycles) - phase[:, None, None]) / omega
+        points = points.reshape(len(phase), -1)
+        points = np.where((points > lo[:, None]) & (points < hi[:, None]), points, hi[:, None])
+        grid = np.sort(np.column_stack([lo, points, hi]), axis=1)
         values = grid - tau * np.cos(phase[:, None] + omega * grid) - level[:, None]
         values[:, 0], values[:, -1] = np.minimum(values[:, 0], 0.0), np.maximum(values[:, -1], 0.0)
         # Every bracket is refined; each epoch has at least one (g(lo) <= 0 <= g(hi)).
         epochs, columns = np.nonzero((values[:, :-1] <= 0) != (values[:, 1:] <= 0))
         roots = cls._refine_moon_offset(phase[epochs], tau, omega, kappa, level[epochs], grid[epochs, columns],
                                         grid[epochs, columns + 1], guess[epochs])
-        if pick == "first":
-            key = roots
-        elif pick == "last":
-            key = -roots
-        else:
-            key = np.abs(roots - guess[epochs])
+        picks = np.broadcast_to(np.asarray(pick), phase.shape)[epochs]
+        key = np.where(picks == "first", roots, np.where(picks == "last", -roots, np.abs(roots - guess[epochs])))
         order = np.lexsort((key, epochs))
         chosen = order[np.r_[True, epochs[order][1:] != epochs[order][:-1]]]
         return roots[chosen]
@@ -695,7 +700,8 @@ class MoonOrbits:
                 newton = delta - value / slope
             inside = np.isfinite(newton) & (newton > lo) & (newton < hi)
             new = np.where(inside, newton, 0.5 * (lo + hi))
-            done = (np.abs(value) < cls.MOON_OFFSET_TOLERANCE) | (hi - lo < cls.MOON_OFFSET_TOLERANCE)
+            # Converged when the Newton step or the bracket is below the tolerance.
+            done = (np.abs(value) < cls.MOON_OFFSET_TOLERANCE * np.abs(slope)) | (hi - lo < cls.MOON_OFFSET_TOLERANCE)
             delta = np.where(done, delta, new)
             if np.all(done):
                 break
@@ -743,17 +749,13 @@ class MoonOrbits:
             return frozen, frozen, np.ones(len(frozen))
         omega = 2 * np.pi / moon_period
         n = len(phase)
-        if tau * omega < 1:
-            # One root each: the three solves in one vectorised call.
-            levels = np.repeat([0.0, -half_moon_transit_duration, half_moon_transit_duration], n)
-            phases = np.tile(phase, 3)
-            roots = self.solve_moon_offset(phases, tau, omega, levels, guess=levels + tau * np.cos(
-                phases + omega * levels))
-            crossing, first, last = roots[:n], roots[n:2 * n], roots[2 * n:]
-        else:
-            crossing = self.solve_moon_offset(phase, tau, omega, 0.0, "nearest", guess=frozen)
-            first = self.solve_moon_offset(phase, tau, omega, -half_moon_transit_duration, "first")
-            last = self.solve_moon_offset(phase, tau, omega, half_moon_transit_duration, "last")
+        # The crossing and the two contacts in one vectorised solve; the crossing guess is the frozen offset.
+        levels = np.repeat([0.0, -half_moon_transit_duration, half_moon_transit_duration], n)
+        phases = np.tile(phase, 3)
+        picks = np.repeat(["nearest", "first", "last"], n)
+        roots = self.solve_moon_offset(phases, tau, omega, levels, picks,
+                                       guess=levels + tau * np.cos(phases + omega * levels))
+        crossing, first, last = roots[:n], roots[n:2 * n], roots[2 * n:]
         scale = (last - first) / (2 * half_moon_transit_duration) if half_moon_transit_duration > 0 \
             else np.ones(len(frozen))
         return crossing, 0.5 * (first + last), scale
