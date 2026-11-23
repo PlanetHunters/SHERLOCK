@@ -161,7 +161,7 @@ def test_the_found_sense_follows_the_stable_limits(tmp_path):
     assert emls.allowed_senses(1.01 * prograde) == "retrograde"
 
 
-# Outputs of the frozen paper code (tag emls-paper-v2, 9dcd9b9) for `small_search`, exact reprs.
+# Outputs of the frozen paper code (tag emls-paper-v2, dffd715) for `small_search`, exact reprs.
 FROZEN_V2 = {
     (1.5, 1.0): {"max_snr": "35.593518193439444", "recovered_period": "1.758796329930738",
                  "recovered_alpha": "0.7932917085381131", "injection_timing_error": "0.014412013294310078",
