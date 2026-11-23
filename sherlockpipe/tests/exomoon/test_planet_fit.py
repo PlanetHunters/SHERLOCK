@@ -399,3 +399,24 @@ def test_coverage_counts_points_inside_t14_not_the_smeared_model(tmp_path):
     dropped = [epoch['t0'] for epoch in emls.epochs_dropped_coverage]
     assert len(dropped) == 1 and dropped[0] == pytest.approx(t0s[4], abs=0.05)
     assert emls.epochs_dropped_coverage[0]['points'] == needed - 1
+
+
+# --- The fold fit starts from the measured T14, not the one of the catalog a/R* ------------------------------------
+
+def test_fold_fit_starts_from_the_input_duration_when_the_catalog_orbit_disagrees(tmp_path):
+    # On Kepler-896 b, Kepler-841 b and Kepler-1495 b the catalog a/R* gives a T14 2-4 times off the measured
+    # one; starting there, the fit stopped at its T14 bound (half to twice the start) with b = 0.
+    truth = planet_params(a_over_rstar=SMA * AU_TO_RSUN / 3)
+    data = curve(truth)
+    true_t14 = t14(truth)
+    assert true_t14 > 2.2 * t14(planet_params())
+
+    emls = emls_for(tmp_path, data, true_t14)
+    result = emls.subtract_planet_transit(*data[1:])
+    assert "t14" not in emls.fold_fit_status["at_bound"]
+    assert emls.planet_duration == pytest.approx(true_t14, rel=0.02)
+    assert stacked_residual_peak(emls, result, data[0]) < 0.05 * truth.rp ** 2
+
+    frozen = emls_for(tmp_path, curve(truth), true_t14, fold_start_from_input_duration=False)
+    frozen.subtract_planet_transit(*data[1:])
+    assert "t14" in frozen.fold_fit_status["at_bound"]

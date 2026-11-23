@@ -525,10 +525,23 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         """
         start_params = copy.copy(params)
         start_params.t0 = 0.0
+        start_b = self.impact_parameter(params.a, params.inc, params.ecc, params.w)
         start_t14 = self.model_transit_duration(start_params, duration_window)
+        if getattr(self, "fold_start_from_input_duration", True) and self.planet_duration > 0:
+            # The input T14 is measured on the light curve; the a/R* from Kepler's third law and the
+            # catalog stellar radius may give another duration (by 2-4 times on Kepler-896 b,
+            # Kepler-841 b and Kepler-1495 b), and the fit cannot leave half-to-twice its start.
+            geometry = self.geometry_from_shape(self.planet_duration, min(start_b, 1.0), params.rp, params.per,
+                                                params.ecc, params.w)
+            if geometry is not None:
+                if start_t14 > 0 and abs(start_t14 / self.planet_duration - 1) > 0.1:
+                    logging.info("Fold fit starts from the input T14 %.4f d (the input a/R* %.2f and inclination "
+                                 "%.2f give %.4f d): a/R*=%.2f, inc=%.2f", self.planet_duration, params.a,
+                                 params.inc, start_t14, geometry[0], geometry[1])
+                start_params.a, start_params.inc = geometry
+                start_t14 = self.model_transit_duration(start_params, duration_window)
         if start_t14 <= 0:
             start_t14 = self.planet_duration
-        start_b = self.impact_parameter(params.a, params.inc, params.ecc, params.w)
         if not self.skip_fold_fit and fold.flux_err is not None:
             centre = np.abs(fold.time) < 0.25 * start_t14
             if np.sum(centre) >= 10:

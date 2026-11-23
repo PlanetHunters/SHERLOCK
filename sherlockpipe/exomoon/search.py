@@ -81,7 +81,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                   fap_threshold=0.01, null_seed=0, detrend_window=None, duration_from_fit=True,
                  detrend_mask='auto', fix_impact_param=False, retrograde=True, null_stop_fap=0.1,
                  scramble_runs=0, scramble_trigger_fap=0.1, ttv_prior_from_data=True, moon_windows_follow_ttv=True,
-                 physical_planet_bounds=True):
+                 physical_planet_bounds=True, fold_start_from_input_duration=True):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -239,6 +239,13 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             with a transit, no negative depth; see `JointPlanetFit.planet_constraints`), in the
             grid, the selection, the nulls and the injections alike. False leaves them unbounded,
             only to reproduce the frozen paper version (tag emls-paper-v1).
+        fold_start_from_input_duration : bool, optional
+            True (default) starts the fold fit from the input (measured) T14 and impact parameter,
+            with the a/R* and inclination that give them, so the T14 bound of the fit (half to twice
+            the start) is centred on the measured duration. False starts from the T14 of the input
+            a/R* and inclination, which on Kepler-896 b, Kepler-841 b and Kepler-1495 b differs from
+            the measured T14 by a factor 2-4 and left the fit at its T14 bound with b = 0; only to
+            reproduce the frozen paper version.
         """
         self.object_dir = object_dir
         self.cpus = cpus
@@ -396,6 +403,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         # Physical region of the planet corrections (see `planet_correction_bounds`), set with the
         # derivative columns; whether the best hypothesis holds a correction at its bound, and which.
         self.physical_planet_bounds = bool(physical_planet_bounds)
+        self.fold_start_from_input_duration = bool(fold_start_from_input_duration)
         self.planet_bounds = None
         self.last_planet_bounds_active = ()
         self.planet_shape_at_bound = None
