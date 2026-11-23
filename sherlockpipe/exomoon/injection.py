@@ -311,8 +311,8 @@ class MoonInjection:
         repeat those phases. The mirror aliases 1/P' = k/P_planet - 1/P repeat them negated, and
         with alpha' = -alpha give the same offsets, cos(-theta_n) = cos(theta_n), up to the orbit
         size, which scales as P'^(2/3): they are the negative-frequency branch of the same family.
-        For the same reason a retrograde moon at (P, alpha) has the offsets of a prograde one at
-        (P, -alpha).
+        A retrograde moon at (P, alpha) has the sky positions, and so the offsets, of a prograde one at
+        (P, alpha + pi) (Pandora's orbit reversal mirrors the sky x about the planet).
 
         Parameters
         ----------

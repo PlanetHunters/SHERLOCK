@@ -81,7 +81,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                   fap_threshold=0.01, null_seed=0, detrend_window=None, duration_from_fit=True,
                  detrend_mask='auto', fix_impact_param=False, retrograde=True, null_stop_fap=0.1,
                  scramble_runs=0, scramble_trigger_fap=0.1, ttv_prior_from_data=True, moon_windows_follow_ttv=True,
-                 physical_planet_bounds=True, fold_start_from_input_duration=True):
+                 physical_planet_bounds=True, fold_start_from_input_duration=True, moon_motion=True):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -229,10 +229,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         retrograde : bool, optional
             True (default) extends the moon period grid to the widest stable retrograde orbit,
             0.93 r_H against 0.49 r_H prograde (Domingos et al. 2006). The moon model only uses the
-            projected offset cos(alpha + 2 pi t / P), which is the same for a retrograde moon at
-            (P, alpha) and a prograde one at (P, -alpha), so the phase grid already holds the
-            retrograde moons; only their wider stable region needs the longer periods. False keeps
-            the prograde limit.
+            sky-plane x of the moon, -a_m cos(alpha + 2 pi t / P) from the planet, which is the same for
+            a retrograde moon at (P, alpha) and a prograde one at (P, alpha + pi), also with moon_motion
+            (the moon moving during the offset), so the phase grid already holds the retrograde moons;
+            only their wider stable region needs the longer periods, and the best hypothesis beyond the
+            prograde limit is reported as retrograde (`allowed_senses`). False keeps the prograde limit.
         physical_planet_bounds : bool, optional
             True (default) keeps the planet depth and shape corrections fitted with every moon
             hypothesis in the physical region (limb darkening of Kipping 2013, an impact parameter
@@ -246,6 +247,13 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             a/R* and inclination, which on Kepler-896 b, Kepler-841 b and Kepler-1495 b differs from
             the measured T14 by a factor 2-4 and left the fit at its T14 bound with b = 0; only to
             reproduce the frozen paper version.
+        moon_motion : bool, optional
+            True (default) lets the moon keep moving during the planet-moon offset: the moon of epoch
+            e crosses the stellar centre line at Delta_e = tau cos(phi_e + 2 pi Delta_e / P), the
+            implicit offset of `MoonOrbits.moon_crossing_offsets`, instead of the frozen tau cos(phi_e),
+            and its window and template follow the contact times of its own projected speed (audit
+            items G3, G4). False keeps the frozen offsets and one moon duration, only to reproduce
+            the frozen paper version (tag emls-paper-v2).
         """
         self.object_dir = object_dir
         self.cpus = cpus
@@ -286,6 +294,9 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         # Keep the input impact parameter in the fold fit instead of fitting it.
         self.fix_impact_param = bool(fix_impact_param)
         self.search_retrograde = bool(retrograde)
+        self.moon_motion = bool(moon_motion)
+        self.moon_crossings = self.moon_window_centres = self.moon_duration_scales = None
+        self.recovered_sense = self.injection_sense_match = None
         self.fit_rp_per_transit = fit_rp_per_transit
         self.min_transit_completeness = min_transit_completeness
         self.max_subtraction_rms_ratio = max_subtraction_rms_ratio
@@ -615,7 +626,12 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             if np.sum(window) < 3:
                 continue
             moon_params.t0 = recovered_t0s[i]
-            local_model = ExoMoonLeastSquares.transit_model(moon_params, self.time[window], self.exposure_at(self.time[window])) \
+            model_time = self.time[window]
+            if self.moon_motion and self.moon_duration_scales is not None:
+                # The moon transit centred on its window and stretched by its duration scale.
+                moon_params.t0 = recovered_t0s[i] + self.moon_window_centres[i] - self.moon_crossings[i]
+                model_time = moon_params.t0 + (model_time - moon_params.t0) / self.moon_duration_scales[i]
+            local_model = ExoMoonLeastSquares.transit_model(moon_params, model_time, self.exposure_at(self.time[window])) \
                 .light_curve(moon_params)
             moon_flux[window] = local_model
             heading = (f"Planet transit at {t0:.3f} d, moon P = {best_period:.3f} d, alpha = {best_alpha:.2f} rad, "
@@ -702,6 +718,18 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             if np.isfinite(refined_snr) and refined_snr > snr:
                 alpha, snr = refined, float(refined_snr)
         return int(period_index), period, alpha, snr
+
+    def allowed_senses(self, moon_period):
+        """Return the orbit senses a moon period allows: 'prograde or retrograde', or 'retrograde' beyond the prograde limit.
+
+        The transit times and durations of a circular coplanar moon do not tell its sense, with or
+        without moon_motion (see `moon_crossing_offsets`): only the stable limits of Domingos et al.
+        (2006) do, and between the prograde and the retrograde limit only a retrograde moon is stable.
+        """
+        mass = self.planet_mass * M_earth_to_M_sun
+        prograde_limit = self.au_to_period(mass, self.max_moon_semimajor_axis(
+            self.star_mass, mass, self.planet_semimajor_axis, self.planet_ecc, retrograde=False))
+        return "retrograde" if moon_period > prograde_limit else "prograde or retrograde"
 
     def alias_family(self, period_grid, snr_spectrum, best_period):
         """Return the sampling and mirror aliases of the selected period with their SNR (audit item H9).
@@ -1132,10 +1160,27 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         has_injected = hasattr(self, 'injected_flux_moon_pandora')
         shifts = self.barycentre_shifts if self.barycentre_shifts is not None \
             and len(self.barycentre_shifts) == len(self.bary_t0s) else [0.0] * len(self.bary_t0s)
-        for t0_i, shift_i in zip(self.bary_t0s, shifts):
+        self.moon_crossings = self.moon_window_centres = self.moon_duration_scales = None
+        if self.moon_motion:
+            tau = ExoMoonLeastSquares.compute_moon_ts(0.0, half_orbit_dur_rec, half_moon_dur)
+            crossings, centres, scales = self.moon_crossing_offsets(best_snr_period, best_snr_alpha, tau,
+                                                                    half_moon_dur, self.bary_t0s)
+            self.moon_crossings = [float(value) for value in crossings]
+            self.moon_window_centres = [float(value) for value in centres]
+            self.moon_duration_scales = [float(value) for value in scales]
+            if len(crossings):
+                frozen = np.array([ExoMoonLeastSquares.compute_moon_t0(self.planet_t0, t0, best_snr_period,
+                                                                       best_snr_alpha, tau)[0] - t0
+                                   for t0 in self.bary_t0s])
+                logging.info("Moon motion: the best moon crosses the star up to %.2f h away from the frozen offsets, "
+                             "and its transits last %.2f-%.2f times the planet-speed duration",
+                             24 * np.max(np.abs(crossings - frozen)), np.min(scales), np.max(scales))
+        for index, (t0_i, shift_i) in enumerate(zip(self.bary_t0s, shifts)):
             max_tau = ExoMoonLeastSquares.compute_moon_ts(t0_i, half_orbit_dur_rec, half_moon_dur)
             rec_t0, _ = ExoMoonLeastSquares.compute_moon_t0(
                 self.planet_t0, t0_i, best_snr_period, best_snr_alpha, max_tau)
+            if self.moon_crossings is not None:
+                rec_t0 = t0_i + self.moon_crossings[index]
             # The search runs in the frame of the linear ephemeris; the reported times are the real ones.
             frame_t0s.append(rec_t0)
             rec_t0s.append(rec_t0 + shift_i)
@@ -1149,6 +1194,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.injected_t0s = inj_t0s if any(t0 is not None for t0 in inj_t0s) else None
         self.recovered_period = float(best_snr_period)
         self.recovered_alpha = float(best_snr_alpha)
+        self.recovered_sense = self.allowed_senses(best_snr_period)
 
         if inject_params is not None:
             period_err = abs(best_snr_period - inject_params['moon_period']) / inject_params['moon_period']
@@ -1158,6 +1204,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                                                               best_snr_period)
             self.injection_alias_k = alias_k
             self.injection_alias_mirror = alias_mirror
+            injected_sense = "retrograde" if inject_params.get('retrograde', False) else "prograde"
+            self.injection_sense_match = injected_sense in self.recovered_sense.split(" or ")
+            logging.info("Orbit sense: injected %s, found %s (the sense is only told by the stable limits; a "
+                         "retrograde moon at alpha transits as a prograde one at alpha + pi)", injected_sense,
+                         self.recovered_sense)
             logging.info("INJECTION RECOVERY (SNR): injected P=%.4f d, alpha=%.4f rad -> recovered P=%.4f d, alpha=%.4f rad (delta_P=%.2f%%, delta_cos-alpha=%.4f)",
                          inject_params['moon_period'], inject_params['initial_alpha'],
                          best_snr_period, best_snr_alpha, period_err * 100, alpha_err)
@@ -1256,4 +1307,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                                  "half_moon_duration": float(half_moon_dur),
                                  "half_orbit_duration": float(half_orbit_dur_rec),
                                  "half_max_orbit_duration": float(half_orbit_dur_max),
+                                 "moon_motion": bool(self.moon_motion), "moon_crossings": self.moon_crossings,
+                                 "moon_window_centres": self.moon_window_centres,
+                                 "moon_duration_scales": self.moon_duration_scales,
+                                 "recovered_sense": self.recovered_sense,
                                  "injected": inject_params}

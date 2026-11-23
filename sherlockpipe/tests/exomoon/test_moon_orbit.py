@@ -185,8 +185,16 @@ def test_screening_model_warns_for_wide_moons_of_a_giant(tmp_path, caplog):
     assert jupiter.model_validity['q'] == pytest.approx(0.087, abs=0.01)
     assert neptune.model_validity['q'] < 0.01
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert sum('Moon timing model' in message for message in warnings) == 1
+    # With moon_motion (the default) the moving moon is modelled, so the timing note is information only.
+    assert sum('Moon timing model' in message for message in warnings) == 0
+    assert any('moon_motion follows it' in r.getMessage() for r in caplog.records)
     assert sum('q = M_m / M_p' in message for message in warnings) == 1
+    caplog.clear()
+    jupiter.moon_motion = False
+    with caplog.at_level(logging.INFO):
+        jupiter.check_model_validity()
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert sum('Moon timing model' in message for message in warnings) == 1
 
 
 # --- G17 ---------------------------------------------------------------------------------------------------------

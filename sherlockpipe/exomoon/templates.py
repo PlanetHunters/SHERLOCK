@@ -73,14 +73,27 @@ class MoonTemplates:
         self.planet_bounds = self.planet_correction_bounds()
 
     def moon_signal(self, time, moon_t0s, radius):
-        """Return the flux of a moon of the given radius transiting at moon_t0s, with the fitted geometry."""
+        """Return the flux of a moon of the given radius transiting at moon_t0s, with the fitted geometry.
+
+        With moon_motion, when moon_t0s are the best moon's times (one per epoch, as `search_run` sets
+        moon_crossings), each transit is centred on its window and stretched by its duration scale
+        (see `moon_crossing_offsets`), as the search stacks it.
+        """
         flux = np.ones(len(time))
         params = self.moon_template_params()
         params.rp = radius * R_earth_to_R_sun / self.star_radius
-        for moon_t0 in moon_t0s:
+        scales = getattr(self, "moon_duration_scales", None) if getattr(self, "moon_motion", False) else None
+        if scales is not None and len(scales) != len(moon_t0s):
+            scales = None
+        for index, moon_t0 in enumerate(moon_t0s):
             window = np.abs(time - moon_t0) < self.planet_period / 2
             if np.any(window):
                 params.t0 = moon_t0
-                flux[window] *= self.transit_model(params, time[window],
+                times = time[window]
+                if scales is not None:
+                    centre = moon_t0 + self.moon_window_centres[index] - self.moon_crossings[index]
+                    params.t0 = centre
+                    times = centre + (times - centre) / scales[index]
+                flux[window] *= self.transit_model(params, times,
                                                                   self.exposure_at(time[window])).light_curve(params)
         return flux

@@ -15,7 +15,7 @@ class MoonStacking:
     #@njit(fastmath=True, parallel=False)
     def compute_moon_transit_scenarios(cls, time, flux, flux_err, planet_t0, moon_initial_alpha, moon_period, bary_t0s,
                                        half_moon_orbit_transit_duration, half_moon_max_orbit_transit_duration,
-                                       half_moon_transit_duration, extra=None, phase_times=None):
+                                       half_moon_transit_duration, extra=None, phase_times=None, windows=None):
         """Compute moon transit scenarios for all barycentric transit times.
 
         Parameters
@@ -43,6 +43,11 @@ class MoonStacking:
         extra : array_like, optional
             A per-point column carried with the flux (the planet depth column), appended to each
             scenario.
+        windows : tuple of array_like, optional
+            (centre, scale) of each epoch's moon window from `moon_crossing_offsets` (moon_motion): the
+            stacked time is the time from the window centre over the duration scale, so every
+            epoch's moon transit has the template duration. None (the frozen model) centres it on
+            the frozen offset with scale 1.
 
         Returns
         -------
@@ -50,7 +55,8 @@ class MoonStacking:
             List of [moon_alpha, time, flux, flux_err] (plus the extra column when given), one for
             each epoch with data. Empty if no epoch has data.
         """
-        #TODO need to take into account "prograde" or "retrograde" orbit
+        # The orbit sense needs no case: a retrograde moon at alpha has the sky x of a prograde one at
+        # alpha + pi (see `moon_crossing_offsets`).
         orbit_scenarios = []
         # On a sorted curve each epoch's window is one slice, found by bisection instead of a pass
         # over every point (the same points as the comparison below).
@@ -62,6 +68,8 @@ class MoonStacking:
                                                       max_moon_t0_tau)
             # The phase may come from another epoch; the window stays on this one.
             moon_t0 = moon_t0 - phase_time + t0
+            if windows is not None:
+                moon_t0 = t0 + windows[0][index]
             moon_t1 = moon_t0 - half_moon_transit_duration
             # t1 = moon_orbit_range[1]
             # phase_delta = (t0 - planet_t0) % moon_period * 2 * np.pi
@@ -80,6 +88,8 @@ class MoonStacking:
             flux_moon_transit = flux[time_orbit_range_args]
             flux_err_moon_transit = flux_err[time_orbit_range_args]
             time_moon_transit = time_moon_transit - (moon_t1 + half_moon_transit_duration)
+            if windows is not None:
+                time_moon_transit = time_moon_transit / windows[1][index]
             # fig_transit, axs = plt.subplots(1, 1, figsize=(8, 8))
             # axs.scatter(time_moon_transit, flux_moon_transit, color='gray', alpha=1, rasterized=True,
             #             label="Flux Transit ")
@@ -126,6 +136,7 @@ class MoonStacking:
                 return self.split_stacked(stack, search_input)
         # Alpha is the moon phase at self.planet_t0, the same reference inject_moon uses, so it
         # does not move when the first epoch is skipped or rejected.
+        windows = self.moon_windows(search_input, bary_t0s)
         transit_scenarios = self.compute_moon_transit_scenarios(time, flux, flux_err,
                                                                                self.planet_t0, search_input.moon_alpha,
                                                                 search_input.moon_period, bary_t0s,
@@ -133,7 +144,8 @@ class MoonStacking:
                                                                 search_input.half_moon_max_orbit_transit_duration,
                                                                                search_input.half_moon_transit_duration,
                                                                                extra=extra,
-                                                                phase_times=self.moon_phase_times(bary_t0s))
+                                                                phase_times=self.moon_phase_times(bary_t0s),
+                                                                windows=windows)
         if len(transit_scenarios) == 0:
             return None
         scenario_extra = []
@@ -212,6 +224,21 @@ class MoonStacking:
                 if size == kept.size:
                     break
             return ~finite | (values < lower) | (values > upper)
+
+    def moon_windows(self, search_input, epochs):
+        """Return (centre, scale) of each epoch's moon window with moon_motion, None for the frozen model.
+
+        See `moon_crossing_offsets`; the phase times follow `moon_phase_times`.
+        """
+        if not getattr(self, "moon_motion", False):
+            return None
+        phase_times = self.moon_phase_times(epochs)
+        tau = self.compute_moon_ts(0.0, search_input.half_moon_orbit_transit_duration,
+                                   search_input.half_moon_transit_duration)
+        _, centre, scale = self.moon_crossing_offsets(search_input.moon_period, search_input.moon_alpha, tau,
+                                                      search_input.half_moon_transit_duration,
+                                                      epochs if phase_times is None else phase_times)
+        return centre, scale
 
     def moon_phase_times(self, epochs):
         """Return the time that sets the moon phase at each epoch, or None when every epoch uses its own.
@@ -308,11 +335,16 @@ class MoonStacking:
                                                   search_input.half_moon_transit_duration)
         epochs = stack["epochs"]
         period = search_input.moon_period
-        phase = search_input.moon_alpha + (((stack["phase_epochs"] - self.planet_t0) % period) / period) * 2 * np.pi
-        moon_t0 = epochs + np.cos(phase) * tau
         half = search_input.half_moon_transit_duration
-        centre = (moon_t0 - half) + half
-        scenario_time = stack["time"] - centre[stack["slot"]]
+        if getattr(self, "moon_motion", False):
+            _, offset, scale = self.moon_crossing_offsets(period, search_input.moon_alpha, tau, half,
+                                                          stack["phase_epochs"])
+            scenario_time = (stack["time"] - (epochs + offset)[stack["slot"]]) / scale[stack["slot"]]
+        else:
+            phase = search_input.moon_alpha + (((stack["phase_epochs"] - self.planet_t0) % period) / period) * 2 * np.pi
+            moon_t0 = epochs + np.cos(phase) * tau
+            centre = (moon_t0 - half) + half
+            scenario_time = stack["time"] - centre[stack["slot"]]
         inside = np.abs(scenario_time) <= half
         terms, n_columns = stack["terms"], stack["n_columns"]
         flux, weights = stack["flux"], stack["weights"]
