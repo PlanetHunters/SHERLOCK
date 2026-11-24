@@ -142,14 +142,16 @@ def test_the_constrained_fit_is_deterministic():
     assert first[0] == second[0]
 
 
-def test_inflation_of_a_correction_held_at_its_bound_is_that_of_the_fit_without_it():
-    """A correction at its bound is fixed: the moon uncertainty is that of the fit without its column."""
+def test_frozen_inflation_of_a_correction_held_at_its_bound_is_that_of_the_fit_without_it():
+    """free_inflation False (tags emls-paper-v2/v3): a correction at its bound is fixed, so the moon
+    uncertainty is that of the fit without its column."""
     rng = np.random.default_rng(5)
     names = ["depth", 0, 1]
     normal, right, inside_weight, outside_weight = random_problem(rng, names)
     free = np.linalg.solve(normal, right)
     # The depth floor just above the free depth correction, so it is active.
-    bounds = {"u1": 0.3, "u2": 0.2, "impact_squared": 0.1, "max_impact_squared": 0.9, "depth": -free[2] - 0.2}
+    bounds = {"u1": 0.3, "u2": 0.2, "impact_squared": 0.1, "max_impact_squared": 0.9, "depth": -free[2] - 0.2,
+              "free_inflation": False}
     fit, coefficients = solve(normal, right, names, inside_weight, outside_weight, bounds)
     keep = [0, 1, 3, 4]
     reduced_inverse = np.linalg.inv(normal[np.ix_(keep, keep)])
@@ -160,6 +162,47 @@ def test_inflation_of_a_correction_held_at_its_bound_is_that_of_the_fit_without_
     assert fit["inflation"] == pytest.approx(expected, rel=1e-10)
     free_fit, _ = solve(normal, right, names, inside_weight, outside_weight, None)
     assert 1 <= fit["inflation"] < free_fit["inflation"]
+
+
+def test_inflation_with_a_correction_held_at_its_bound_stays_that_of_the_free_fit():
+    """Default: a bound changes the correction, not the moon uncertainty, which keeps the free-fit inflation."""
+    rng = np.random.default_rng(5)
+    names = ["depth", 0, 1]
+    normal, right, inside_weight, outside_weight = random_problem(rng, names)
+    free = np.linalg.solve(normal, right)
+    bounds = {"u1": 0.3, "u2": 0.2, "impact_squared": 0.1, "max_impact_squared": 0.9, "depth": -free[2] - 0.2}
+    fit, coefficients = solve(normal, right, names, inside_weight, outside_weight, bounds)
+    free_fit, _ = solve(normal, right, names, inside_weight, outside_weight, None)
+
+    assert fit["bounds_active"] == ["depth>=0"]
+    assert coefficients[2] == pytest.approx(-bounds["depth"], abs=1e-12)
+    assert fit["inflation"] == pytest.approx(free_fit["inflation"], rel=1e-12)
+
+
+def test_a_moon_window_on_the_planet_cannot_take_the_planet_depth_through_the_bound():
+    """The KOI-1792 null case (2026-11-24): the moon window is the planet transit, so the moon and the
+    depth columns are nearly the same. The data want the planet gone (a depth correction below -k^2);
+    the bound holds the planet at zero depth and the moon takes the dip. The free-fit inflation keeps
+    the degeneracy, so the moon SNR stays low; the frozen constrained inflation drops it."""
+    rng = np.random.default_rng(11)
+    n = 400
+    inside = np.zeros(n, bool)
+    inside[150:250] = True
+    planet = np.where(inside, 1.0, 0.0) * (1 + 0.02 * rng.normal(size=n))
+    design = np.column_stack([np.ones(n), inside.astype(float), -planet])
+    flux = 0.002 * planet + 1e-4 * rng.normal(size=n)
+    normal, right = design.T @ design, design.T @ flux
+    names = ["depth"]
+    inside_weight, outside_weight = float(np.sum(inside)), float(np.sum(~inside))
+    bounds = {"u1": 0.3, "u2": 0.2, "impact_squared": 0.1, "max_impact_squared": 0.9, "depth": 0.0014}
+    fit, coefficients = solve(normal, right, names, inside_weight, outside_weight, bounds)
+    frozen, _ = solve(normal, right, names, inside_weight, outside_weight, dict(bounds, free_inflation=False))
+    free_fit, _ = solve(normal, right, names, inside_weight, outside_weight, None)
+
+    assert fit["bounds_active"] == ["depth>=0"] and frozen["bounds_active"] == ["depth>=0"]
+    assert coefficients[2] == pytest.approx(-0.0014, abs=1e-12)
+    assert fit["inflation"] == pytest.approx(free_fit["inflation"], rel=1e-12)
+    assert fit["inflation"] > 10 * frozen["inflation"]
 
 
 def test_limb_darkening_ends_inside_the_kipping_region():

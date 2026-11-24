@@ -81,7 +81,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                   fap_threshold=0.01, null_seed=0, detrend_window=None, duration_from_fit=True,
                  detrend_mask='auto', fix_impact_param=False, retrograde=True, null_stop_fap=0.1,
                  scramble_runs=0, scramble_trigger_fap=0.1, ttv_prior_from_data=True, moon_windows_follow_ttv=True,
-                 physical_planet_bounds=True, fold_start_from_input_duration=True, moon_motion=True):
+                 physical_planet_bounds=True, fold_start_from_input_duration=True, moon_motion=True,
+                 free_fit_inflation=True):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -254,6 +255,12 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             and its window and template follow the contact times of its own projected speed (audit
             items G3, G4). False keeps the frozen offsets and one moon duration, only to reproduce
             the frozen paper version (tag emls-paper-v2).
+        free_fit_inflation : bool, optional
+            True (default) widens the moon-depth uncertainty by the free joint fit also when a
+            physical bound holds a planet correction (see `JointPlanetFit.solve_planet_normal`), so a moon
+            window on the planet transit cannot take the planet depth when the bound sets it to
+            zero. False keeps the constrained-covariance inflation of tags emls-paper-v2/v3, only to
+            reproduce them.
         """
         self.object_dir = object_dir
         self.cpus = cpus
@@ -295,6 +302,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.fix_impact_param = bool(fix_impact_param)
         self.search_retrograde = bool(retrograde)
         self.moon_motion = bool(moon_motion)
+        self.free_fit_inflation = bool(free_fit_inflation)
         self.moon_crossings = self.moon_window_centres = self.moon_duration_scales = None
         self.recovered_sense = self.injection_sense_match = None
         self.fit_rp_per_transit = fit_rp_per_transit

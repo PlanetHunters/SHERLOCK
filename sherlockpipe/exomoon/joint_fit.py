@@ -261,10 +261,17 @@ class JointPlanetFit:
         means of the corrected flux in and out of the window (the gradient in those two
         coefficients stays zero at the constrained optimum).
 
-        The inflation is the moon-amplitude uncertainty over that of a plain difference of means.
-        Free, the planet terms widen it to sqrt((N^-1)_11). A correction held at a bound is not
-        free: with the active constraints A_W x = b_W treated as equalities, the covariance of the
-        coefficients is N^-1 - N^-1 A_W^T (A_W N^-1 A_W^T)^-1 A_W N^-1, so the inflation uses its
+        The inflation is the moon-amplitude uncertainty over that of a plain difference of means:
+        the planet terms widen it to sqrt((N^-1)_11), the free-fit value, also when a bound is
+        active (bounds["free_inflation"], the default). A bound changes the corrections, not how
+        well the data tell the moon from the planet: when the moon window falls on the planet
+        transit (the shortest moon periods), the moon and planet-depth columns are nearly the same
+        and the free inflation is large; a bound that holds the planet depth at zero would, with
+        the constrained covariance, drop that degeneracy and let the moon take the whole planet
+        transit at a high SNR (found in the null searches of KOI-1792, SNR 12-27 against 1-2
+        unbounded, 2026-11-24). With bounds["free_inflation"] False (the emls-paper-v2/v3 model),
+        the active constraints A_W x = b_W are treated as equalities, the covariance of the
+        coefficients is N^-1 - N^-1 A_W^T (A_W N^-1 A_W^T)^-1 A_W N^-1, and the inflation uses its
         (1, 1) element. It is never below 1, since holding every planet term fixed leaves the
         plain difference of means. "bounds_active" lists the constraints held at the bound.
         """
@@ -287,9 +294,10 @@ class JointPlanetFit:
             labels, matrix, limits = cls.planet_constraints(names, bounds)
             if len(labels) and np.any(matrix @ coefficients > limits):
                 coefficients, active = cls.constrained_planet_solution(normal_inverse, coefficients, matrix, limits)
-                if active:
+                if active and not bounds.get("free_inflation", True):
                     held = normal_inverse @ matrix[active].T
                     moon_variance = moon_variance - held[1] @ np.linalg.solve(matrix[active] @ held, held[1])
+                if active:
                     bounds_active = [labels[index] for index in active]
         planet_coefficients = np.zeros(n_columns)
         planet_coefficients[np.asarray(keep[2:], dtype=np.int64)] = coefficients[2:]
@@ -439,8 +447,9 @@ class JointPlanetFit:
         """Return the reference of the physical region of the planet corrections, or None when it is off.
 
         {"u1", "u2": the limb darkening of the subtracted planet; "impact_squared": its b^2;
-        "max_impact_squared": the largest corrected b^2; "depth": its k^2}, all from
-        `null_planet_params`, the model the derivative columns are taken at.
+        "max_impact_squared": the largest corrected b^2; "depth": its k^2; "free_inflation": the
+        `free_fit_inflation` option (see `solve_planet_normal`)}, all from `null_planet_params`, the
+        model the derivative columns are taken at.
 
         The largest b^2 is (1 + k)^2, the last one with a transit, when the subtracted planet is
         grazing (b > 1 - k), and (1 - k)^2 otherwise: the b^2 column is the first-order change of a
@@ -458,7 +467,7 @@ class JointPlanetFit:
         grazing = impact > 1 - k
         return {"u1": float(params.u[0]), "u2": float(params.u[1]), "impact_squared": impact ** 2,
                 "max_impact_squared": (1 + k) ** 2 if grazing else (1 - k) ** 2, "depth": k ** 2,
-                "grazing": bool(grazing)}
+                "grazing": bool(grazing), "free_inflation": bool(getattr(self, "free_fit_inflation", True))}
 
     @classmethod
     def planet_correction(cls, fit, columns):
