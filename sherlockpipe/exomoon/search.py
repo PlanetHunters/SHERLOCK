@@ -82,7 +82,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  detrend_mask='auto', fix_impact_param=False, retrograde=True, null_stop_fap=0.1,
                  scramble_runs=0, scramble_trigger_fap=0.1, ttv_prior_from_data=True, moon_windows_follow_ttv=True,
                  physical_planet_bounds=True, fold_start_from_input_duration=True, moon_motion=True,
-                 free_fit_inflation=True):
+                 free_fit_inflation=True, follow_large_ttv=True):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -261,6 +261,15 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             window on the planet transit cannot take the planet depth when the bound sets it to
             zero. False keeps the constrained-covariance inflation of tags emls-paper-v2/v3, only to
             reproduce them.
+        follow_large_ttv : bool, optional
+            True (default) lets the planet stage follow a timing variation of hours, such as a
+            240-min TTV from another planet: the sinusoid periods of the timing model reach twice the
+            planet period even when epochs are missing (`fit_timing_model`), the timing model moves the
+            t0 prior centres and the pre-pass offsets by up to T14 instead of T14 / 4, the free
+            mid-time of each epoch is searched around the pre-pass offset (`measure_epoch_times`), and
+            the timing pre-pass is repeated on its own offsets until they settle
+            (`measure_epoch_offsets`), so the fold that sets the planet shape is not smeared. False
+            keeps the behaviour of tag emls-paper-v4, only to reproduce it.
         """
         self.object_dir = object_dir
         self.cpus = cpus
@@ -303,6 +312,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.search_retrograde = bool(retrograde)
         self.moon_motion = bool(moon_motion)
         self.free_fit_inflation = bool(free_fit_inflation)
+        self.follow_large_ttv = bool(follow_large_ttv)
         self.moon_crossings = self.moon_window_centres = self.moon_duration_scales = None
         self.recovered_sense = self.injection_sense_match = None
         self.fit_rp_per_transit = fit_rp_per_transit
