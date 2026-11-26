@@ -27,6 +27,15 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
     subtraction and the derivatives of the subtracted model that the joint fit corrects.
     """
 
+    PREPASS_MAX_PASSES = 3
+    """Most timing pre-passes with follow_large_ttv (see `measure_epoch_offsets`)."""
+    PREPASS_TOLERANCE = 5.0 / 1440
+    """The pre-pass stops repeating once no offset moves by more than this (days)."""
+    PREPASS_REPEAT_FRACTION = 1 / 8
+    """The pre-pass is repeated only when an offset exceeds this fraction of T14: smaller offsets barely
+    smear the fold, and a repeat would only move the detrending masks of a few-minute TTV by a fraction of a
+    minute (the controls Kepler-1718 b and KOI-1808.01, 5-min sinusoids, changed SNR by 0.1)."""
+
     def check_fitted_duration(self):
         """Warn when the fold-fitted T14 differs from the input one, which sets the planet speed."""
         self._speed_logged = False  # the speed may change with the fitted geometry, so it is logged again
@@ -769,35 +778,64 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         undetrended curve, each epoch normalised on its own (`normalise_epochs`), and its timing model
         (`observed_timing_prior`), when it finds one, sets epoch_offsets {epoch number: days}, which
         `epoch_distance` and `remove_non_transit_flux` add to the linear ephemeris. The offsets are
-        clipped at T14 / 4 like the prior centres.
+        clipped at T14 / 4 like the prior centres, or at T14 with follow_large_ttv.
+
+        With follow_large_ttv a pre-pass whose timing model moves an epoch by more than
+        PREPASS_REPEAT_FRACTION of T14 is repeated on its own offsets, up to PREPASS_MAX_PASSES times,
+        until they move by less than PREPASS_TOLERANCE: a TTV of hours
+        smears the first fold (Kepler-538 b with 240 min: T14 6.7 h -> 12.9 h), and the mid-times
+        measured with that shape are tens of minutes off, while the next pass folds on the offsets.
         """
         self.epoch_offsets = None
         self.prepass_timing = None
         if not self.moon_windows_follow_ttv or flux_err is None:
             return
-        pre = copy.copy(self)
-        pre.epoch_offsets = None
-        pre.null_runs = 0
-        try:
-            with tempfile.TemporaryDirectory() as plots_dir:
-                pre.object_dir = plots_dir
-                trimmed = pre.remove_non_transit_flux(np.asarray(time), np.asarray(flux), np.asarray(flux_err),
-                                                      pre.bary_t0s, np.max(pre.planet_mass_grid))
-                pre.subtract_planet_transit(*trimmed, mode='subtract')
-        except Exception as error:  # the main planet stage reports its own failures
-            logging.info("Timing pre-pass failed (%s); the windows stay on the linear ephemeris", error)
-            return
-        model = pre.ttv_model
-        self.prepass_timing = self.prepass_timing_summary(pre)
-        if model is None or model["name"] == "none":
-            logging.info("Timing pre-pass: no timing model, the windows stay on the linear ephemeris")
-            return
+        follow = getattr(self, "follow_large_ttv", False)
         numbers = np.round((np.asarray(self.bary_t0s, dtype=float) - self.planet_t0) / self.planet_period)
-        fitted = {"name": model["name"], "period": model["period"],
-                  "coefficients": np.asarray(model["coefficients_min"], dtype=float) / 1440}
-        limit = self.planet_duration / 4
-        offsets = np.clip(self.evaluate_timing_model(fitted, np.asarray(self.bary_t0s, dtype=float), numbers),
-                          -limit, limit)
+        limit = self.planet_duration if follow else self.planet_duration / 4
+        offsets, model, summary, passes = None, None, None, 0
+        for passes in range(1, (self.PREPASS_MAX_PASSES if follow else 1) + 1):
+            pre = copy.copy(self)
+            pre.epoch_offsets = None if offsets is None else {int(n): float(o) for n, o in zip(numbers, offsets)}
+            pre.null_runs = 0
+            try:
+                with tempfile.TemporaryDirectory() as plots_dir:
+                    pre.object_dir = plots_dir
+                    trimmed = pre.remove_non_transit_flux(np.asarray(time), np.asarray(flux), np.asarray(flux_err),
+                                                          pre.bary_t0s, np.max(pre.planet_mass_grid))
+                    pre.subtract_planet_transit(*trimmed, mode='subtract')
+            except Exception as error:  # the main planet stage reports its own failures
+                if offsets is None:
+                    logging.info("Timing pre-pass failed (%s); the windows stay on the linear ephemeris", error)
+                    return
+                logging.info("Timing pre-pass %d failed (%s); the offsets of pass %d are kept", passes, error,
+                             passes - 1)
+                break
+            new_model = pre.ttv_model
+            if new_model is None or new_model["name"] == "none":
+                if offsets is not None:
+                    logging.info("Timing pre-pass %d: no timing model; the offsets of pass %d are kept", passes,
+                                 passes - 1)
+                    break
+                self.prepass_timing = self.prepass_timing_summary(pre)
+                logging.info("Timing pre-pass: no timing model, the windows stay on the linear ephemeris")
+                return
+            fitted = {"name": new_model["name"], "period": new_model["period"],
+                      "coefficients": np.asarray(new_model["coefficients_min"], dtype=float) / 1440}
+            new_offsets = np.clip(self.evaluate_timing_model(fitted, np.asarray(self.bary_t0s, dtype=float),
+                                                             numbers), -limit, limit)
+            change = np.inf if offsets is None else float(np.max(np.abs(new_offsets - offsets)))
+            offsets, model, summary = new_offsets, new_model, self.prepass_timing_summary(pre)
+            if follow:
+                logging.info("Timing pre-pass %d: %s timing model, offsets up to %.1f min%s", passes, model["name"],
+                             np.max(np.abs(offsets)) * 1440,
+                             "" if not np.isfinite(change) else ", changed by up to %.1f min" % (change * 1440))
+            if change < self.PREPASS_TOLERANCE or \
+                    np.max(np.abs(offsets)) <= self.PREPASS_REPEAT_FRACTION * self.planet_duration:
+                break
+        self.prepass_timing = summary
+        if follow:
+            self.prepass_timing["passes"] = passes
         self.epoch_offsets = {int(n): float(o) for n, o in zip(numbers, offsets)}
         self.prepass_timing["offsets_t0s"] = [float(t0) for t0 in self.bary_t0s]
         self.prepass_timing["offsets_minutes"] = [float(o) * 1440 for o in offsets]
@@ -812,7 +850,8 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         The timing model written as ttv_timing_model is fitted by the main planet stage after the windows
         follow the pre-pass offsets, so it holds only the residual timing; this keeps the variation of the
         planet itself: the pre-pass model, its epochs and their measured times and precisions (minutes).
-        offsets_minutes, the shifts applied to the windows at offsets_t0s (clipped at T14 / 4), is set when a
+        offsets_minutes, the shifts applied to the windows at offsets_t0s (clipped at T14 / 4, or T14 with
+        follow_large_ttv), is set when a
         model is found.
         """
         measured = getattr(pre, "ttv_measured", None)

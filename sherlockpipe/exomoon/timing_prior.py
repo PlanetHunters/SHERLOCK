@@ -97,11 +97,15 @@ class TimingPrior:
         return np.column_stack(columns)
 
     @classmethod
-    def fit_timing_model(cls, times, numbers, oc, precisions, all_times, all_numbers):
+    def fit_timing_model(cls, times, numbers, oc, precisions, all_times, all_numbers, spacing_from_all=False):
         """Fit the timing models and keep the one with the lowest BIC.
 
         The models are no variation, a linear ephemeris correction, and that correction plus a
         sinusoid whose period is searched between the baseline and twice the median epoch spacing.
+        With spacing_from_all the spacing is that of all epochs (all_times, the planet period), not
+        of the measured ones: when every other epoch is missing, the median spacing of the measured
+        epochs is 1.5 periods and the grid stops at 3 periods, so a 180-d TTV of an 82-d planet
+        (Kepler-538 b) could not be fitted and the model was none.
         The excess scatter counts as one more parameter, and the period as another. Epochs further
         than TTV_OUTLIER_SIGMA from the chosen model are dropped and the models refitted once.
 
@@ -120,7 +124,8 @@ class TimingPrior:
                 candidates.append(("linear", None))
             if len(y) >= cls.TTV_SINUSOID_MIN_EPOCHS:
                 baseline = t.max() - t.min()
-                spacing = np.median(np.diff(np.sort(t)))
+                spaced = np.asarray(all_times, float) if spacing_from_all and len(all_times) > 1 else t
+                spacing = np.median(np.diff(np.sort(spaced)))
                 if baseline > 0 and spacing > 0 and 1 / baseline < 0.5 / spacing:
                     frequencies = np.linspace(1 / baseline, 0.5 / spacing, cls.TTV_PERIOD_GRID_SIZE)
                     candidates += [("sinusoid", 1 / f) for f in frequencies]
@@ -161,14 +166,18 @@ class TimingPrior:
             coverage than min_transit_completeness.
         """
         offsets = []
+        follow = getattr(self, "follow_large_ttv", False)
         for t0, precision in zip(self.bary_t0s, precisions):
             mask = np.abs(time - t0) < duration_window
             if precision is None or np.sum(mask) < self.min_cadences_per_t0:
                 offsets.append(None)
                 continue
+            # With follow_large_ttv the search starts at the pre-pass offset of the epoch (0 without one), so
+            # its +-T14 / 2 bracket reaches a mid-time beyond T14 / 2 from the linear ephemeris.
+            start = t0 + (self.epoch_offset(t0, is_time=True) if follow else 0.0)
             epoch_params = copy.copy(params)
-            epoch_params.t0, epoch_params.u = t0, self.ab
-            theta, _, status = self.fit_single_t0(time[mask], flux[mask], flux_err[mask], t0, duration_window,
+            epoch_params.t0, epoch_params.u = start, self.ab
+            theta, _, status = self.fit_single_t0(time[mask], flux[mask], flux_err[mask], start, duration_window,
                                                   epoch_params, self.exposure_at(time[mask]), None)
             # The same coverage rule as the subtraction: an epoch short of in-transit points is dropped there,
             # and its free mid-time is poorly constrained, so it does not enter the timing model.
@@ -199,14 +208,17 @@ class TimingPrior:
         self.ttv_model = None
         centres, excess = np.zeros(len(self.bary_t0s)), 0.0
         if len(usable) >= self.TTV_TREND_MIN_EPOCHS:
+            follow = getattr(self, "follow_large_ttv", False)
             model = self.fit_timing_model(np.asarray(self.bary_t0s)[usable], numbers[usable],
                                           [offsets[i] for i in usable], [precisions[i] for i in usable],
-                                          np.asarray(self.bary_t0s), numbers)
-            limit = duration_window / 8
+                                          np.asarray(self.bary_t0s), numbers, spacing_from_all=follow)
+            # duration_window is twice the input T14. With follow_large_ttv the centres may move by T14, which
+            # keeps the whole transit and T14 / 2 of baseline inside the +-2 T14 epoch window.
+            limit = duration_window / 2 if follow else duration_window / 8
             centres = np.clip(model["centres"], -limit, limit)
             if np.any(centres != model["centres"]):
-                logging.warning("The timing model moves some epochs by more than T14 / 4 (%.1f min); the t0 prior "
-                                "centres are clipped there", limit * 1440)
+                logging.warning("The timing model moves some epochs by more than %s (%.1f min); the t0 prior "
+                                "centres are clipped there", "T14" if follow else "T14 / 4", limit * 1440)
             excess = model["excess"]
             self.ttv_model = {"name": model["name"], "period": model["period"],
                               "coefficients_min": [float(c) * 1440 for c in model["coefficients"]],
