@@ -20,7 +20,14 @@ def parse_args(argv=None):
                     help="Smallest moon radius in Earth radii. Default: planet radius / 20.")
     ap.add_argument('--max_moon_radius', type=float, default=None,
                     help="Largest moon radius in Earth radii. Default: planet radius / 2.")
-    ap.add_argument('--period_grid_size', type=int, default=10000, help="Number of moon periods searched.")
+    ap.add_argument('--period_grid_size', type=int, default=10000,
+                    help="Number of moon periods searched with --fixed_grid.")
+    ap.add_argument('--fixed_grid', action='store_true',
+                    help="Search period_grid_size log-spaced periods x 25 phases instead of the grid set by the "
+                         "physical scenario of the target.")
+    ap.add_argument('--grid_tolerance', type=float, default=0.25,
+                    help="Largest moon shift, as a fraction of the moon transit duration, that the nearest point of "
+                         "the adaptive grid may leave.")
     ap.add_argument('--radius_grid_size', type=int, default=20, help="Number of moon radius templates.")
     ap.add_argument('--curve', type=int, default=None,
                     help="SHERLOCK curve number (lc_<curve>.csv), used as is unless 0. Default: lc_0.csv, the curve "
@@ -77,4 +84,5 @@ if __name__ == '__main__':
              args.use_fit, args.max_moon_density, args.subtract_mode, args.exposure_time, args.ttv_prior_minutes,
              args.null_runs, args.fap_threshold, args.detrend_window, args.detrend_mask, args.impact_param,
              args.fix_impact_param, args.null_stop_fap or None, args.scramble_runs,
-             args.scramble_trigger_fap or None)
+             args.scramble_trigger_fap or None, adaptive_grid=False if args.fixed_grid else None,
+             grid_tolerance=args.grid_tolerance)

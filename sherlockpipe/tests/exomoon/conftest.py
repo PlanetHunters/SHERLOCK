@@ -21,3 +21,23 @@ def instantaneous_exposure_by_default(monkeypatch):
         original(self, *args, **kwargs)
 
     monkeypatch.setattr(ExoMoonLeastSquares, "__init__", init)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def fixed_grid_by_default():
+    """Build EMLS with adaptive_grid=False unless a test passes it.
+
+    The tests written for the fixed grid (period_grid_size periods x 25 phases) keep it; the
+    adaptive grid tests pass adaptive_grid=True. Session scope, so the module-scoped fixtures get
+    it too.
+    """
+    original = ExoMoonLeastSquares.__init__
+
+    @functools.wraps(original)
+    def init(self, *args, **kwargs):
+        kwargs.setdefault("adaptive_grid", False)
+        original(self, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ExoMoonLeastSquares, "__init__", init)
+        yield

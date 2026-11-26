@@ -524,7 +524,7 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
              max_moon_density=5.5, subtract_mode='subtract', exposure_time=None, ttv_prior_minutes=None,
              null_runs=100, fap_threshold=0.01, detrend_window=None,
              detrend_mask='auto', impact_param=None, fix_impact_param=False, null_stop_fap=0.1,
-             scramble_runs=100, scramble_trigger_fap=0.1):
+             scramble_runs=100, scramble_trigger_fap=0.1, adaptive_grid=None, grid_tolerance=0.25):
     """Run EMLS for one candidate of a SHERLOCK results directory.
 
     Outputs go to ``<object_dir>/emls_<candidate>``: the EMLS plots, ``emls.log`` and
@@ -539,7 +539,12 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
     candidate : int
         1-based candidate number.
     period_grid_size, radius_grid_size : int, optional
-        EMLS grid sizes, default 10000 and 20.
+        EMLS grid sizes, default 10000 and 20. period_grid_size is used only with adaptive_grid False.
+    adaptive_grid : bool, optional
+        Set the moon period and phase grid from the physical scenario. Default None: the
+        `ExoMoonLeastSquares` default (True).
+    grid_tolerance : float, optional
+        Largest moon shift of the adaptive grid, as a fraction of the moon transit duration, default 0.25.
     cpus : int, optional
         Processes for the search. Defaults to all CPUs but one.
     max_moon_density : float, optional
@@ -599,7 +604,7 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
                        period_grid_size, radius_grid_size, cpus, curve, lc_file, use_fit, max_moon_density,
                        subtract_mode, exposure_time, ttv_prior_minutes, null_runs, fap_threshold, detrend_window,
                        detrend_mask, impact_param, fix_impact_param, null_stop_fap, scramble_runs,
-                       scramble_trigger_fap)
+                       scramble_trigger_fap, adaptive_grid, grid_tolerance)
     except Exception:
         logging.exception("EMLS failed for candidate %d; previous results, if any, are kept in %s", candidate,
                           final_dir)
@@ -616,7 +621,8 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
 def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, max_moon_radius, period_grid_size,
          radius_grid_size, cpus, curve, lc_file, use_fit, max_moon_density, subtract_mode, exposure_time,
          ttv_prior_minutes=None, null_runs=0, fap_threshold=0.01, detrend_window=None, detrend_mask='auto',
-         impact_param=None, fix_impact_param=False, null_stop_fap=0.1, scramble_runs=0, scramble_trigger_fap=0.1):
+         impact_param=None, fix_impact_param=False, null_stop_fap=0.1, scramble_runs=0, scramble_trigger_fap=0.1,
+         adaptive_grid=None, grid_tolerance=0.25):
     inputs = build_inputs(object_dir, candidate, mask, planet_mass, min_moon_radius, max_moon_radius, curve, lc_file,
                           use_fit, exposure_time)
     star, planet, moon = inputs["star"], inputs["planet"], inputs["moon"]
@@ -646,7 +652,8 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
         fap_threshold=fap_threshold, duration_from_fit=inputs["sources"].get("duration") != "candidates.csv",
         detrend_window=(DETREND_DURATIONS * planet["duration"] if detrend_window is None else float(detrend_window))
         if inputs["detrend"] else None, detrend_mask=detrend_mask, fix_impact_param=fix_impact_param,
-        null_stop_fap=null_stop_fap, scramble_runs=scramble_runs, scramble_trigger_fap=scramble_trigger_fap)
+        null_stop_fap=null_stop_fap, scramble_runs=scramble_runs, scramble_trigger_fap=scramble_trigger_fap,
+        grid_tolerance=grid_tolerance, **({} if adaptive_grid is None else {"adaptive_grid": adaptive_grid}))
     # EMLS keeps an epoch only with at least min_cadences_per_t0 points within two durations.
     kept = list(emls.bary_t0s)
     window = planet["duration"] * 2
@@ -674,6 +681,7 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
                            "retrograde_searched": emls.search_retrograde,
                            "age_gyr": TIDAL_SURVIVAL_AGE_GYR, "k2_q_factor": TIDAL_SURVIVAL_K2_Q_FACTOR},
         "sources": inputs["sources"], "period_grid_size": period_grid_size,
+        "adaptive_grid": emls.adaptive_grid, "grid": emls.grid_info,
         "radius_grid_size": radius_grid_size, "epochs_in_span": len(inputs["t0s"]),
         "min_points_per_epoch": min_points, "epochs_kept": len(kept), "epochs_skipped": skipped,
         "epochs_used": len(emls.bary_t0s), "epochs_dropped_fit": emls.epochs_dropped_fit,

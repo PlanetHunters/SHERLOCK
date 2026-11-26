@@ -550,6 +550,98 @@ class MoonOrbits:
         else:
             return np.linspace(min, max, samples)
 
+    # Adaptive grid (adaptive_grid True, see `adaptive_moon_grid`).
+    GRID_DLNP_MAX = 0.01
+    GRID_MIN_PHASES = 4
+    GRID_MAX_PHASES = 64
+    GRID_FINE_SAMPLES = 20001
+
+    @staticmethod
+    def adaptive_moon_grid(min_period, max_period, tau, duration, span, tolerance=0.25, moon_motion=True,
+                           dlnp_max=0.01, min_phases=4, max_phases=64, min_periods=31, fine_samples=20001):
+        """Return the moon period and phase grid that the physical scenario needs.
+
+        A hypothesis (P, alpha) puts the moon at Delta_e = tau cos(alpha + 2 pi (T_e - t0) / P) from
+        the planet at epoch e, tau = a_m / v_p. Two neighbouring hypotheses differ only when they move
+        the moon by a sizeable part of its transit duration D, so the grid keeps the nearest point,
+        half a step away, within tolerance x D in the worst epoch:
+
+        - phase: dalpha <= 2 tolerance D / tau, i.e. at least pi tau / (tolerance D) phases;
+        - period: dlnP <= 2 tolerance D P / (2 pi tau T), T the span of the epochs;
+        - when 2 tau <= tolerance D the moon never leaves the planet by more than tolerance D: one
+          phase is enough and the period step is dlnp_max, which follows the slow change of tau.
+
+        With moon_motion the moon transit can be shorter than D: by 1 / (1 + 2 pi tau / P) at most
+        (the moon moving with the planet at its orbital speed 2 pi a_m / P), and never below D - 2 tau
+        (the moon moves at most 2 a_m with respect to the planet, which matters when its orbit is
+        shorter than the transit). That shortest duration is used, so the criterion is conservative. The period step is never above dlnp_max,
+        and the grid keeps min_periods periods at least (the running median of the spectra).
+
+        The phase grid is one rectangle of N = 2^k phases (the largest need, between min_phases and
+        max_phases); each period evaluates a subset of it with an even stride, 2^j phases (1 where
+        the moon is unresolvable, else between min_phases and N), the smallest that meets the need.
+
+        Parameters
+        ----------
+        min_period, max_period : float
+            Moon period range in days, kept as the first and last grid points.
+        tau : callable
+            tau(periods) -> largest moon offset a_m / v_p in days, vectorised.
+        duration : float
+            Moon transit duration D at the planet speed, days.
+        span : float
+            Time between the first and the last epoch with data, days.
+        tolerance : float, optional
+            Largest moon shift, as a fraction of D, that the nearest grid point may leave.
+
+        Returns
+        -------
+        tuple
+            (period_grid, alpha_grid, phase_counts, info): the phases evaluated at each period
+            are alpha_grid[::len(alpha_grid) // phase_counts[j]].
+        """
+        if min_period >= max_period:
+            raise ValueError(f"No valid moon period range: minimum {min_period} d is not below maximum {max_period} d")
+        if not tolerance > 0:
+            raise ValueError(f"grid_tolerance must be positive, got {tolerance}")
+
+        def need(periods):
+            periods = np.asarray(periods, dtype=float)
+            taus = np.asarray(tau(periods), dtype=float)
+            shortest = np.maximum(duration / (1 + 2 * np.pi * taus / periods), duration - 2 * taus) if moon_motion \
+                else np.full(len(periods), duration)
+            resolvable = 2 * taus > tolerance * shortest
+            with np.errstate(divide="ignore", invalid="ignore"):
+                dlnp = np.where(resolvable & (span > 0), 2 * tolerance * shortest * periods / (2 * np.pi * taus * span),
+                                np.inf)
+                phases = np.where(resolvable, np.ceil(np.pi * taus / (tolerance * shortest)), 1)
+            return taus, shortest, resolvable, np.minimum(dlnp, dlnp_max), phases
+
+        ln_fine = np.linspace(np.log(min_period), np.log(max_period), fine_samples)
+        _, _, _, step, _ = need(np.exp(ln_fine))
+        # Steps needed up to each fine point; the larger of the two ends of each cell keeps the step
+        # below the need where it changes fast (the edge of the unresolvable regime).
+        inverse = 1 / step
+        cumulative = np.concatenate([[0.0], np.cumsum(np.maximum(inverse[1:], inverse[:-1]) * np.diff(ln_fine))])
+        steps = max(int(np.ceil(cumulative[-1] - 1e-9)), min_periods - 1, 1)
+        period_grid = np.exp(np.interp(np.linspace(0, cumulative[-1], steps + 1), cumulative, ln_fine))
+        period_grid[0], period_grid[-1] = min_period, max_period
+        taus, shortest, resolvable, _, phases = need(period_grid)
+        pow2 = lambda n: 2 ** np.ceil(np.log2(np.maximum(n, 1))).astype(int)
+        largest_need = int(np.max(phases))
+        size = int(np.clip(pow2(largest_need), min_phases, max_phases))
+        size = 2 ** int(np.floor(np.log2(size)))
+        counts = np.where(resolvable, np.clip(pow2(phases), min(min_phases, size), size), 1).astype(int)
+        alpha_grid = np.linspace(0, 2 * np.pi - 2 * np.pi / size, size)
+        info = {"periods": int(len(period_grid)), "phases": size, "hypotheses": int(np.sum(counts)),
+                "rectangle": int(len(period_grid) * size), "tolerance": float(tolerance),
+                "tau_min": float(taus[0]), "tau_max": float(taus[-1]), "duration": float(duration),
+                "shortest_duration": float(np.min(shortest)), "span": float(span),
+                "unresolvable_below": float(period_grid[np.argmax(resolvable)]) if np.any(resolvable) else None,
+                "all_unresolvable": bool(not np.any(resolvable)), "phases_needed_max": largest_need,
+                "phases_capped": bool(largest_need > size), "phase_counts_range": [int(counts.min()), int(counts.max())]}
+        return period_grid, alpha_grid, counts, info
+
     @staticmethod
     def compute_moon_ts(planet_t0, half_moon_orbit_transit_duration, half_moon_transit_duration):
         """Compute the maximum moon T0 offset (tau) for a given transit.

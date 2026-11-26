@@ -82,7 +82,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  detrend_mask='auto', fix_impact_param=False, retrograde=True, null_stop_fap=0.1,
                  scramble_runs=0, scramble_trigger_fap=0.1, ttv_prior_from_data=True, moon_windows_follow_ttv=True,
                  physical_planet_bounds=True, fold_start_from_input_duration=True, moon_motion=True,
-                 free_fit_inflation=True):
+                 free_fit_inflation=True, adaptive_grid=True, grid_tolerance=0.25):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -261,6 +261,14 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             window on the planet transit cannot take the planet depth when the bound sets it to
             zero. False keeps the constrained-covariance inflation of tags emls-paper-v2/v3, only to
             reproduce them.
+        adaptive_grid : bool, optional
+            True (default) sets the moon period and phase grid from the physical scenario of the target
+            (`MoonOrbits.adaptive_moon_grid`): each neighbouring hypothesis moves the moon by at most
+            grid_tolerance of its transit duration in the worst epoch, and period_grid_size is not used.
+            False keeps the fixed grid of tag emls-paper-v4: period_grid_size log-spaced periods x 25 phases.
+        grid_tolerance : float, optional
+            Largest moon shift, as a fraction of the moon transit duration, that the nearest point of
+            the adaptive grid may leave, default 0.25.
         """
         self.object_dir = object_dir
         self.cpus = cpus
@@ -303,6 +311,13 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.search_retrograde = bool(retrograde)
         self.moon_motion = bool(moon_motion)
         self.free_fit_inflation = bool(free_fit_inflation)
+        self.adaptive_grid = bool(adaptive_grid)
+        if not grid_tolerance > 0:
+            raise ValueError(f"grid_tolerance must be positive, got {grid_tolerance}")
+        self.grid_tolerance = float(grid_tolerance)
+        # Set by `grid_search`: which (alpha, period) cells were evaluated (None: all) and the grid summary.
+        self.grid_evaluated = None
+        self.grid_info = None
         self.moon_crossings = self.moon_window_centres = self.moon_duration_scales = None
         self.recovered_sense = self.injection_sense_match = None
         self.fit_rp_per_transit = fit_rp_per_transit
@@ -713,11 +728,23 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         finite = np.where(np.isfinite(snr_matrix), snr_matrix, -np.inf)
         if not np.any(np.isfinite(snr_matrix)):
             return None
+        # Adaptive grid: only the evaluated cells are hypotheses, and the parabola goes through the
+        # evaluated phases of the selected period (`grid_search`).
+        evaluated = self.grid_evaluated if self.grid_evaluated is not None \
+            and self.grid_evaluated.shape == np.shape(snr_matrix) else None
+        if evaluated is not None:
+            finite = np.where(evaluated, finite, -np.inf)
         alpha_index, period_index = np.unravel_index(np.argmax(finite), finite.shape)
         period, alpha = float(period_grid[period_index]), float(alpha_grid[alpha_index])
         snr = float(snr_matrix[alpha_index, period_index])
         try:
-            refined = float(ExoMoonLeastSquares.refine_alpha(alpha_grid, -finite)[period_index][0])
+            if evaluated is None:
+                refined = float(ExoMoonLeastSquares.refine_alpha(alpha_grid, -finite)[period_index][0])
+            else:
+                rows = np.flatnonzero(evaluated[:, period_index])
+                refined = float(ExoMoonLeastSquares.refine_alpha(
+                    np.asarray(alpha_grid)[rows], -finite[rows, period_index][:, None])[0][0]) \
+                    if len(rows) >= 3 else np.nan
         except Exception:
             refined = np.nan
         if np.isfinite(refined) and refined != alpha:
@@ -788,7 +815,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         -------
         tuple
             (period_grid, alpha_grid, search_inputs, all_residuals), with the alpha index varying
-            fastest in search_inputs and all_residuals.
+            fastest in search_inputs and all_residuals. With adaptive_grid a period evaluates only
+            a subset of alpha_grid (`adaptive_moon_grid`): the cells between two evaluated phases
+            repeat the evaluated hypothesis and its scores before them, so the (alpha, period)
+            matrices stay rectangular and their maxima are evaluated hypotheses; grid_evaluated
+            marks the evaluated cells (None when all are).
         """
         planet_mass_grid = self.planet_mass_grid
         search_inputs = []
@@ -826,11 +857,18 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             logging.info("Outer moon limit: a = %.3f r_H (Domingos et al. 2006, %s, e_p = %.2f), P = %.4f d",
                          a_max / hill, "retrograde" if self.search_retrograde else "prograde", self.planet_ecc,
                          max_period)
-            period_grid = self.compute_moon_period_grid(min_period, max_period, samples=self.period_grid_size, mode="log")
+            phase_counts = None
+            if self.adaptive_grid:
+                period_grid, alpha_grid, phase_counts = self.adaptive_grid_for(min_period, max_period, planet_mass)
+            else:
+                period_grid = self.compute_moon_period_grid(min_period, max_period, samples=self.period_grid_size,
+                                                            mode="log")
             #period_grid = [2.5, 50]
             for impact_param in impact_params_grid:
-                for moon_period in period_grid:
-                    search_inputs.extend(self.search_inputs(moon_period, alpha_grid, planet_mass, max_period,
+                for index, moon_period in enumerate(period_grid):
+                    alphas = alpha_grid if phase_counts is None else \
+                        alpha_grid[::len(alpha_grid) // phase_counts[index]]
+                    search_inputs.extend(self.search_inputs(moon_period, alphas, planet_mass, max_period,
                                                             impact_param))
         # Each worker gets this object once (see `_set_worker_search`): passing the bound method
         # sent a copy of it, about 20 MB on a 1-minute Kepler curve, with every chunk of 100.
@@ -840,7 +878,81 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                 tqdm(pool.imap(_worker_search, search_inputs, chunksize=100),
                      total=len(search_inputs), disable=not progress)
             )
+        self.grid_evaluated = None
+        if phase_counts is not None:
+            search_inputs, all_residuals, self.grid_evaluated = self.fill_phase_subsets(
+                len(alpha_grid), phase_counts, search_inputs, all_residuals)
         return period_grid, alpha_grid, search_inputs, all_residuals
+
+    @staticmethod
+    def fill_phase_subsets(alpha_count, phase_counts, search_inputs, all_residuals):
+        """Expand the per-period phase subsets of the adaptive grid to the full (alpha, period) rectangle.
+
+        Period j evaluated alpha_grid[::alpha_count // phase_counts[j]], in order. Each cell takes
+        the evaluated hypothesis at or before it, so a stride starts with the evaluated one.
+
+        Returns
+        -------
+        tuple
+            (search_inputs, all_residuals, evaluated): the lists with the alpha index varying
+            fastest, and the boolean (alpha_count, periods) matrix of evaluated cells.
+        """
+        if int(np.sum(phase_counts)) != len(search_inputs):
+            raise ValueError(f"The phase subsets hold {int(np.sum(phase_counts))} hypotheses, the search "
+                             f"{len(search_inputs)}")
+        full_inputs, full_residuals = [], []
+        evaluated = np.zeros((alpha_count, len(phase_counts)), dtype=bool)
+        start = 0
+        for column, count in enumerate(phase_counts):
+            stride = alpha_count // count
+            for row in range(alpha_count):
+                full_inputs.append(search_inputs[start + row // stride])
+                full_residuals.append(all_residuals[start + row // stride])
+            evaluated[::stride, column] = True
+            start += count
+        return full_inputs, full_residuals, evaluated
+
+    def evaluated_residuals(self, all_residuals):
+        """Return the scores of the hypotheses the last `grid_search` evaluated, without the filled cells."""
+        if self.grid_evaluated is None or len(all_residuals) != self.grid_evaluated.size:
+            return all_residuals
+        # all_residuals has the alpha index fastest: the transposed matrix in C order.
+        return [residual for residual, kept in zip(all_residuals, self.grid_evaluated.T.ravel()) if kept]
+
+    def adaptive_grid_for(self, min_period, max_period, planet_mass):
+        """Return (period_grid, alpha_grid, phase_counts) of the adaptive grid for this target and log it.
+
+        tau = a_m / v_p comes from the planet mass of the search (the moon mass is negligible in a_m),
+        D is the moon transit duration of the search and T the span of the epochs it uses (see
+        `adaptive_moon_grid`). The summary is kept in grid_info.
+        """
+        mass = planet_mass * M_earth_to_M_sun
+        duration = self.search_input(max_period, 0.0, planet_mass, max_period,
+                                     self.planet_impact_param).moon_transit_duration
+        epochs = np.asarray(self.bary_t0s, dtype=float)
+        span = float(np.max(epochs) - np.min(epochs)) if len(epochs) > 1 else 0.0
+        period_grid, alpha_grid, phase_counts, info = self.adaptive_moon_grid(
+            min_period, max_period, lambda periods: self.moon_offset(self.compute_semimajor_axis(mass, periods)),
+            duration, span, tolerance=self.grid_tolerance, moon_motion=self.moon_motion,
+            dlnp_max=self.GRID_DLNP_MAX, min_phases=self.GRID_MIN_PHASES, max_phases=self.GRID_MAX_PHASES,
+            min_periods=self.SPECTRUM_KERNEL, fine_samples=self.GRID_FINE_SAMPLES)
+        self.grid_info = info
+        if info["all_unresolvable"]:
+            regime = "the moon is unresolvable (2 tau <= %.2f D) over the whole range" % self.grid_tolerance
+        elif info["unresolvable_below"] > period_grid[0]:
+            regime = "unresolvable (2 tau <= %.2f D, one phase) below P = %.3f d" % (self.grid_tolerance,
+                                                                                    info["unresolvable_below"])
+        else:
+            regime = "resolvable over the whole range"
+        logging.info("Moon grid (adaptive, shift <= %.2f of the moon transit): %d periods x %d phases, %d hypotheses "
+                     "evaluated (%d-%d phases per period%s; fixed grid %d x 25 = %d); tau %.3f-%.3f d, D %.3f d "
+                     "(shortest %.3f d%s), T %.0f d; %s", self.grid_tolerance, info["periods"], info["phases"],
+                     info["hypotheses"], info["phase_counts_range"][0], info["phase_counts_range"][1],
+                     ", %d needed at the longest period, capped" % info["phases_needed_max"]
+                     if info["phases_capped"] else "", self.period_grid_size, self.period_grid_size * 25,
+                     info["tau_min"], info["tau_max"], duration, info["shortest_duration"],
+                     " with moon motion" if self.moon_motion else "", span, regime)
+        return period_grid, alpha_grid, phase_counts
 
     def log_planet_bounds(self, all_residuals):
         """Log once per search how many grid hypotheses hold a planet correction at a physical bound.
@@ -996,15 +1108,16 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                                                               noise_factor=self.red_noise_factor)
         period_grid, alpha_grid, search_inputs, all_residuals = self.grid_search()
         alpha_grid_size = len(alpha_grid)
-        no_data_count = sum(bool(np.isnan(all_residual[3])) for all_residual in all_residuals)
+        evaluated_residuals = self.evaluated_residuals(all_residuals)
+        no_data_count = sum(bool(np.isnan(all_residual[3])) for all_residual in evaluated_residuals)
         if no_data_count > 0:
             logging.warning("%d/%d scenarios had no in-window or out-of-window data and were scored as no detection",
-                            no_data_count, len(all_residuals))
-        unusable_template_count = sum(all_residual[4] for all_residual in all_residuals)
+                            no_data_count, len(evaluated_residuals))
+        unusable_template_count = sum(all_residual[4] for all_residual in evaluated_residuals)
         if unusable_template_count > 0:
             logging.warning("%d/%d scenarios had no usable template (depth 0 at observed times)",
-                            unusable_template_count, len(all_residuals))
-        self.log_planet_bounds(all_residuals)
+                            unusable_template_count, len(evaluated_residuals))
+        self.log_planet_bounds(evaluated_residuals)
         best_residuals_per_scenarios = []
         best_residuals_spectra = []
         best_residuals_spectra_values = []
