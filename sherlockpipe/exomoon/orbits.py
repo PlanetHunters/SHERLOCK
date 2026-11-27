@@ -757,7 +757,11 @@ class MoonOrbits:
         points = np.where((points > lo[:, None]) & (points < hi[:, None]), points, hi[:, None])
         grid = np.sort(np.column_stack([lo, points, hi]), axis=1)
         values = grid - tau * np.cos(phase[:, None] + omega * grid) - level[:, None]
-        values[:, 0], values[:, -1] = np.minimum(values[:, 0], 0.0), np.maximum(values[:, -1], 0.0)
+        # g(lo) <= 0 <= g(hi) holds exactly, but g(hi) = tau (1 - cos(psi_hi)) rounds to 0 or -1e-16 when the moon
+        # turns exactly at hi; the end is then forced strictly positive so the last bracket, which holds that
+        # root, is not lost (a lost root left an epoch without an offset).
+        values[:, 0] = np.minimum(values[:, 0], 0.0)
+        values[:, -1] = np.maximum(values[:, -1], np.finfo(float).tiny)
         # Every bracket is refined; each epoch has at least one (g(lo) <= 0 <= g(hi)).
         epochs, columns = np.nonzero((values[:, :-1] <= 0) != (values[:, 1:] <= 0))
         roots = cls._refine_moon_offset(phase[epochs], tau, omega, kappa, level[epochs], grid[epochs, columns],

@@ -45,6 +45,25 @@ def test_the_implicit_offset_is_the_crossing_root(kappa):
             assert value == pytest.approx(expected, abs=1e-7)
 
 
+
+@pytest.mark.parametrize("kappa", [1.5, 3.0, 8.0])
+def test_a_moon_turning_at_the_bracket_end_keeps_its_root(kappa):
+    """A fast moon that turns exactly at level + tau (g(hi) rounds to 0 or below) still gets one offset per epoch.
+
+    The 2026-11-27 v5 calibration lost that root in one Kepler-1514 b injection (shapes (6,) and (7,))."""
+    rng = np.random.default_rng(int(kappa * 10))
+    for _ in range(300):
+        tau = rng.uniform(0.5, 3.4)
+        omega = kappa / tau
+        level = rng.choice([0.0, -0.2, 0.2])
+        pick = {0.0: "nearest", -0.2: "first", 0.2: "last"}[level]
+        phase = np.array([(-omega * (level + tau)) % (2 * np.pi), 0.3])
+        solved = MoonOrbits.solve_moon_offset(phase, tau, omega, level, pick)
+        assert len(solved) == 2
+        assert np.all(np.abs(solved - level) <= tau + 1e-9)
+        if pick == "last":
+            assert solved[0] == pytest.approx(level + tau, abs=1e-7)
+
 def test_a_slow_moon_has_the_frozen_offsets():
     """|Delta - tau cos(phi)| <= tau kappa |cos sin| = tau kappa / 2 to first order: the frozen model is the small
     v_m / v_p limit."""
