@@ -5,11 +5,12 @@ It gathers on a few dense pages what a vetter needs to judge the selected moon h
 1. summary: planet and search parameters, the decision level, the false-alarm probabilities (Gumbel fit,
    bootstrap upper value, empirical count) with the null histogram, the SNR spectrum and map, the warnings
    EMLS logged, and a table of flags (each with its value, threshold and OK/WARN);
-2. the folded transit in one row: the planet fold alone, the moon stacked alone, and planet plus moon on
+2. the moon parameters of the best hypothesis drawn with the run's values (`parameter_figure`);
+3. the folded transit in one row: the planet fold alone, the moon stacked alone, and planet plus moon on
    the same data, each with its residuals;
-3. timing and noise: the O-C of the fitted epoch times with their precision and the timing prior, the TTV
+4. timing and noise: the O-C of the fitted epoch times with their precision and the timing prior, the TTV
    periodogram, the moon SNR of each epoch with and without it, and the red-noise measurement;
-4. every single transit in the same row of three (planet | moon | planet + moon, with residuals), with the
+5. every single transit in the same row of three (planet | moon | planet + moon, with residuals), with the
    nominal and fitted T0, the rejected epochs marked with the reason, the planet transit shaded and the
    data gaps marked.
 
@@ -35,6 +36,7 @@ from matplotlib.gridspec import GridSpec, GridSpecFromSubplotSpec
 from matplotlib.patches import Rectangle
 from scipy import stats
 
+from sherlockpipe.exomoon.parameter_figure import moon_parameter_values, moon_parameters_figure
 from sherlockpipe.exomoon.plots import (BIN_COLOR, COLORMAP, DATA_COLOR, INJECTED_COLOR, MODEL_COLOR, NOISE_COLOR,
                                         PLANET_COLOR, REFERENCE_COLOR, binned)
 
@@ -570,7 +572,7 @@ def planet_fit_alert(emls):
     durations = f" (T14 {24 * t14:.1f} h fitted, {24 * catalog:.1f} h input)" if _finite(t14) and _finite(catalog) \
         and catalog > 0 else ""
     return (f"PLANET FIT {reason.upper()}{durations}: the planet may not be subtracted correctly, so the moon "
-            f"signal may be a planet residual. Check page 2, panel (a), before reading any moon result.")
+            f"signal may be a planet residual. Check the folded-transit page, panel (a), before reading any moon result.")
 
 
 # ======================================================================================================================
@@ -1366,7 +1368,14 @@ def _red_noise_panels(axes, emls):
     _style(ax)
 
 
-SECTIONS = (("summary", summary_page), ("folded transit", folded_page), ("timing and noise", timing_noise_page),
+def moon_parameters_page(emls, derived):
+    """The best moon hypothesis explained with the run's own values (`parameter_figure`), under the report header."""
+    fig = _page("moon parameters", emls, derived)
+    return [moon_parameters_figure(moon_parameter_values(emls), fig=fig, header=False)]
+
+
+SECTIONS = (("summary", summary_page), ("moon parameters", moon_parameters_page), ("folded transit", folded_page),
+            ("timing and noise", timing_noise_page),
             ("single transits", epoch_row_pages))
 
 

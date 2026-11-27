@@ -13,6 +13,7 @@ from lcbuilder.helper import LcbuilderHelper
 from sherlockpipe import __version__
 from sherlockpipe.exomoon.constants import AU_TO_RSUN, R_earth_to_R_sun
 from sherlockpipe.exomoon.search import ExoMoonLeastSquares
+from sherlockpipe.exomoon.parameter_figure import moon_parameter_values
 from sherlockpipe.exomoon.tides import TIDAL_SURVIVAL_AGE_GYR, TIDAL_SURVIVAL_K2_Q_FACTOR
 from sherlockpipe.system_stability.mr_forecast import MrForecast
 
@@ -777,6 +778,11 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
                  "and limb darkening (u1, u2) it fits with that moon. planet_shape_at_bound tells whether the best moon holds a planet correction at the bound of its physical region (limb darkening of Kipping 2013, a transit that stays full or grazing as fitted, no negative depth), planet_shape_bounds_active which bounds, and planet_bounds_hypotheses how many grid hypotheses do. planet_shape_correction_large marks a b^2 correction beyond 0.1 (a change of b of 0.1 at b = 0.5), where its first-order column is approximate. planet_shape_check is a flag: its bin errors are scaled by the red-noise factor, and a moon inside the transit fails it as a planet residual does. planet_fit_absorbed_fraction measures what "
                  "the fold fit absorbs before that correction.",
     }
+    try:
+        results["moon_parameters"] = moon_parameter_values(emls)
+    except Exception:  # an output for the report must never stop a run
+        logging.exception("EMLS: the moon parameters of the report page could not be gathered")
+        results["moon_parameters"] = None
     with open(os.path.join(output_dir, "emls_results.json"), "w") as file:
         json.dump(_json_safe(results), file, indent=2, allow_nan=False)
     logging.info("EMLS finished: SNR %.2f at P=%.4f d, alpha=%.3f rad, FAP %s, detected=%s, single event=%s",

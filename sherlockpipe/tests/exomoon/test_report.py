@@ -182,8 +182,8 @@ def reported_run(tmp_path_factory):
 def test_run_writes_the_report(reported_run):
     path = os.path.join(reported_run.object_dir, report.REPORT_NAME)
     assert reported_run.report_path == path and os.path.exists(path)
-    # summary, folded transit, timing and noise, and the 4 epochs on one page; no section failed.
-    assert pdf_pages(path) == 4
+    # summary, moon parameters, folded transit, timing and noise, and the 4 epochs on one page; no section failed.
+    assert pdf_pages(path) == 5
     assert not reported_run.report_derived.get("error")
     assert reported_run.report_derived["decision"] == "candidate"
     assert reported_run.keep_report_data is False
