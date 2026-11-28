@@ -1212,14 +1212,14 @@ def _epoch_moon_cell(ax, rax, row, emls, derived, half):
         rax.set_axis_off()
         return
     moon, epoch = row["moon"], row["epoch"]
-    x = moon["time"] - row["t0"]
+    x = (moon["time"] - row["t0"]) * 24
     for axis in (ax, rax):
-        _context(axis, row, emls, derived, 1)
-        _t0_lines(axis, row, 1)
-    moon_duration = 2 * emls.report_state["half_moon_duration"]
-    _data_model(ax, rax, x, moon["shown"], moon["template"], _bins_for(x, max(moon_duration / 4, 1 / 48)),
-                MODEL_COLOR, xlabel="d from nominal T0")
-    ax.set_xlim(-half, half)
+        _context(axis, row, emls, derived, 24)
+        _t0_lines(axis, row, 24)
+    moon_hours = 2 * emls.report_state["half_moon_duration"] * 24
+    _data_model(ax, rax, x, moon["shown"], moon["template"], _bins_for(x, max(moon_hours / 4, 0.5)),
+                MODEL_COLOR, xlabel="h from nominal T0")
+    ax.set_xlim(-half * 24, half * 24)
     title = (f"(b) moon alone: SNR {_fmt(epoch.get('snr'), '.1f')}, without it {_fmt(epoch.get('loo_snr'), '.1f')}, "
              f"in transit {_fmt(epoch.get('in_transit_fraction'), '.2f')}\nedge {_fmt(epoch.get('edge'), '.2f')} d")
     if epoch.get("edge_kind"):
@@ -1235,14 +1235,14 @@ def _epoch_combined_cell(ax, rax, row, emls, derived, half):
         rax.set_axis_off()
         return
     moon = row["moon"]
-    x = moon["time"] - row["t0"]
+    x = (moon["time"] - row["t0"]) * 24
     for axis in (ax, rax):
-        _context(axis, row, emls, derived, 1)
-        _t0_lines(axis, row, 1)
+        _context(axis, row, emls, derived, 24)
+        _t0_lines(axis, row, 24)
     data = moon["shown"] + moon["planet_part"]
     model = 1 + moon["planet_part"] + (moon["template"] - 1)
-    _data_model(ax, rax, x, data, model, _bins_for(x, 1 / 24), MODEL_COLOR, xlabel="d from nominal T0")
-    ax.set_xlim(-half, half)
+    _data_model(ax, rax, x, data, model, _bins_for(x, 1.0), MODEL_COLOR, xlabel="h from nominal T0")
+    ax.set_xlim(-half * 24, half * 24)
     shifts = {round(s["t0"], 6): s["shift_minutes"] for s in getattr(emls, "planet_t0_shifts", None) or []}
     shift = shifts.get(round(row["t0"], 6))
     ax.set_title("(c) planet (with the best-moon corrections) + moon" +

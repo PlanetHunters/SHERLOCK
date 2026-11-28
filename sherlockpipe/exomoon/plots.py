@@ -177,9 +177,10 @@ def hypothesis_figure(path, heading, it_time, it_flux, oot_time, oot_flux, model
     flux = np.concatenate([np.asarray(it_flux, dtype=float), np.asarray(oot_flux, dtype=float)])
     model_flux = np.concatenate([np.asarray(model, dtype=float), np.ones(len(oot_time))])
     order = np.argsort(time)
-    time, flux, model_flux = time[order], flux[order], model_flux[order]
+    # Hours, like the planet figures, so the moon dip and the planet transit (T14) compare directly.
+    time, flux, model_flux = time[order] * 24, flux[order], model_flux[order]
     fig, axs = plt.subplots(2, 1, figsize=(9, 9.5))
-    zoom = np.abs(time) <= moon_duration
+    zoom = np.abs(time) <= moon_duration * 24
     for ax, mask, bins, title in ((axs[0], np.ones(len(time), dtype=bool), 60, "Whole moon window"),
                                   (axs[1], zoom, 30, r"Zoom: $\pm$1 moon transit duration")):
         if not np.any(mask):
@@ -192,7 +193,7 @@ def hypothesis_figure(path, heading, it_time, it_flux, oot_time, oot_flux, model
         ax.axhline(0, color=REFERENCE_COLOR, linewidth=1)
         _robust_limits(ax, _ppm(means) if len(means) else _ppm(flux[mask]), _ppm(model_flux[mask]), margin=1.0)
         ax.set_title(title)
-        ax.set_xlabel("Time from the moon mid-transit (d)")
+        ax.set_xlabel("Time from the moon mid-transit (h)")
         ax.set_ylabel("Relative flux (ppm)")
         _style(ax)
     fig.suptitle(wrap(f"{heading}\n{epochs} epochs stacked"))
@@ -321,30 +322,32 @@ def null_distribution_figure(path, null_snrs, snr, fap, fap_upper, fap_empirical
 def epoch_figure(path, epoch_t0, planet_duration, time, flux, model_time, model_flux, recovered_t0, heading,
                  injected_time=None, injected_flux=None, injected_t0=None, timing_tolerance=None):
     """One planet transit after the planet subtraction, with the recovered and injected moon."""
+    # Times in hours from the planet mid-transit, like the planet figures (inputs stay in days).
+    hours = 24.0
     time, flux = np.asarray(time, dtype=float), np.asarray(flux, dtype=float)
     fig, ax = plt.subplots(figsize=(10, 6.5))
-    ax.axvspan(-planet_duration / 2, planet_duration / 2, facecolor=PLANET_COLOR, alpha=0.15, edgecolor=PLANET_COLOR,
+    ax.axvspan(-planet_duration / 2 * hours, planet_duration / 2 * hours, facecolor=PLANET_COLOR, alpha=0.15, edgecolor=PLANET_COLOR,
                linewidth=1.5, label=f"Planet transit (T14 = {planet_duration * 24:.1f} h)")
     if injected_t0 is not None and timing_tolerance is not None:
-        ax.axvspan(injected_t0 - epoch_t0 - timing_tolerance, injected_t0 - epoch_t0 + timing_tolerance,
+        ax.axvspan((injected_t0 - epoch_t0 - timing_tolerance) * hours, (injected_t0 - epoch_t0 + timing_tolerance) * hours,
                    facecolor='none', edgecolor=INJECTED_COLOR, hatch='//', alpha=0.5, linewidth=0,
                    label="Timing tolerance of the recovery")
-    _data_points(ax, time - epoch_t0, _ppm(flux), size=10, alpha=0.5)
-    centres, means, errors = binned(time - epoch_t0, flux, max(10, int((np.ptp(time) if len(time) else 1) * 24 / 2)))
+    _data_points(ax, (time - epoch_t0) * hours, _ppm(flux), size=10, alpha=0.5)
+    centres, means, errors = binned((time - epoch_t0) * hours, flux, max(10, int((np.ptp(time) if len(time) else 1) * 24 / 2)))
     _binned_points(ax, centres, _ppm(means), errors * 1e6, r"Binned mean (2 h) $\pm$ standard error")
     if injected_time is not None:
         order = np.argsort(injected_time)
-        ax.plot(np.asarray(injected_time)[order] - epoch_t0, _ppm(np.asarray(injected_flux)[order]),
+        ax.plot((np.asarray(injected_time)[order] - epoch_t0) * hours, _ppm(np.asarray(injected_flux)[order]),
                 color=INJECTED_COLOR, linestyle=INJECTED_STYLE, linewidth=3, label="Injected moon (Pandora)")
         if injected_t0 is not None:
-            ax.axvline(injected_t0 - epoch_t0, color=INJECTED_COLOR, linestyle=ALIAS_STYLE, linewidth=2,
+            ax.axvline((injected_t0 - epoch_t0) * hours, color=INJECTED_COLOR, linestyle=ALIAS_STYLE, linewidth=2,
                        label="Injected moon mid-transit")
-    ax.plot(np.asarray(model_time) - epoch_t0, _ppm(model_flux), color=MODEL_COLOR, linestyle=MODEL_STYLE,
+    ax.plot((np.asarray(model_time) - epoch_t0) * hours, _ppm(model_flux), color=MODEL_COLOR, linestyle=MODEL_STYLE,
             linewidth=3, label="EMLS template at the recovered time")
-    ax.axvline(recovered_t0 - epoch_t0, color=MODEL_COLOR, linestyle=THRESHOLD_STYLE, linewidth=2,
+    ax.axvline((recovered_t0 - epoch_t0) * hours, color=MODEL_COLOR, linestyle=THRESHOLD_STYLE, linewidth=2,
                label="Recovered moon mid-transit")
     ax.axhline(0, color=REFERENCE_COLOR, linewidth=1)
-    ax.set_xlabel(f"Time from the planet mid-transit at {epoch_t0:.2f} d (d)")
+    ax.set_xlabel(f"Time from the planet mid-transit at {epoch_t0:.2f} d (h)")
     ax.set_ylabel("Relative flux (ppm)")
     ax.set_title(wrap(heading))
     _style(ax)
