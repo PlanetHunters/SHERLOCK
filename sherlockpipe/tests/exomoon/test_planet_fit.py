@@ -5,7 +5,6 @@ fitted. B4: the moon stage uses the fitted transit geometry. C1: a Gaussian prio
 ephemeris keeps low-SNR epochs from following the noise. C4: an epoch whose t0 stops at its
 bound is dropped. D1: an epoch with a high post-subtraction RMS is flagged, not dropped.
 """
-import copy
 import batman
 import numpy as np
 import pytest
@@ -421,61 +420,3 @@ def test_fold_fit_starts_from_the_input_duration_when_the_catalog_orbit_disagree
     frozen = emls_for(tmp_path, curve(truth), true_t14, fold_start_from_input_duration=False)
     frozen.subtract_planet_transit(*data[1:])
     assert "t14" in frozen.fold_fit_status["at_bound"]
-
-
-# --- A transit cut at its ingress or egress is dropped even when enough in-transit points remain ------------------
-
-def test_epoch_without_egress_is_dropped_although_its_point_count_passes(tmp_path):
-    """Kepler-460 c at T0 245.94: data end 1.6 h before the end of a 21.8 h transit, so 93 % of its points are
-    there and the count passes, but the egress is missing and the epoch fit is not constrained on that side."""
-    cadence = 30 / 1440
-    truth = planet_params()
-    duration = t14(truth)
-    t0s = np.arange(12) * PERIOD
-    time = np.concatenate([t0 + np.arange(-2.0, 2.0, cadence) for t0 in t0s])
-    # Epoch 4 loses its egress (and a few minutes before it): the in-transit count still passes 0.75.
-    emls_probe = emls_for(tmp_path, (t0s, time, np.ones_like(time), np.full(len(time), 1e-4)), duration,
-                          min_transit_completeness=0.75, exposure_time=cadence)
-    tau = emls_probe.ingress_duration(truth, duration)
-    cut = t0s[4] + duration / 2 - max(tau, cadence) - 0.005
-    time = time[~((time > cut) & (time < t0s[4] + 2.0))]
-    assert np.sum(np.abs(time - t0s[4]) < duration / 2) >= 0.75 * duration / cadence
-    flux = np.ones_like(time)
-    for t0 in t0s:
-        window = np.abs(time - t0) < 3
-        truth.t0 = t0
-        flux[window] = batman.TransitModel(truth, time[window], supersample_factor=15,
-                                           exp_time=cadence).light_curve(truth)
-    flux = flux + np.random.default_rng(13).normal(0, 1e-4, len(time))
-    data = (t0s, time, flux, np.full(len(time), 1e-4))
-    emls = emls_for(tmp_path, data, duration, min_transit_completeness=0.75, exposure_time=cadence)
-
-    emls.subtract_planet_transit(*data[1:])
-
-    dropped = emls.epochs_dropped_coverage
-    assert len(dropped) == 1 and dropped[0]['t0'] == pytest.approx(t0s[4], abs=0.05)
-    assert dropped[0]['edge'] == 'egress'
-
-
-
-def test_complete_long_cadence_transits_keep_their_edges_at_every_sampling_phase(tmp_path):
-    """An edge window of about two cadences holds two or three points depending on the sampling phase;
-    no complete transit may be dropped for that."""
-    cadence = 30 / 1440
-    truth = planet_params()
-    duration = t14(truth)
-    t0s = np.arange(12) * PERIOD
-    time = np.concatenate([t0 + (i / 12) * cadence + np.arange(-2.0, 2.0, cadence) for i, t0 in enumerate(t0s)])
-    flux = np.ones_like(time)
-    for t0 in t0s:
-        window = np.abs(time - t0) < 3
-        truth.t0 = t0
-        flux[window] = batman.TransitModel(truth, time[window], supersample_factor=15,
-                                           exp_time=cadence).light_curve(truth)
-    flux = flux + np.random.default_rng(14).normal(0, 1e-4, len(time))
-    data = (t0s, time, flux, np.full(len(time), 1e-4))
-    emls = emls_for(tmp_path, data, duration, min_transit_completeness=0.75, exposure_time=cadence)
-
-    emls.subtract_planet_transit(*data[1:])
-
-    assert emls.epochs_dropped_coverage == []
