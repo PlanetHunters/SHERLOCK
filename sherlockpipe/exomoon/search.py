@@ -314,6 +314,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.catalog_impact_param = planet_impact_param
         self.duration_from_fit = bool(duration_from_fit)
         self._speed_logged = False
+        # User-excluded epochs go first, so every later stage (and the error scaling) sees the kept data only.
+        t0s, time, flux, flux_err = self.drop_excluded_epochs(exclude_epochs, t0s, time, flux, flux_err)
         self.time = time
         self.flux = flux
         self.flux_err = flux_err
@@ -467,8 +469,6 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.epochs_dropped_coverage = []
         # Vetting report (see `sherlockpipe.exomoon.report`): the input epochs, and whether the stages keep the
         # data of their figures for it. Keeping them never changes a computed value.
-        t0s, time, flux, flux_err = self.drop_excluded_epochs(exclude_epochs, t0s, time, flux, flux_err)
-        self.time, self.flux, self.flux_err = time, flux, flux_err
         self.input_t0s = [float(t0) for t0 in t0s]
         self.keep_report_data = False
         self.report_path = None
