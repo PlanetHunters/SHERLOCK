@@ -525,7 +525,8 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
              max_moon_density=5.5, subtract_mode='subtract', exposure_time=None, ttv_prior_minutes=None,
              null_runs=100, fap_threshold=0.01, detrend_window=None,
              detrend_mask='auto', impact_param=None, fix_impact_param=False, null_stop_fap=0.1,
-             scramble_runs=100, scramble_trigger_fap=0.1, adaptive_grid=None, grid_tolerance=0.25):
+             scramble_runs=100, scramble_trigger_fap=0.1, adaptive_grid=None, grid_tolerance=0.25,
+             exclude_epochs=None):
     """Run EMLS for one candidate of a SHERLOCK results directory.
 
     Outputs go to ``<object_dir>/emls_<candidate>``: the EMLS plots, ``emls.log`` and
@@ -546,6 +547,9 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
         `ExoMoonLeastSquares` default (True).
     grid_tolerance : float, optional
         Largest moon shift of the adaptive grid, as a fraction of the moon transit duration, default 0.25.
+    exclude_epochs : list of float, optional
+        Mid-times (days, light-curve time) of planet transits to leave out, chosen by the user (for example
+        one cut by a data edge); see `ExoMoonLeastSquares`.
     cpus : int, optional
         Processes for the search. Defaults to all CPUs but one.
     max_moon_density : float, optional
@@ -605,7 +609,7 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
                        period_grid_size, radius_grid_size, cpus, curve, lc_file, use_fit, max_moon_density,
                        subtract_mode, exposure_time, ttv_prior_minutes, null_runs, fap_threshold, detrend_window,
                        detrend_mask, impact_param, fix_impact_param, null_stop_fap, scramble_runs,
-                       scramble_trigger_fap, adaptive_grid, grid_tolerance)
+                       scramble_trigger_fap, adaptive_grid, grid_tolerance, exclude_epochs)
     except Exception:
         logging.exception("EMLS failed for candidate %d; previous results, if any, are kept in %s", candidate,
                           final_dir)
@@ -623,7 +627,7 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
          radius_grid_size, cpus, curve, lc_file, use_fit, max_moon_density, subtract_mode, exposure_time,
          ttv_prior_minutes=None, null_runs=0, fap_threshold=0.01, detrend_window=None, detrend_mask='auto',
          impact_param=None, fix_impact_param=False, null_stop_fap=0.1, scramble_runs=0, scramble_trigger_fap=0.1,
-         adaptive_grid=None, grid_tolerance=0.25):
+         adaptive_grid=None, grid_tolerance=0.25, exclude_epochs=None):
     inputs = build_inputs(object_dir, candidate, mask, planet_mass, min_moon_radius, max_moon_radius, curve, lc_file,
                           use_fit, exposure_time)
     star, planet, moon = inputs["star"], inputs["planet"], inputs["moon"]
@@ -654,13 +658,14 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
         detrend_window=(DETREND_DURATIONS * planet["duration"] if detrend_window is None else float(detrend_window))
         if inputs["detrend"] else None, detrend_mask=detrend_mask, fix_impact_param=fix_impact_param,
         null_stop_fap=null_stop_fap, scramble_runs=scramble_runs, scramble_trigger_fap=scramble_trigger_fap,
-        grid_tolerance=grid_tolerance, **({} if adaptive_grid is None else {"adaptive_grid": adaptive_grid}))
+        grid_tolerance=grid_tolerance, exclude_epochs=exclude_epochs,
+        **({} if adaptive_grid is None else {"adaptive_grid": adaptive_grid}))
     # EMLS keeps an epoch only with at least min_cadences_per_t0 points within two durations.
     kept = list(emls.bary_t0s)
     window = planet["duration"] * 2
     min_points = int(emls.min_cadences_per_t0)
     skipped = [{"t0": t0, "points": int(np.sum(np.abs(inputs["time"] - t0) < window))}
-               for t0 in inputs["t0s"] if t0 not in kept]
+               for t0 in inputs["t0s"] if t0 not in kept and t0 not in emls.excluded_epochs]
     for epoch in skipped:
         logging.info("Epoch T0=%.4f skipped: %d points within two transit durations, fewer than %d", epoch["t0"],
                      epoch["points"], min_points)
@@ -687,6 +692,7 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
         "min_points_per_epoch": min_points, "epochs_kept": len(kept), "epochs_skipped": skipped,
         "epochs_used": len(emls.bary_t0s), "epochs_dropped_fit": emls.epochs_dropped_fit,
         "epochs_dropped_coverage": emls.epochs_dropped_coverage,
+        "excluded_epochs": getattr(emls, "excluded_epochs", []),
         "ttv_prior_minutes": None if emls.ttv_prior_width_used is None else emls.ttv_prior_width_used * 1440,
         "ttv_prior_source": "auto: largest TTV of a searched moon" if ttv_prior_minutes is None
         else ("none" if not ttv_prior_minutes else "user"),

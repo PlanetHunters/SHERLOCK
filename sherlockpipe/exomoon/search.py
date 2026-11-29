@@ -83,7 +83,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  scramble_runs=0, scramble_trigger_fap=0.1, ttv_prior_from_data=True, moon_windows_follow_ttv=True,
                  physical_planet_bounds=True, fold_start_from_input_duration=True, moon_motion=True,
                  free_fit_inflation=True, adaptive_grid=True, grid_tolerance=0.25,
-                 follow_large_ttv=True):
+                 follow_large_ttv=True, exclude_epochs=None):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -279,6 +279,13 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             the timing pre-pass is repeated on its own offsets until they settle
             (`measure_epoch_offsets`), so the fold that sets the planet shape is not smeared. False
             keeps the behaviour of tag emls-paper-v4, only to reproduce it.
+        exclude_epochs : iterable of float, optional
+            Mid-times (days, the time system of `time`) of planet transits the user leaves out, for
+            example one truncated by a data edge (Kepler-460 c at 245.94 d, whose egress is missing).
+            Each is matched to the nearest input epoch, which must lie within half a planet period;
+            that epoch and every point closer to it than to any other input epoch are removed before
+            any stage, so the search, the nulls and the detrending never see them. None (default)
+            keeps every epoch.
         """
         self.object_dir = object_dir
         self.cpus = cpus
@@ -460,6 +467,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.epochs_dropped_coverage = []
         # Vetting report (see `sherlockpipe.exomoon.report`): the input epochs, and whether the stages keep the
         # data of their figures for it. Keeping them never changes a computed value.
+        t0s, time, flux, flux_err = self.drop_excluded_epochs(exclude_epochs, t0s, time, flux, flux_err)
+        self.time, self.flux, self.flux_err = time, flux, flux_err
         self.input_t0s = [float(t0) for t0 in t0s]
         self.keep_report_data = False
         self.report_path = None
@@ -996,6 +1005,34 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
     # Report attributes that each run sets again (see `run`).
     REPORT_ATTRIBUTES = ("report_fold", "report_planet_epochs", "report_moon", "report_stacks", "report_state",
                          "report_input_curve", "report_warnings", "report_red_noise", "report_ttv_periodogram")
+
+    def drop_excluded_epochs(self, exclude_epochs, t0s, time, flux, flux_err):
+        """Remove the user-excluded planet epochs and the points nearest to them (see `exclude_epochs`).
+
+        Returns
+        -------
+        tuple
+            (t0s, time, flux, flux_err) without the excluded epochs and their points.
+        """
+        self.excluded_epochs = []
+        if exclude_epochs is None or len(list(exclude_epochs)) == 0:
+            return t0s, time, flux, flux_err
+        t0s = [float(t0) for t0 in t0s]
+        epochs = np.asarray(t0s)
+        drop = set()
+        for value in exclude_epochs:
+            index = int(np.argmin(np.abs(epochs - float(value))))
+            if abs(epochs[index] - float(value)) > self.planet_period / 2:
+                raise ValueError(f"exclude_epochs: no planet epoch within half a period of {value}")
+            drop.add(index)
+        time = np.asarray(time)
+        nearest = np.argmin(np.abs(time[:, None] - epochs[None, :]), axis=1)
+        keep = ~np.isin(nearest, sorted(drop))
+        self.excluded_epochs = [float(epochs[i]) for i in sorted(drop)]
+        logging.info("Excluded by the user: %d planet epoch(s) at %s d and their %d points", len(drop),
+                     ", ".join(f"{t0:.4f}" for t0 in self.excluded_epochs), int(np.sum(~keep)))
+        return ([t0 for i, t0 in enumerate(t0s) if i not in drop], time[keep], np.asarray(flux)[keep],
+                None if flux_err is None else np.asarray(flux_err)[keep])
 
     def run(self, plot=False, inject_params=None, null_snrs=None, report=None):
         """Run the full exomoon search over the parameter grid, then write the vetting report.

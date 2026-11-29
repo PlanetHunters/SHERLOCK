@@ -420,3 +420,21 @@ def test_fold_fit_starts_from_the_input_duration_when_the_catalog_orbit_disagree
     frozen = emls_for(tmp_path, curve(truth), true_t14, fold_start_from_input_duration=False)
     frozen.subtract_planet_transit(*data[1:])
     assert "t14" in frozen.fold_fit_status["at_bound"]
+
+
+# --- Epochs excluded by the user are removed with their points before any stage -------------------------------------
+
+def test_user_excluded_epoch_and_its_points_are_removed(tmp_path):
+    truth = planet_params()
+    duration = t14(truth)
+    t0s = np.arange(6) * PERIOD
+    time = np.concatenate([t0 + np.arange(-2.0, 2.0, 0.02) for t0 in t0s])
+    data = (t0s, time, np.ones_like(time), np.full(len(time), 1e-4))
+    emls = emls_for(tmp_path, data, duration, exclude_epochs=[t0s[2] + 0.1])
+
+    assert emls.excluded_epochs == [pytest.approx(t0s[2])]
+    assert len(emls.bary_t0s) == 5 and not np.any(np.isclose(emls.bary_t0s, t0s[2]))
+    assert not np.any(np.abs(emls.time - t0s[2]) < 2.0)
+    assert len(emls.time) == len(emls.flux) == len(emls.flux_err) == len(time) - 200
+    with pytest.raises(ValueError):
+        emls_for(tmp_path, data, duration, exclude_epochs=[t0s[2] + PERIOD * 0.6 + 100 * PERIOD])
