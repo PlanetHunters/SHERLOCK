@@ -1088,8 +1088,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                 order = np.argsort(self.inject_flux_time)
                 self.inject_flux_time = self.inject_flux_time[order]
                 self.injected_flux_moon_pandora = np.asarray(self.injected_flux_moon_pandora)[order]
-            logging.info("Detrended with a %.2f d biweight, masking +-%.2f d around every epoch", self.detrend_window,
-                         self.moon_window_half_width())
+            scheme = self.resolved_detrend_mask()
+            masked = self.moon_window_half_width() if scheme == 'moon_window' \
+                else self.PLANET_MASK_HALF_WIDTH * self.planet_duration if scheme == 'planet' else 0.0
+            logging.info("Detrended with a %.2f d biweight, masking +-%.2f d around every epoch (%s mask)",
+                         self.detrend_window, masked, scheme)
         else:
             self.measure_epoch_offsets(self.time, self.flux, self.flux_err)
         self.time, self.flux, self.flux_err = self.remove_non_transit_flux(self.time, self.flux, self.flux_err, self.bary_t0s, np.max(planet_mass_grid))

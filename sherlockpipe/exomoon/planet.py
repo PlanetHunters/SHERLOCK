@@ -445,6 +445,15 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
                     rejected_t0s.append(t0)
                     self.epochs_dropped_coverage.append({"t0": float(t0), "points": int(points),
                                                          "expected": float(expected)})
+                missing = self.missing_transit_edge(best_t0, time[window], params)
+                if missing is not None and t0 not in rejected_t0s:
+                    logging.info("  Rejecting transit T0=%.4f: %s not covered (%d pts vs %.0f expected within "
+                                 "%.2f h of the %s)", best_t0, missing["edge"], missing["points"],
+                                 missing["expected"], missing["width"] * 24, missing["edge"])
+                    rejected_t0s.append(t0)
+                    self.epochs_dropped_coverage.append({"t0": float(t0), "points": int(missing["points"]),
+                                                         "expected": float(missing["expected"]),
+                                                         "edge": missing["edge"]})
                 if plot:
                     self.plot_subtracted_epoch(time[indexes], flux[indexes], best_model, result_flux[indexes],
                                                best_t0, rejected=t0 in rejected_t0s)
@@ -711,6 +720,36 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
                              "kept because a moon dip also raises it", best_t0, rms_ratio, it_rms, oot_rms)
                 self.epochs_flagged_rms.append({"t0": float(t0), "rms_ratio": float(rms_ratio)})
         return points, expected
+
+    def missing_transit_edge(self, best_t0, epoch_time, params):
+        """Return the uncovered planet ingress or egress of one epoch, or None when both are covered.
+
+        A transit cut by a data gap or edge passes the in-transit point count when only its ingress or
+        egress is missing (Kepler-460 c at T0 245.94: data end 1.6 h before the end of a 21.8 h
+        transit, 93 % of the points present), but then its mid-time and depth are not constrained on
+        that side and the subtraction leaves a residual next to the moon window. Each edge, the last
+        max(ingress duration, 2 cadences) of T14 on that side, must hold min_transit_completeness of
+        the points expected at the median cadence of the epoch.
+
+        Returns
+        -------
+        dict or None
+            {"edge": "ingress" or "egress", "points", "expected", "width" (d)} of the first edge that fails.
+        """
+        if len(epoch_time) < 2:
+            return None
+        cadence = np.median(np.diff(epoch_time))
+        if not cadence > 0:
+            return None
+        width = min(max(self.ingress_duration(params, self.planet_duration), 2 * cadence), self.planet_duration / 2)
+        expected = width / cadence
+        half = self.planet_duration / 2
+        for edge, low, high in (("ingress", best_t0 - half, best_t0 - half + width),
+                                ("egress", best_t0 + half - width, best_t0 + half)):
+            points = int(np.sum((epoch_time >= low) & (epoch_time <= high)))
+            if points < self.min_transit_completeness * expected:
+                return {"edge": edge, "points": points, "expected": float(expected), "width": float(width)}
+        return None
 
     def masked_epoch_centre(self, t0, best_t0, status, epoch_time):
         """Return the centre of an epoch's mask (audit item D4): the fitted mid-time, or the ephemeris

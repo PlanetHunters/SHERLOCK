@@ -664,7 +664,8 @@ def _epoch_lists(emls):
         dropped.append((epoch["t0"], "fit " + ("not converged" if not epoch.get("converged") else
                                                "at bound: " + ", ".join(epoch.get("at_bound") or []))))
     for epoch in getattr(emls, "epochs_dropped_coverage", []) or []:
-        dropped.append((epoch["t0"], f"coverage {epoch['points']}/{epoch['expected']:.0f} pts"))
+        where = f" at {epoch['edge']}" if epoch.get("edge") else ""
+        dropped.append((epoch["t0"], f"coverage{where} {epoch['points']}/{epoch['expected']:.0f} pts"))
     return sorted(dropped)
 
 
