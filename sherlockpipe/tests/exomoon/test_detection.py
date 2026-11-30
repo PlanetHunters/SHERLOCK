@@ -217,9 +217,11 @@ def test_noise_is_not_a_detection(noise_with_nulls):
 def test_moon_is_a_detection(moon_with_nulls):
     emls = moon_with_nulls
     assert emls.max_snr > 10
-    assert emls.null_stopped_early is False and len(emls.null_snrs) == 30
+    # The signal is clear after the first 20 nulls, so the other 10 are not run (null_clear_fap).
+    assert emls.null_stopped_early is False and emls.null_stopped_clear is True
+    assert len(emls.null_snrs) == exomoon.MIN_NULL_RUNS
     assert emls.fap < 1e-6
-    assert emls.fap_empirical == pytest.approx(1 / 31)
+    assert emls.fap_empirical == pytest.approx(1 / (exomoon.MIN_NULL_RUNS + 1))
     assert emls.detected is True
     assert emls.single_event is False
 

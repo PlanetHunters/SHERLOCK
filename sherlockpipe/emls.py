@@ -75,7 +75,7 @@ def parse_args(argv=None):
                     help="Keep the impact parameter in the planet fold fit instead of fitting it.")
     ap.add_argument('--cpus', type=int, default=None, help="The number of CPU cores to be used.")
     ap.add_argument('--null_clear_fap', type=float, default=1e-3,
-                    help="Stop the null and scrambled searches once the signal is clear: none of at least 30 reaches "
+                    help="Stop the null and scrambled searches once the signal is clear: none of at least 20 reaches "
                          "the observed SNR and the upper false-alarm probability is below this value. 0 runs them all.")
     ap.add_argument('--exclude_epochs', type=float, nargs='+', default=None,
                     help="Mid-times (days, light-curve time) of planet transits to leave out, for example one cut by "

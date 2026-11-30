@@ -206,7 +206,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             null_runs searches.
         null_clear_fap : float or None, optional
             Stop the null searches, and the scrambled ones, once the signal is clear: after at least
-            30 of them, none reaches the observed SNR and the upper false-alarm probability is below
+            20 of them, none reaches the observed SNR and the upper false-alarm probability is below
             this value, default 1e-3 (see `null_is_clear`). It must be below fap_threshold. None runs
             all of them.
         scramble_runs : int, optional

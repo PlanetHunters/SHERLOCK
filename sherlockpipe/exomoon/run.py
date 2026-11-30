@@ -548,7 +548,7 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
     grid_tolerance : float, optional
         Largest moon shift of the adaptive grid, as a fraction of the moon transit duration, default 0.25.
     null_clear_fap : float or None, optional
-        Stop the null and scrambled searches once the signal is clear (none of at least 30 reaches the observed
+        Stop the null and scrambled searches once the signal is clear (none of at least 20 reaches the observed
         SNR and the upper false-alarm probability is below this value), default 1e-3. None runs them all.
     exclude_epochs : list of float, optional
         Mid-times (days, light-curve time) of planet transits to leave out, chosen by the user (for example
