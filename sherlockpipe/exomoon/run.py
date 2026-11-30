@@ -526,7 +526,7 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
              null_runs=100, fap_threshold=0.01, detrend_window=None,
              detrend_mask='auto', impact_param=None, fix_impact_param=False, null_stop_fap=0.1,
              scramble_runs=100, scramble_trigger_fap=0.1, adaptive_grid=None, grid_tolerance=0.25,
-             exclude_epochs=None):
+             exclude_epochs=None, null_clear_fap=1e-3):
     """Run EMLS for one candidate of a SHERLOCK results directory.
 
     Outputs go to ``<object_dir>/emls_<candidate>``: the EMLS plots, ``emls.log`` and
@@ -547,6 +547,9 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
         `ExoMoonLeastSquares` default (True).
     grid_tolerance : float, optional
         Largest moon shift of the adaptive grid, as a fraction of the moon transit duration, default 0.25.
+    null_clear_fap : float or None, optional
+        Stop the null and scrambled searches once the signal is clear (none of at least 30 reaches the observed
+        SNR and the upper false-alarm probability is below this value), default 1e-3. None runs them all.
     exclude_epochs : list of float, optional
         Mid-times (days, light-curve time) of planet transits to leave out, chosen by the user (for example
         one cut by a data edge); see `ExoMoonLeastSquares`.
@@ -609,7 +612,7 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
                        period_grid_size, radius_grid_size, cpus, curve, lc_file, use_fit, max_moon_density,
                        subtract_mode, exposure_time, ttv_prior_minutes, null_runs, fap_threshold, detrend_window,
                        detrend_mask, impact_param, fix_impact_param, null_stop_fap, scramble_runs,
-                       scramble_trigger_fap, adaptive_grid, grid_tolerance, exclude_epochs)
+                       scramble_trigger_fap, adaptive_grid, grid_tolerance, exclude_epochs, null_clear_fap)
     except Exception:
         logging.exception("EMLS failed for candidate %d; previous results, if any, are kept in %s", candidate,
                           final_dir)
@@ -627,7 +630,7 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
          radius_grid_size, cpus, curve, lc_file, use_fit, max_moon_density, subtract_mode, exposure_time,
          ttv_prior_minutes=None, null_runs=0, fap_threshold=0.01, detrend_window=None, detrend_mask='auto',
          impact_param=None, fix_impact_param=False, null_stop_fap=0.1, scramble_runs=0, scramble_trigger_fap=0.1,
-         adaptive_grid=None, grid_tolerance=0.25, exclude_epochs=None):
+         adaptive_grid=None, grid_tolerance=0.25, exclude_epochs=None, null_clear_fap=1e-3):
     inputs = build_inputs(object_dir, candidate, mask, planet_mass, min_moon_radius, max_moon_radius, curve, lc_file,
                           use_fit, exposure_time)
     star, planet, moon = inputs["star"], inputs["planet"], inputs["moon"]
@@ -658,7 +661,7 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
         detrend_window=(DETREND_DURATIONS * planet["duration"] if detrend_window is None else float(detrend_window))
         if inputs["detrend"] else None, detrend_mask=detrend_mask, fix_impact_param=fix_impact_param,
         null_stop_fap=null_stop_fap, scramble_runs=scramble_runs, scramble_trigger_fap=scramble_trigger_fap,
-        grid_tolerance=grid_tolerance, exclude_epochs=exclude_epochs,
+        grid_tolerance=grid_tolerance, exclude_epochs=exclude_epochs, null_clear_fap=null_clear_fap,
         **({} if adaptive_grid is None else {"adaptive_grid": adaptive_grid}))
     # EMLS keeps an epoch only with at least min_cadences_per_t0 points within two durations.
     kept = list(emls.bary_t0s)
@@ -753,6 +756,7 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
         "null_independent_offsets": emls.null_independent_offsets, "null_snrs": emls.null_snrs,
         "scramble_runs_requested": scramble_runs, "scramble_trigger_fap": emls.scramble_trigger_fap,
         "scramble_snrs": emls.scramble_snrs, "scramble_stopped_early": emls.scramble_stopped_early,
+        "null_stopped_clear": emls.null_stopped_clear, "scramble_stopped_clear": emls.scramble_stopped_clear,
         "scramble_fap": emls.scramble_fap, "scramble_fap_upper": emls.scramble_fap_upper,
         "scramble_fap_empirical": emls.scramble_fap_empirical, "scramble_passed": emls.scramble_passed,
         "period_constrained": emls.period_constrained,

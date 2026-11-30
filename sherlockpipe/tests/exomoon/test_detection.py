@@ -254,6 +254,43 @@ def test_a_sequential_stop_never_changes_the_full_null_verdict():
     assert stops > 500
 
 
+def test_nulls_stop_when_the_signal_is_clear(tmp_path):
+    emls = gumbel_nulls(tmp_path, 40)
+    nulls = list(emls.null_snrs)
+    clear = exomoon.nulls.MIN_CLEAR_NULL_RUNS
+    assert emls.null_is_clear(nulls[:clear], 12.0)
+    assert not emls.null_is_clear(nulls[:clear - 1], 12.0)  # too few nulls yet
+    assert not emls.null_is_clear(nulls[:clear - 1] + [12.5], 12.0)  # one null reaches the observed SNR
+    assert not emls.null_is_clear(nulls[:clear], 4.5)  # not clear: the upper fap is not below 1e-3
+    assert not emls.null_is_clear(nulls[:clear], np.nan)
+    emls.null_clear_fap = None
+    assert not emls.null_is_clear(nulls[:clear], 12.0)
+
+
+def test_a_clear_stop_never_changes_the_full_null_verdict(tmp_path, monkeypatch):
+    """Whenever the nulls stop as clear, all 100 nulls would also have given a detection (fap_upper < 0.01)."""
+    monkeypatch.setattr(exomoon.nulls, "FAP_BOOTSTRAP_SAMPLES", 200)
+    emls = gumbel_nulls(tmp_path, 0)
+    rng = np.random.default_rng(6)
+    clear = exomoon.nulls.MIN_CLEAR_NULL_RUNS
+    stops = 0
+    for _ in range(60):
+        nulls = list(stats.gumbel_r.rvs(loc=4.0, scale=0.5, size=100, random_state=rng))
+        observed = rng.uniform(6.0, 12.0)
+        if emls.null_is_clear(nulls[:clear], observed):
+            stops += 1
+            upper, _ = emls.false_alarm_upper(observed, nulls)
+            assert upper < emls.fap_threshold
+    assert stops > 20
+
+
+def test_the_clear_value_must_be_below_the_detection_threshold(tmp_path):
+    t0s, time, flux, flux_err, duration, _ = guard.planet_curve(3)
+    with pytest.raises(ValueError, match="null_clear_fap"):
+        guard.build(flux, time, flux_err, tmp_path, t0s, duration, null_clear_fap=0.05)
+    assert guard.build(flux, time, flux_err, tmp_path, t0s, duration, null_clear_fap=None).null_clear_fap is None
+
+
 def test_the_stop_value_must_be_above_the_detection_threshold(tmp_path):
     t0s, time, flux, flux_err, duration, _ = guard.planet_curve(3)
     with pytest.raises(ValueError, match="null_stop_fap"):

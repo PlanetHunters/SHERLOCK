@@ -13,6 +13,9 @@ from sherlockpipe.exomoon.constants import AU_TO_RSUN, R_earth_to_R_sun
 MIN_NULL_RUNS = 20
 
 
+MIN_CLEAR_NULL_RUNS = 30
+
+
 FAP_BOOTSTRAP_SAMPLES = 1000
 
 
@@ -208,6 +211,7 @@ class NullDistribution:
             The SNR of each completed null search.
         """
         self.null_stopped_early = False
+        self.null_stopped_clear = False
         trim_half_window = self.trim_half_window(np.max(self.planet_mass_grid))
         search_half_window = self.search_input(period_grid[-1], 0.0, self.planet_mass, period_grid[-1],
                                                self.planet_impact_param).half_moon_max_orbit_transit_duration
@@ -255,8 +259,15 @@ class NullDistribution:
                 if self.null_can_stop(snrs, observed_snr):
                     self.null_stopped_early = True
                     break
+                if self.null_is_clear(snrs, observed_snr):
+                    self.null_stopped_clear = True
+                    break
         finally:
             logging.disable(previous_disable)
+        if self.null_stopped_clear:
+            logging.info("Null searches stopped after %d of %d: none reaches the observed SNR %.2f and the upper "
+                         "false-alarm probability is already below %.2g", len(snrs), self.null_runs, observed_snr,
+                         self.null_clear_fap)
         if self.null_stopped_early:
             logging.info("Null searches stopped after %d of %d: %d reach the observed SNR %.2f, so the false-alarm "
                          "probability cannot end below %.2g", len(snrs), self.null_runs,
@@ -281,6 +292,24 @@ class NullDistribution:
             return False
         reached = int(np.sum(np.asarray(snrs) >= observed_snr))
         return (reached + 1) / ((self.null_runs if runs is None else runs) + 1) > stop_fap
+
+    def null_is_clear(self, snrs, observed_snr):
+        """Return whether the null searches can stop because the signal is clear: the mirror of `null_can_stop`.
+
+        True after at least MIN_CLEAR_NULL_RUNS nulls when none reaches the observed SNR and the upper
+        false-alarm probability of the nulls so far (`false_alarm_upper`) is below null_clear_fap,
+        which is below fap_threshold. More nulls would refine a probability that is already an
+        extrapolation of the Gumbel tail past the largest null, but could not bring it above the
+        threshold unless the nulls so far were unrepresentative; the bootstrap upper value of the first
+        MIN_CLEAR_NULL_RUNS already allows for that. On a PLATO-like target with 128 transits (search
+        6 min) and SNR 77, it saves 70 of 100 null searches.
+        """
+        clear_fap = getattr(self, "null_clear_fap", None)
+        if clear_fap is None or observed_snr is None or not np.isfinite(observed_snr) \
+                or len(snrs) < MIN_CLEAR_NULL_RUNS or np.any(np.asarray(snrs) >= observed_snr):
+            return False
+        upper, _ = self.false_alarm_upper(observed_snr, snrs)
+        return upper is not None and upper < clear_fap
 
     def false_alarm(self, snr, null_snrs=None):
         """Return (Gumbel, empirical) false-alarm probabilities of an SNR against the null runs.
@@ -368,7 +397,7 @@ class NullDistribution:
         (period_constrained False) moves little under the scrambling and is reproduced too, so
         these nulls are conservative there; they vet candidates and do not enter `detected`.
 
-        Same grid, selection and sequential stop (null_stop_fap) as the real search, on its own
+        Same grid, selection and sequential stops (null_stop_fap, null_clear_fap) as the real search, on its own
         prepared light curve, after every real statistic has been measured.
 
         Parameters
@@ -383,6 +412,7 @@ class NullDistribution:
             epochs, where few permutations differ.
         """
         self.scramble_stopped_early = False
+        self.scramble_stopped_clear = False
         epochs = [float(t0) for t0 in self.bary_t0s]
         if len(epochs) < MIN_SCRAMBLE_EPOCHS:
             logging.warning("No scrambled nulls: %d epochs, fewer than %d, leave too few distinct phase permutations",
@@ -415,13 +445,17 @@ class NullDistribution:
                 if self.null_can_stop(snrs, observed_snr, self.scramble_runs):
                     self.scramble_stopped_early = True
                     break
+                if self.null_is_clear(snrs, observed_snr):
+                    self.scramble_stopped_clear = True
+                    break
         finally:
             self.moon_phase_map = None
             self._search_stack_cache = None
             logging.disable(previous_disable)
         if snrs:
             logging.info("Scrambled-null SNR over %d runs%s: median %.2f, 95th percentile %.2f, largest %.2f",
-                         len(snrs), " (stopped early)" if self.scramble_stopped_early else "", np.median(snrs),
+                         len(snrs), " (stopped early)" if self.scramble_stopped_early
+                         else " (stopped, clear)" if self.scramble_stopped_clear else "", np.median(snrs),
                          np.percentile(snrs, 95), np.max(snrs))
         return snrs
 

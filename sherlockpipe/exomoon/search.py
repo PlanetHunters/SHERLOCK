@@ -79,7 +79,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                   max_subtraction_rms_ratio: float = 3.0, exposure_time="auto",
                   ttv_prior_width="auto", planet_t0_err=None, planet_period_err=None, null_runs=0,
                   fap_threshold=0.01, null_seed=0, detrend_window=None, duration_from_fit=True,
-                 detrend_mask='auto', fix_impact_param=False, retrograde=True, null_stop_fap=0.1,
+                 detrend_mask='auto', fix_impact_param=False, retrograde=True, null_stop_fap=0.1, null_clear_fap=1e-3,
                  scramble_runs=0, scramble_trigger_fap=0.1, ttv_prior_from_data=True, moon_windows_follow_ttv=True,
                  physical_planet_bounds=True, fold_start_from_input_duration=True, moon_motion=True,
                  free_fit_inflation=True, adaptive_grid=True, grid_tolerance=0.25,
@@ -204,6 +204,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             Stop the null searches once the false-alarm probability is certain to end above this
             value, default 0.1 (see `run_nulls`). It must be above fap_threshold. None runs all
             null_runs searches.
+        null_clear_fap : float or None, optional
+            Stop the null searches, and the scrambled ones, once the signal is clear: after at least
+            30 of them, none reaches the observed SNR and the upper false-alarm probability is below
+            this value, default 1e-3 (see `null_is_clear`). It must be below fap_threshold. None runs
+            all of them.
         scramble_runs : int, optional
             Number of searches on the real epochs with the moon phases permuted between epochs
             (see `run_scrambled_nulls`), which vet a promising hypothesis against the real
@@ -380,7 +385,13 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             raise ValueError(f"null_stop_fap must be None or between fap_threshold ({self.fap_threshold}) and 1, "
                              f"got {null_stop_fap}")
         self.null_stop_fap = None if null_stop_fap is None else float(null_stop_fap)
+        if null_clear_fap is not None and not (np.isfinite(null_clear_fap) and 0 < null_clear_fap < self.fap_threshold):
+            raise ValueError(f"null_clear_fap must be None or between 0 and fap_threshold ({self.fap_threshold}), "
+                             f"got {null_clear_fap}")
+        self.null_clear_fap = None if null_clear_fap is None else float(null_clear_fap)
         self.null_stopped_early = None
+        self.null_stopped_clear = None
+        self.scramble_stopped_clear = None
         if int(scramble_runs) < 0:
             raise ValueError(f"scramble_runs must be zero or positive, got {scramble_runs}")
         self.scramble_runs = int(scramble_runs)
