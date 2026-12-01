@@ -112,3 +112,71 @@ def test_the_options_are_checked_and_reach_the_command_line():
     parameters = inspect.signature(ExoMoonLeastSquares.__init__).parameters
     assert parameters["approximate_nulls"].default is True
     assert parameters["approximate_search"].default is False and parameters["approximate_exact"].default == 50
+
+
+# Parallel runs: the approximate nulls one search per process, and the approximate grid split by period; the results
+# must be those of the serial run.
+
+def nulls_with_cpus(tmp_path, cpus, null_runs, **kwargs):
+    t0s, time, flux, flux_err, duration = continuous_curve(3)
+    (tmp_path / str(cpus)).mkdir()
+    emls = guard.build(flux, time, flux_err, tmp_path / str(cpus), t0s, duration, approximate_nulls=True, **kwargs)
+    emls.cpus = cpus
+    emls.null_runs = null_runs
+    emls.run()
+    return emls
+
+
+def test_the_parallel_nulls_give_the_serial_null_snrs(tmp_path):
+    serial = nulls_with_cpus(tmp_path, 1, 7, null_stop_fap=None, null_clear_fap=None)
+    parallel = nulls_with_cpus(tmp_path, 3, 7, null_stop_fap=None, null_clear_fap=None)
+    assert np.array_equal(np.asarray(serial.null_snrs), np.asarray(parallel.null_snrs))
+
+
+def test_the_parallel_nulls_stop_where_the_serial_ones_stop(tmp_path):
+    """The sequential stop applies in the serial order: same SNRs and the same stop, whatever the batch size."""
+    serial = nulls_with_cpus(tmp_path, 1, 26)
+    parallel = nulls_with_cpus(tmp_path, 4, 26)
+    assert np.array_equal(np.asarray(serial.null_snrs), np.asarray(parallel.null_snrs))
+    assert serial.null_stopped_early == parallel.null_stopped_early
+    assert serial.null_stopped_clear == parallel.null_stopped_clear
+
+
+def test_the_parallel_scrambled_nulls_give_the_serial_ones(tmp_path):
+    t0s, time, flux, flux_err, duration = continuous_curve(3, epochs=9)
+    snrs = {}
+    for cpus in (1, 3):
+        (tmp_path / str(cpus)).mkdir()
+        emls = guard.build(flux, time, flux_err, tmp_path / str(cpus), t0s, duration, approximate_nulls=True,
+                           null_stop_fap=None, null_clear_fap=None)
+        emls.null_runs = 0
+        emls.run()
+        emls.cpus = cpus
+        emls.scramble_runs = 5
+        snrs[cpus] = emls.run_scrambled_nulls(emls.max_snr)
+    assert len(snrs[1]) == 5 and np.array_equal(np.asarray(snrs[1]), np.asarray(snrs[3]))
+
+
+def test_the_split_approximate_grid_gives_the_serial_one(tmp_path):
+    emls = prepared_search(tmp_path)
+    emls.cpus = 1
+    serial = emls.approximate_grid_search()
+    serial_evaluated = emls.grid_evaluated.copy()
+    emls.cpus = 3
+    emls.APPROXIMATE_PARALLEL_MIN = 0
+    parallel = emls.approximate_grid_search()
+    snr = lambda grid: emls.snr_matrix(grid[3], len(grid[1]), len(grid[0]))
+    assert np.array_equal(serial_evaluated, emls.grid_evaluated)
+    assert np.array_equal(snr(serial), snr(parallel), equal_nan=True)
+
+
+def test_the_period_chunks_do_not_cut_a_period():
+    class Hypothesis:
+        def __init__(self, period):
+            self.moon_period = period
+    inputs = [Hypothesis(period) for period in np.repeat([1.0, 2.0, 3.0, 4.0, 5.0], [3, 1, 4, 2, 5])]
+    chunks = ExoMoonLeastSquares.period_chunks(inputs, 3)
+    assert chunks[0][0] == 0 and chunks[-1][1] == len(inputs)
+    assert all(a[1] == b[0] for a, b in zip(chunks, chunks[1:]))
+    for first, last in chunks[1:]:
+        assert inputs[first].moon_period != inputs[first - 1].moon_period

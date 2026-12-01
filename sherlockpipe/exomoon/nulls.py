@@ -2,7 +2,9 @@
 """
 import copy
 import logging
+import multiprocessing
 import tempfile
+from multiprocessing import Pool
 import time as clock
 import batman
 import numpy as np
@@ -54,6 +56,43 @@ def log_progress(label, done, total, failed, snrs, start, enabled_level):
                      elapsed / 60, remaining / 60)
     finally:
         logging.disable(silenced)
+
+
+# Null and scrambled searches in parallel (`NullDistribution.parallel_nulls`): each worker process keeps a copy of the
+# search and of the light curve before trimming, set once by the pool initializer.
+_NULL_WORKER = None
+
+
+def _set_null_worker(search, before_trim):
+    """Pool initializer: keep the search and its untrimmed copy in the worker process."""
+    global _NULL_WORKER
+    _NULL_WORKER = (search, before_trim)
+
+
+def _null_worker(curve):
+    """SNR of one pseudo-epoch null curve (as `run_nulls` in series), NaN on failure, None without a curve."""
+    if curve is None:
+        return None
+    search, before_trim = _NULL_WORKER
+    try:
+        return float(search.null_statistic(before_trim, *curve))
+    except Exception:
+        return float("nan")
+
+
+def _scramble_worker(phase_map):
+    """SNR of one scrambled-phase search (as `run_scrambled_nulls` in series), NaN on failure."""
+    search = _NULL_WORKER[0]
+    search.moon_phase_map = phase_map
+    search._search_stack_cache = None
+    try:
+        period_grid, alpha_grid, _, residuals = search.null_grid_search()
+        best = search.select_best(period_grid, alpha_grid,
+                                  search.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
+        return float("nan") if best is None else float(best[3])
+    except Exception:
+        return float("nan")
+
 
 class NullDistribution:
     """The null distribution from pseudo-epoch searches and the false-alarm probability.
@@ -133,6 +172,16 @@ class NullDistribution:
             else None
         return (null_time[order], np.concatenate([piece[1] for piece in pieces])[order],
                 np.concatenate([piece[2] for piece in pieces])[order], epochs, exposures)
+
+    def parallel_nulls(self):
+        """True when the null and scrambled searches run several at once, one per process: with the approximate
+        grid (each search then runs in one process), more than one CPU, and not already inside a worker process.
+        The curves (and scrambled phases) are drawn in the same order as in series and the sequential stops are
+        applied in that order, so the SNRs and the stopping point are those of the serial run; a batch can only
+        compute a few searches past the stop, which are discarded."""
+        cpus = getattr(self, "cpus", 1) or 1
+        return bool(getattr(self, "approximate_nulls", False) and cpus > 1
+                    and not multiprocessing.current_process().daemon)
 
     def null_grid_search(self):
         """The grid search of the null and scrambled searches: `approximate_grid_search` with approximate_nulls
@@ -250,29 +299,52 @@ class NullDistribution:
         previous_disable = logging.root.manager.disable
         start = clock.monotonic()
         logging.disable(logging.WARNING)
+        parallel = self.parallel_nulls()
+        batch = int(self.cpus) if parallel else 1
+        pool = None
         try:
-            for run in range(1, self.null_runs + 1):
-                curve = self.null_curve(before_trim, rng, trim_half_window, valid_offsets)
-                if curve is None:
-                    failed += 1
-                    log_progress("Null searches", run, self.null_runs, failed, snrs, start, previous_disable)
-                    continue
-                try:
-                    snr = self.null_statistic(before_trim, *curve)
-                except Exception:
-                    snr = np.nan
-                if np.isfinite(snr):
-                    snrs.append(float(snr))
+            if parallel:
+                pool = Pool(processes=int(self.cpus), initializer=_set_null_worker, initargs=(self, before_trim))
+            run, stop = 0, False
+            while run < self.null_runs and not stop:
+                # The curves are drawn in the serial order; a batch computes them at once.
+                curves = [self.null_curve(before_trim, rng, trim_half_window, valid_offsets)
+                          for _ in range(min(batch, self.null_runs - run))]
+                if pool is not None:
+                    results = pool.map(_null_worker, curves, chunksize=1)
                 else:
-                    failed += 1
-                log_progress("Null searches", run, self.null_runs, failed, snrs, start, previous_disable)
-                if self.null_can_stop(snrs, observed_snr):
-                    self.null_stopped_early = True
-                    break
-                if self.null_is_clear(snrs, observed_snr):
-                    self.null_stopped_clear = True
-                    break
+                    results = []
+                    for curve in curves:
+                        if curve is None:
+                            results.append(None)
+                            continue
+                        try:
+                            results.append(self.null_statistic(before_trim, *curve))
+                        except Exception:
+                            results.append(np.nan)
+                for snr in results:
+                    run += 1
+                    if snr is None:
+                        failed += 1
+                        log_progress("Null searches", run, self.null_runs, failed, snrs, start, previous_disable)
+                        continue
+                    if np.isfinite(snr):
+                        snrs.append(float(snr))
+                    else:
+                        failed += 1
+                    log_progress("Null searches", run, self.null_runs, failed, snrs, start, previous_disable)
+                    if self.null_can_stop(snrs, observed_snr):
+                        self.null_stopped_early = True
+                        stop = True
+                        break
+                    if self.null_is_clear(snrs, observed_snr):
+                        self.null_stopped_clear = True
+                        stop = True
+                        break
         finally:
+            if pool is not None:
+                pool.terminate()
+                pool.join()
             logging.disable(previous_disable)
         if self.null_stopped_clear:
             logging.info("Null searches stopped after %d of %d: none reaches the observed SNR %.2f and the upper "
@@ -438,30 +510,52 @@ class NullDistribution:
         previous_disable = logging.root.manager.disable
         start = clock.monotonic()
         logging.disable(logging.WARNING)
+        parallel = self.parallel_nulls()
+        batch = int(self.cpus) if parallel else 1
+        pool = None
         try:
-            for run in range(1, self.scramble_runs + 1):
-                order = rng.permutation(len(epochs))
-                while np.all(order == np.arange(len(epochs))):
+            if parallel:
+                pool = Pool(processes=int(self.cpus), initializer=_set_null_worker, initargs=(self, None))
+            run, stop = 0, False
+            while run < self.scramble_runs and not stop:
+                # The permutations are drawn in the serial order; a batch searches them at once.
+                maps = []
+                for _ in range(min(batch, self.scramble_runs - run)):
                     order = rng.permutation(len(epochs))
-                self.moon_phase_map = {epoch: epochs[index] for epoch, index in zip(epochs, order)}
-                try:
-                    period_grid, alpha_grid, _, residuals = self.null_grid_search()
-                    best = self.select_best(period_grid, alpha_grid,
-                                            self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
-                    snr = np.nan if best is None else best[3]
-                except Exception:
-                    snr = np.nan
-                if np.isfinite(snr):
-                    snrs.append(float(snr))
-                log_progress("Scrambled nulls", run, self.scramble_runs, run - len(snrs), snrs, start,
-                             previous_disable)
-                if self.null_can_stop(snrs, observed_snr, self.scramble_runs):
-                    self.scramble_stopped_early = True
-                    break
-                if self.null_is_clear(snrs, observed_snr):
-                    self.scramble_stopped_clear = True
-                    break
+                    while np.all(order == np.arange(len(epochs))):
+                        order = rng.permutation(len(epochs))
+                    maps.append({epoch: epochs[index] for epoch, index in zip(epochs, order)})
+                if pool is not None:
+                    results = pool.map(_scramble_worker, maps, chunksize=1)
+                else:
+                    results = []
+                    for phase_map in maps:
+                        self.moon_phase_map = phase_map
+                        try:
+                            period_grid, alpha_grid, _, residuals = self.null_grid_search()
+                            best = self.select_best(period_grid, alpha_grid,
+                                                    self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
+                            results.append(np.nan if best is None else best[3])
+                        except Exception:
+                            results.append(np.nan)
+                for snr in results:
+                    run += 1
+                    if np.isfinite(snr):
+                        snrs.append(float(snr))
+                    log_progress("Scrambled nulls", run, self.scramble_runs, run - len(snrs), snrs, start,
+                                 previous_disable)
+                    if self.null_can_stop(snrs, observed_snr, self.scramble_runs):
+                        self.scramble_stopped_early = True
+                        stop = True
+                        break
+                    if self.null_is_clear(snrs, observed_snr):
+                        self.scramble_stopped_clear = True
+                        stop = True
+                        break
         finally:
+            if pool is not None:
+                pool.terminate()
+                pool.join()
             self.moon_phase_map = None
             self._search_stack_cache = None
             logging.disable(previous_disable)

@@ -10,14 +10,60 @@ therefore only ranks the hypotheses; the selected hypothesis and its SNR come fr
 ones (`approximate_grid_search`).
 """
 import logging
+import multiprocessing
+from multiprocessing import Pool
 
 import numpy as np
 
 from sherlockpipe.exomoon.joint_fit import _planet_model, _planet_normal_equations
 
+# Worker processes of `approximate_grid_search`: each keeps the search object, set once by the pool initializer.
+_APPROXIMATE_WORKER = None
+
+
+def _set_approximate_worker(search):
+    """Pool initializer: keep the search object in the worker process."""
+    global _APPROXIMATE_WORKER
+    _APPROXIMATE_WORKER = search
+
+
+def _approximate_worker(search_inputs):
+    """Approximate SNRs of a slice of the hypotheses (`ApproximateGrid.approximate_snrs`)."""
+    return _APPROXIMATE_WORKER.approximate_snrs(search_inputs)
+
+
+def _exact_worker(search_input):
+    """Exact scores of one hypothesis, in the format of `grid_search` (as search._worker_search)."""
+    scores = _APPROXIMATE_WORKER.search(search_input)
+    return tuple(scores) + (tuple(getattr(_APPROXIMATE_WORKER, "last_planet_bounds_active", ())),)
+
 
 class ApproximateGrid:
     """Approximate ranking of the moon hypotheses and the grid search built on it."""
+
+    # Grids with at least this many hypotheses split the approximate ranking among the CPUs (by period); smaller
+    # grids take a few seconds in one process, less than the cost of the split.
+    APPROXIMATE_PARALLEL_MIN = 50000
+
+    def approximate_parallel(self):
+        """True when `approximate_grid_search` can use a pool of self.cpus processes: more than one CPU and not
+        inside a worker process (the parallel nulls already use one process per search)."""
+        cpus = getattr(self, "cpus", 1) or 1
+        return bool(cpus > 1 and not multiprocessing.current_process().daemon)
+
+    @staticmethod
+    def period_chunks(search_inputs, count):
+        """Split the hypotheses into about count consecutive slices that do not cut a period."""
+        starts = [0] + [index for index in range(1, len(search_inputs))
+                        if search_inputs[index].moon_period != search_inputs[index - 1].moon_period]
+        target = max(1, len(search_inputs) // max(1, count))
+        chunks, first = [], 0
+        for start in starts[1:]:
+            if start - first >= target:
+                chunks.append((first, start))
+                first = start
+        chunks.append((first, len(search_inputs)))
+        return chunks
 
     def approximate_clip(self, stack):
         """Return the points of the stack that the upper clip removes from the planet fit without a moon window.
@@ -181,28 +227,49 @@ class ApproximateGrid:
             As `grid_search`.
         """
         period_grid, alpha_grid, search_inputs, phase_counts = self.grid_hypotheses()
-        approximate = self.approximate_snrs(search_inputs)
-        if approximate is None or not np.any(np.isfinite(approximate)):
-            logging.info("Approximate grid not available here (no stacked planet columns or no scored hypothesis): "
-                         "every hypothesis is scored exactly")
-            return self.evaluate_hypotheses(period_grid, alpha_grid, search_inputs, phase_counts, progress)
-        ranked = np.argsort(-np.where(np.isfinite(approximate), approximate, -np.inf), kind="stable")
-        exact = {}
+        pool = None
+        try:
+            if self.approximate_parallel():
+                pool = Pool(processes=int(self.cpus), initializer=_set_approximate_worker, initargs=(self,))
+            if pool is not None and len(search_inputs) >= self.APPROXIMATE_PARALLEL_MIN:
+                chunks = self.period_chunks(search_inputs, 4 * int(self.cpus))
+                parts = pool.map(_approximate_worker, [search_inputs[first:last] for first, last in chunks],
+                                 chunksize=1)
+                approximate = None if any(part is None for part in parts) else np.concatenate(parts)
+            else:
+                approximate = self.approximate_snrs(search_inputs)
+            if approximate is None or not np.any(np.isfinite(approximate)):
+                logging.info("Approximate grid not available here (no stacked planet columns or no scored "
+                             "hypothesis): every hypothesis is scored exactly")
+                if pool is not None:
+                    pool.terminate()
+                    pool.join()
+                    pool = None
+                return self.evaluate_hypotheses(period_grid, alpha_grid, search_inputs, phase_counts, progress)
+            ranked = np.argsort(-np.where(np.isfinite(approximate), approximate, -np.inf), kind="stable")
+            exact = {}
 
-        def score(index):
-            if index not in exact:
-                scores = self.search(search_inputs[index])
-                exact[index] = tuple(scores) + (tuple(getattr(self, "last_planet_bounds_active", ())),)
+            def score(indices):
+                pending = [int(index) for index in indices if int(index) not in exact]
+                if pool is not None and len(pending) > 1:
+                    results = pool.map(_exact_worker, [search_inputs[index] for index in pending], chunksize=1)
+                else:
+                    results = []
+                    for index in pending:
+                        scores = self.search(search_inputs[index])
+                        results.append(tuple(scores) + (tuple(getattr(self, "last_planet_bounds_active", ())),))
+                exact.update(zip(pending, results))
 
-        for index in ranked[:max(1, int(self.approximate_exact))]:
-            score(int(index))
-        finite = [index for index in exact if np.isfinite(exact[index][3])]
-        if finite:
-            best = max(finite, key=lambda index: exact[index][3])
-            period = search_inputs[best].moon_period
-            for index, search_input in enumerate(search_inputs):
-                if search_input.moon_period == period:
-                    score(index)
+            score(ranked[:max(1, int(self.approximate_exact))])
+            finite = [index for index in exact if np.isfinite(exact[index][3])]
+            if finite:
+                best = max(finite, key=lambda index: exact[index][3])
+                period = search_inputs[best].moon_period
+                score([index for index, search_input in enumerate(search_inputs) if search_input.moon_period == period])
+        finally:
+            if pool is not None:
+                pool.terminate()
+                pool.join()
         computed = np.zeros(len(search_inputs), dtype=bool)
         computed[list(exact)] = True
         ratios = [exact[index][3] / approximate[index] for index in exact
