@@ -77,6 +77,16 @@ def parse_args(argv=None):
     ap.add_argument('--null_clear_fap', type=float, default=1e-3,
                     help="Stop the null and scrambled searches once the signal is clear: none of at least 20 reaches "
                          "the observed SNR and the upper false-alarm probability is below this value. 0 runs them all.")
+    ap.add_argument('--exact_nulls', action='store_true',
+                    help="Score every hypothesis of every null and scrambled search exactly. By default the nulls use "
+                         "the approximate grid: all hypotheses ranked by an approximate joint fit, the best ranked "
+                         "ones scored exactly (same maximum SNR whenever the exact best is among them).")
+    ap.add_argument('--approximate_search', action='store_true',
+                    help="Use the approximate grid in the real search too (the selected hypothesis and its SNR stay "
+                         "exact; the spectra are approximate outside the exactly scored cells). Default: every "
+                         "hypothesis of the real search scored exactly.")
+    ap.add_argument('--approximate_exact', type=int, default=50,
+                    help="Best ranked hypotheses the approximate grid scores exactly, default 50.")
     ap.add_argument('--exclude_epochs', type=float, nargs='+', default=None,
                     help="Mid-times (days, light-curve time) of planet transits to leave out, for example one cut by "
                          "a data edge; each epoch and the points nearest to it are removed before the search.")
@@ -92,4 +102,5 @@ if __name__ == '__main__':
              args.fix_impact_param, args.null_stop_fap or None, args.scramble_runs,
              args.scramble_trigger_fap or None, adaptive_grid=False if args.fixed_grid else None,
              grid_tolerance=args.grid_tolerance, exclude_epochs=args.exclude_epochs,
-             null_clear_fap=args.null_clear_fap or None)
+             null_clear_fap=args.null_clear_fap or None, approximate_nulls=not args.exact_nulls,
+             approximate_search=args.approximate_search, approximate_exact=args.approximate_exact)

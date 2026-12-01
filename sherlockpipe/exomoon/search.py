@@ -11,6 +11,7 @@ from tqdm import tqdm
 import numpy as np
 from scipy import stats
 from sherlockpipe.exomoon import plots as exomoon_plots
+from sherlockpipe.exomoon.approximate import ApproximateGrid
 from sherlockpipe.exomoon.constants import AU_TO_RSUN, M_earth_to_M_sun, R_earth_to_R_sun
 from sherlockpipe.exomoon.detrending import Detrending
 from sherlockpipe.exomoon.exposure import ExposureHandling
@@ -61,7 +62,7 @@ def _worker_search(search_input):
     return tuple(scores) + (tuple(getattr(_WORKER_SEARCH, "last_planet_bounds_active", ())),)
 
 
-class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanetFit, MoonStacking, SearchStatistics, MoonTemplates, Detrending, MoonInjection, NullDistribution):
+class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanetFit, MoonStacking, SearchStatistics, MoonTemplates, Detrending, MoonInjection, NullDistribution, ApproximateGrid):
     """Performs exomoon least-squares search and fitting."""
 
     # Hypothesis figures written: the selected one and the next SNR peaks at other periods.
@@ -83,7 +84,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  scramble_runs=0, scramble_trigger_fap=0.1, ttv_prior_from_data=True, moon_windows_follow_ttv=True,
                  physical_planet_bounds=True, fold_start_from_input_duration=True, moon_motion=True,
                  free_fit_inflation=True, adaptive_grid=True, grid_tolerance=0.25,
-                 follow_large_ttv=True, exclude_epochs=None):
+                 follow_large_ttv=True, exclude_epochs=None, approximate_nulls=True, approximate_search=False,
+                 approximate_exact=50):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -291,6 +293,18 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             that epoch and every point closer to it than to any other input epoch are removed before
             any stage, so the search, the nulls and the detrending never see them. None (default)
             keeps every epoch.
+        approximate_nulls : bool, optional
+            Score the null and scrambled searches with `approximate_grid_search`: every hypothesis
+            is ranked by the approximate joint fit (`approximate_snrs`) and only the
+            approximate_exact best ranked, plus the phases of the best period, are scored exactly.
+            Their maximum SNR is that of the exact grid whenever its best hypothesis is among them.
+            Default True; False scores every hypothesis exactly (the full nulls).
+        approximate_search : bool, optional
+            Use `approximate_grid_search` in the real search too. The selected hypothesis and its SNR
+            are exact; the spectra hold the scaled approximate SNR and no residual gain outside the
+            exactly scored cells. Default False (every hypothesis scored exactly).
+        approximate_exact : int, optional
+            Number of best ranked hypotheses scored exactly by the approximate grid, default 50.
         """
         self.object_dir = object_dir
         self.cpus = cpus
@@ -339,6 +353,16 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         if not grid_tolerance > 0:
             raise ValueError(f"grid_tolerance must be positive, got {grid_tolerance}")
         self.grid_tolerance = float(grid_tolerance)
+        # Approximate grid (`approximate_grid_search`): rank every hypothesis with the approximate joint fit and
+        # score exactly only the approximate_exact best ranked (and the phases of the best period). Default for the
+        # null and scrambled searches; approximate_nulls False gives the exact nulls of every hypothesis.
+        # approximate_search does the same in the real search (default off: every hypothesis scored exactly).
+        self.approximate_nulls = bool(approximate_nulls)
+        self.approximate_search = bool(approximate_search)
+        if int(approximate_exact) < 1:
+            raise ValueError(f"approximate_exact must be at least 1, got {approximate_exact}")
+        self.approximate_exact = int(approximate_exact)
+        self.approximate_info = None
         # Set by `grid_search`: which (alpha, period) cells were evaluated (None: all) and the grid summary.
         self.grid_evaluated = None
         self.grid_info = None
@@ -852,6 +876,35 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             matrices stay rectangular and their maxima are evaluated hypotheses; grid_evaluated
             marks the evaluated cells (None when all are).
         """
+        period_grid, alpha_grid, search_inputs, phase_counts = self.grid_hypotheses()
+        return self.evaluate_hypotheses(period_grid, alpha_grid, search_inputs, phase_counts, progress)
+
+    def evaluate_hypotheses(self, period_grid, alpha_grid, search_inputs, phase_counts, progress=True):
+        """Score the hypotheses of `grid_hypotheses` exactly, in parallel; return as `grid_search`."""
+        # Each worker gets this object once (see `_set_worker_search`): passing the bound method
+        # sent a copy of it, about 20 MB on a 1-minute Kepler curve, with every chunk of 100.
+        with Pool(processes=self.cpus, maxtasksperchild=500, initializer=_set_worker_search,
+                  initargs=(self,)) as pool:
+            all_residuals = list(
+                tqdm(pool.imap(_worker_search, search_inputs, chunksize=100),
+                     total=len(search_inputs), disable=not progress)
+            )
+        self.grid_evaluated = None
+        if phase_counts is not None:
+            search_inputs, all_residuals, self.grid_evaluated = self.fill_phase_subsets(
+                len(alpha_grid), phase_counts, search_inputs, all_residuals)
+        return period_grid, alpha_grid, search_inputs, all_residuals
+
+    def grid_hypotheses(self):
+        """Build the hypotheses `grid_search` evaluates, without evaluating them.
+
+        Returns
+        -------
+        tuple
+            (period_grid, alpha_grid, search_inputs, phase_counts): search_inputs in evaluation
+            order (period by period, its phases in order), phase_counts the phases evaluated at each
+            period of the adaptive grid (None for the fixed grid, where every period takes them all).
+        """
         planet_mass_grid = self.planet_mass_grid
         search_inputs = []
         if len(self.models) == 0:
@@ -901,19 +954,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                         alpha_grid[::len(alpha_grid) // phase_counts[index]]
                     search_inputs.extend(self.search_inputs(moon_period, alphas, planet_mass, max_period,
                                                             impact_param))
-        # Each worker gets this object once (see `_set_worker_search`): passing the bound method
-        # sent a copy of it, about 20 MB on a 1-minute Kepler curve, with every chunk of 100.
-        with Pool(processes=self.cpus, maxtasksperchild=500, initializer=_set_worker_search,
-                  initargs=(self,)) as pool:
-            all_residuals = list(
-                tqdm(pool.imap(_worker_search, search_inputs, chunksize=100),
-                     total=len(search_inputs), disable=not progress)
-            )
-        self.grid_evaluated = None
-        if phase_counts is not None:
-            search_inputs, all_residuals, self.grid_evaluated = self.fill_phase_subsets(
-                len(alpha_grid), phase_counts, search_inputs, all_residuals)
-        return period_grid, alpha_grid, search_inputs, all_residuals
+        return period_grid, alpha_grid, search_inputs, phase_counts
 
     @staticmethod
     def fill_phase_subsets(alpha_count, phase_counts, search_inputs, all_residuals):
@@ -1168,7 +1209,14 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         if self.planet_shape_check_inputs is not None:
             self.planet_shape_check = self.check_planet_shape(*self.planet_shape_check_inputs,
                                                               noise_factor=self.red_noise_factor)
-        period_grid, alpha_grid, search_inputs, all_residuals = self.grid_search()
+        if self.approximate_search:
+            period_grid, alpha_grid, search_inputs, all_residuals = self.approximate_grid_search(progress=False)
+            if self.approximate_info is not None:
+                logging.info("Approximate search: %d of %d hypotheses scored exactly (the %d best ranked by the "
+                             "approximate joint fit and the phases of the best period)", self.approximate_info["exact"],
+                             self.approximate_info["hypotheses"], self.approximate_info["exact_ranked"])
+        else:
+            period_grid, alpha_grid, search_inputs, all_residuals = self.grid_search()
         alpha_grid_size = len(alpha_grid)
         evaluated_residuals = self.evaluated_residuals(all_residuals)
         no_data_count = sum(bool(np.isnan(all_residual[3])) for all_residual in evaluated_residuals)

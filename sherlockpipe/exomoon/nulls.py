@@ -134,6 +134,13 @@ class NullDistribution:
         return (null_time[order], np.concatenate([piece[1] for piece in pieces])[order],
                 np.concatenate([piece[2] for piece in pieces])[order], epochs, exposures)
 
+    def null_grid_search(self):
+        """The grid search of the null and scrambled searches: `approximate_grid_search` with approximate_nulls
+        (default), else the exact `grid_search`."""
+        if getattr(self, "approximate_nulls", False):
+            return self.approximate_grid_search(progress=False)
+        return self.grid_search(progress=False)
+
     def null_planet_params(self):
         """Return the fitted planet model that the null searches inject and subtract."""
         params = batman.TransitParams()
@@ -176,7 +183,7 @@ class NullDistribution:
             null.time, null.flux, null.flux_err = null.subtract_planet_transit(null.time, null.flux, null.flux_err,
                                                                                mode=self.subtract_mode)
             null.build_search_templates()
-            period_grid, alpha_grid, _, residuals = null.grid_search(progress=False)
+            period_grid, alpha_grid, _, residuals = null.null_grid_search()
             best = null.select_best(period_grid, alpha_grid,
                                     self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
         return np.nan if best is None else best[3]
@@ -227,6 +234,9 @@ class NullDistribution:
                             "moon, so no false-alarm probability is given", trim_half_window, search_half_window,
                             self.planet_period)
             return []
+        logging.info("Null searches scored %s", "with the approximate grid (exact fit of the %d best ranked "
+                     "hypotheses and the phases of the best period)" % self.approximate_exact
+                     if getattr(self, "approximate_nulls", False) else "exactly on every hypothesis")
         logging.info("Null distribution: %d searches on pseudo-epochs offset %.2f-%.2f d from each transit "
                      "(%d independent offsets with data per epoch)", self.null_runs, offsets[0], offsets[-1],
                      self.null_independent_offsets)
@@ -435,7 +445,7 @@ class NullDistribution:
                     order = rng.permutation(len(epochs))
                 self.moon_phase_map = {epoch: epochs[index] for epoch, index in zip(epochs, order)}
                 try:
-                    period_grid, alpha_grid, _, residuals = self.grid_search(progress=False)
+                    period_grid, alpha_grid, _, residuals = self.null_grid_search()
                     best = self.select_best(period_grid, alpha_grid,
                                             self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
                     snr = np.nan if best is None else best[3]
