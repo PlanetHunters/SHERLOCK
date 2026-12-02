@@ -86,7 +86,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  physical_planet_bounds=True, fold_start_from_input_duration=True, moon_motion=True,
                  free_fit_inflation=True, adaptive_grid=True, grid_tolerance=0.25,
                  follow_large_ttv=True, exclude_epochs=None, approximate_nulls=True, approximate_search=False,
-                 approximate_exact=50, moving_moon=False, moving_phases=16):
+                 approximate_exact=50, moving_moon=False, moving_phases=16, moving_rank_bin=0.0,
+                 moving_exact_periods=300):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -311,6 +312,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             false-alarm probability covers both. Default False (experimental).
         moving_phases : int, optional
             Phases per period of the moving-moon grid, which also sets its period step. Default 16.
+        moving_rank_bin : float, optional
+            Bin width in days of the curve that ranks the moving-moon periods (default 0: every period scored exactly;
+            e.g. 10 / 1440 once validated). Used only when binning removes a third of the points.
+        moving_exact_periods : int, optional
+            Periods (all phases) scored exactly after the binned ranking. Default 300.
         approximate_exact : int, optional
             Number of best ranked hypotheses scored exactly by the approximate grid, default 50.
         """
@@ -372,8 +378,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.approximate_exact = int(approximate_exact)
         self.moving_moon = bool(moving_moon)
         self.moving_phases = int(moving_phases)
+        self.moving_rank_bin = float(moving_rank_bin or 0.0)
+        self.moving_exact_periods = int(moving_exact_periods)
         self.moving_result = None
         self.detection_statistic = None
+        self.null_parts = None
         self.approximate_info = None
         # Set by `grid_search`: which (alpha, period) cells were evaluated (None: all) and the grid summary.
         self.grid_evaluated = None

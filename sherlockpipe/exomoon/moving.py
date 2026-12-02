@@ -149,6 +149,11 @@ def _moving_chunk(periods):
     return search.moving_scan_periods(prep, periods)
 
 
+def _moving_rank_chunk(periods):
+    search, prep = _MOVING_WORKER
+    return search.moving_kernel_arrays(prep, periods)[0]
+
+
 class MovingMoonSearch:
     """Moving-moon search mixed into ExoMoonLeastSquares (see the module docstring)."""
 
@@ -210,11 +215,40 @@ class MovingMoonSearch:
         # moon dip of a matching size (a timing variation from elsewhere cannot pass as a moon on its own).
         star_radius_m = self.star_radius * 6.957e8
         q_per_k15 = self.max_moon_density * 1000.0 * 4 / 3 * np.pi * star_radius_m ** 3 / (self.planet_mass * 5.9722e24)
-        return {"epochs": epochs, "epoch_of": epoch_of, "dt": dt, "weights": weights, "residual": residual,
+        prep = {"epochs": epochs, "epoch_of": epoch_of, "dt": dt, "weights": weights, "residual": residual,
                 "design": design, "normal_inverse": normal_inverse, "right": right, "t0_column": t0_column,
                 "speed": 2 * np.pi * params.a / self.planet_period, "impact": params.a * np.cos(inclination),
                 "u": tuple(params.u), "k2_max": k2_max, "q_max": q_max, "q_per_k15": q_per_k15, "max_period": max_period,
                 "chi2_planet": float(np.sum(weights * residual ** 2) - right @ normal_inverse @ right)}
+        prep["binned"] = self.moving_bin(prep)
+        return prep
+
+    def moving_bin(self, prep):
+        """Weighted bins of moving_rank_bin days within each epoch, for ranking the periods (None when binning would
+        not reduce the points by a third)."""
+        width = float(getattr(self, "moving_rank_bin", 0.0) or 0.0)
+        if width <= 0:
+            return None
+        key = prep["epoch_of"].astype(np.int64) * 10 ** 7 + np.floor(prep["dt"] / width).astype(np.int64)
+        unique, inverse = np.unique(key, return_inverse=True)
+        if len(unique) > 2 * len(key) / 3:
+            return None
+        w = prep["weights"]
+        wsum = np.bincount(inverse, weights=w)
+
+        def mean(values):
+            return np.bincount(inverse, weights=w * values) / wsum
+
+        design = np.column_stack([mean(prep["design"][:, j]) for j in range(prep["design"].shape[1])])
+        residual = mean(prep["residual"])
+        normal_inverse = np.linalg.pinv(design.T @ (design * wsum[:, None]))
+        right = design.T @ (wsum * residual)
+        binned = dict(prep)
+        binned.update(epoch_of=(unique // 10 ** 7).astype(np.int64), dt=mean(prep["dt"]), weights=wsum,
+                      residual=residual, design=design, t0_column=mean(prep["t0_column"]),
+                      normal_inverse=normal_inverse, right=right)
+        binned.pop("binned", None)
+        return binned
 
     def moving_grid(self, max_period):
         """Return the moving-search periods from the shortest moon period to max_period, and the phases."""
@@ -273,20 +307,26 @@ class MovingMoonSearch:
         amplitudes = np.array([[candidates[b][0][i], candidates[b][1][i]] for i, b in enumerate(best)])
         return np.maximum(gains[best, rows], 0.0), amplitudes
 
+    def moving_kernel_arrays(self, prep, periods):
+        """Per period: (gain, phase index, (R_m/R_*)^2, q) of the best phase, from the compiled kernel."""
+        alphas = np.linspace(0, 2 * np.pi, int(self.moving_phases), endpoint=False)
+        taus = self.moving_taus(prep, periods)
+        u1, u2 = prep["u"]
+        return _scan_kernel(
+            np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas), np.asarray(prep["epochs"], float),
+            float(self.planet_t0), np.asarray(prep["epoch_of"], np.int64), np.ascontiguousarray(prep["dt"]),
+            np.ascontiguousarray(prep["weights"]), np.ascontiguousarray(prep["residual"]),
+            np.ascontiguousarray(prep["design"]), np.ascontiguousarray(prep["t0_column"]), prep["normal_inverse"],
+            prep["right"], float(prep["speed"]), float(prep["impact"]), float(u1), float(u2),
+            float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]))
+
     def moving_scan_periods(self, prep, periods):
         """Best hypothesis over the given periods (all phases): dict or None (compiled kernel, same model as
         `moving_scan_periods_numpy`)."""
         if njit is None or getattr(self, "moving_numpy", False):
             return self.moving_scan_periods_numpy(prep, periods)
         alphas = np.linspace(0, 2 * np.pi, int(self.moving_phases), endpoint=False)
-        taus = self.moving_taus(prep, periods)
-        u1, u2 = prep["u"]
-        gains, alpha_index, amps_a, amps_q = _scan_kernel(
-            np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas), np.asarray(prep["epochs"], float),
-            float(self.planet_t0), np.asarray(prep["epoch_of"], np.int64), prep["dt"], prep["weights"], prep["residual"],
-            np.ascontiguousarray(prep["design"]), prep["t0_column"], prep["normal_inverse"], prep["right"],
-            float(prep["speed"]), float(prep["impact"]), float(u1), float(u2), float(1 - u1 / 3 - u2 / 6),
-            float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]))
+        gains, alpha_index, amps_a, amps_q = self.moving_kernel_arrays(prep, periods)
         k = int(np.argmax(gains))
         return {"gain": float(gains[k]), "period": float(periods[k]), "alpha": float(alphas[alpha_index[k]]),
                 "k2": float(amps_a[k]), "q": float(amps_q[k])}
@@ -346,12 +386,28 @@ class MovingMoonSearch:
         if len(periods) == 0:
             return None
         cpus = int(getattr(self, "cpus", 1) or 1)
-        if cpus > 1 and not multiprocessing.current_process().daemon and len(periods) > 4 * cpus:
-            chunks = [chunk for chunk in np.array_split(periods, 8 * cpus) if len(chunk)]
+        parallel = cpus > 1 and not multiprocessing.current_process().daemon and len(periods) > 4 * cpus
+        binned = prep.get("binned") if njit is not None and not getattr(self, "moving_numpy", False) else None
+        ranked = None
+        if binned is not None:
+            # Rank the periods on the binned curve, then score the best moving_exact_periods exactly.
+            if parallel:
+                chunks = [chunk for chunk in np.array_split(periods, 8 * cpus) if len(chunk)]
+                with Pool(processes=cpus, initializer=_set_moving_worker, initargs=(self, binned)) as pool:
+                    rank_gains = np.concatenate(pool.map(_moving_rank_chunk, chunks))
+            else:
+                rank_gains = self.moving_kernel_arrays(binned, periods)[0]
+            keep = np.sort(np.argsort(rank_gains)[::-1][:int(self.moving_exact_periods)])
+            ranked = len(keep)
+            periods_exact = periods[keep]
+        else:
+            periods_exact = periods
+        if parallel and len(periods_exact) > 4 * cpus:
+            chunks = [chunk for chunk in np.array_split(periods_exact, 8 * cpus) if len(chunk)]
             with Pool(processes=cpus, initializer=_set_moving_worker, initargs=(self, prep)) as pool:
                 results = pool.map(_moving_chunk, chunks)
         else:
-            results = [self.moving_scan_periods(prep, periods)]
+            results = [self.moving_scan_periods(prep, periods_exact)]
         results = [r for r in results if r is not None]
         if not results:
             return None
@@ -360,6 +416,7 @@ class MovingMoonSearch:
         best["snr"] = float(np.sqrt(max(best.pop("gain"), 0.0))) / noise
         best["hypotheses"] = int(len(periods) * len(alphas))
         best["periods"] = int(len(periods))
+        best["exact_periods"] = int(len(periods) if ranked is None else ranked)
         logging.info("Moving-moon search: %d periods x %d phases, best SNR %.2f at P=%.4f d, alpha=%.3f rad "
                      "((R_m/R_*)^2 %.2e, q %.3g)", len(periods), len(alphas), best["snr"], best["period"],
                      best["alpha"], best["k2"], best["q"])

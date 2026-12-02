@@ -75,7 +75,8 @@ def _null_worker(curve):
         return None
     search, before_trim = _NULL_WORKER
     try:
-        return float(search.null_statistic(before_trim, *curve))
+        value = search.null_statistic(before_trim, *curve)
+        return tuple(float(v) for v in value) if isinstance(value, tuple) else float(value)
     except Exception:
         return float("nan")
 
@@ -240,9 +241,15 @@ class NullDistribution:
             best = null.select_best(period_grid, alpha_grid,
                                     self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
         value = np.nan if best is None else best[3]
-        if moving is not None and np.isfinite(moving["snr"]):
-            value = moving["snr"] if not np.isfinite(value) else max(value, moving["snr"])
-        return value
+        if not getattr(self, "moving_moon", False):
+            return value
+        # With the moving-moon search: (detection statistic, template SNR, moving SNR), so `run_nulls` can keep the
+        # two parts (null_parts) besides the maximum it calibrates.
+        template = value
+        moving_snr = np.nan if moving is None else float(moving["snr"])
+        if np.isfinite(moving_snr):
+            value = moving_snr if not np.isfinite(value) else max(value, moving_snr)
+        return (float(value), float(template), moving_snr)
 
     def run_nulls(self, before_trim, period_grid, observed_snr=None):
         """Return the null distribution of the detection SNR from null_runs pseudo-epoch searches (audit item H10).
@@ -303,6 +310,7 @@ class NullDistribution:
             return []
         rng = np.random.default_rng(self.null_seed)
         snrs, failed = [], 0
+        self.null_parts = []  # [statistic, template SNR, moving SNR] per null with moving_moon
         previous_disable = logging.root.manager.disable
         start = clock.monotonic()
         logging.disable(logging.WARNING)
@@ -331,6 +339,9 @@ class NullDistribution:
                             results.append(np.nan)
                 for snr in results:
                     run += 1
+                    if isinstance(snr, tuple):
+                        self.null_parts.append(list(snr))
+                        snr = snr[0]
                     if snr is None:
                         failed += 1
                         log_progress("Null searches", run, self.null_runs, failed, snrs, start, previous_disable)
