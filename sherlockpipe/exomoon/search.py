@@ -87,7 +87,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  free_fit_inflation=True, adaptive_grid=True, grid_tolerance=0.25,
                  follow_large_ttv=True, exclude_epochs=None, approximate_nulls=True, approximate_search=False,
                  approximate_exact=50, moving_moon=False, moving_phases=16, moving_rank_bin=0.0,
-                 moving_exact_periods=300):
+                 moving_exact_periods=300, moving_epoch_planet=True, moving_sense=(1, -1)):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -317,6 +317,12 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             e.g. 10 / 1440 once validated). Used only when binning removes a third of the points.
         moving_exact_periods : int, optional
             Periods (all phases) scored exactly after the binned ranking. Default 300.
+        moving_epoch_planet : bool, optional
+            Moving-moon search with the planet of each epoch at its fitted mid-time and its own depth and mid-time
+            correction (default True); False: one planet for all epochs at the linear ephemeris (first candidate,
+            which took planet timing variations as a moon).
+        moving_sense : tuple of int, optional
+            Orbital senses of the moving-moon grid, +1 prograde and -1 retrograde (default both).
         approximate_exact : int, optional
             Number of best ranked hypotheses scored exactly by the approximate grid, default 50.
         """
@@ -380,6 +386,10 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.moving_phases = int(moving_phases)
         self.moving_rank_bin = float(moving_rank_bin or 0.0)
         self.moving_exact_periods = int(moving_exact_periods)
+        self.moving_epoch_planet = bool(moving_epoch_planet)
+        self.moving_sense = tuple(int(sense) for sense in moving_sense)
+        if not self.moving_sense or any(sense not in (1, -1) for sense in self.moving_sense):
+            raise ValueError(f"moving_sense must hold +1 and/or -1, got {moving_sense}")
         self.moving_result = None
         self.detection_statistic = None
         self.null_parts = None

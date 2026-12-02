@@ -12,8 +12,14 @@ hypothesis (moon period P, phase alpha) builds two columns:
 - wobble: the planet displaced opposite the moon, F(t + q tau cos(...)) - F(t), linearised as -dF/dt0 tau cos(...);
   amplitude q = M_m / M_p.
 
-Both amplitudes are fitted by weighted least squares together with shared planet freedoms (a flux offset and one
-depth, mid-time and duration correction for all epochs), within 0 <= (R_m/R_*)^2 <= (R_max/R_*)^2 and
+Both amplitudes are fitted by weighted least squares together with planet freedoms. With moving_epoch_planet
+(default) each epoch's planet sits at its fitted mid-time (`planet_mid_times`, the planet frame of the template search)
+and has its own depth and mid-time correction, with a shared flux offset and duration correction; the moon offsets
+are measured from that planet. Without it, one depth, mid-time and duration correction for all epochs at the linear
+ephemeris (the first candidate, 2026-12-02: planet timing variations of 36 min were taken as a deep moon on top of the
+planet). Both orbital senses are searched (moving_senses): the projected positions at each epoch are the same for
+(P, alpha) prograde and (P, -alpha) retrograde, but the moon's own velocity during the transit adds to or subtracts
+from the planet's, which changes the length of its dip. The amplitudes stay within 0 <= (R_m/R_*)^2 <= (R_max/R_*)^2 and
 0 <= q <= q_max (the largest searched radius at the largest moon density). The statistic is the square root of the
 chi-squared gain over the planet freedoms alone, divided by the red-noise factor, as the template SNR. Mutual
 planet-moon events are not modelled.
@@ -70,17 +76,22 @@ def _coupled_best(m00, m11, m01, v0, v1, a_max, q_max, q_per):
     return best_gain, best_a, best_q
 
 
-def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_of, dt, w, r, design, t0col, inv, right,
-                 speed, impact, u1, u2, i_norm, a_max, q_max, q_per):
-    """For every period, the best phase: (gain, alpha index, a, q) arrays. Same model as `moving_scan_periods`."""
+def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_of, dt, w, r, shared, local, t0col, inv,
+                 right, speed, impact, u1, u2, i_norm, a_max, q_max, q_per, sense):
+    """For every period, the best phase: (gain, alpha index, a, q) arrays. Same model as `moving_scan_periods_numpy`.
+
+    The planet design is shared columns (n, n_s) plus per-epoch columns (n, n_l): column n_s + n_l e + j of point i is
+    local[i, j] if the point belongs to epoch e, else 0. sense is +1 (prograde) or -1 (retrograde)."""
     n_p, n_a, n = len(periods), len(cos_alpha), len(dt)
     n_e = len(epochs)
+    n_s, n_l = shared.shape[1], local.shape[1]
+    n_c = n_s + n_l * n_e
     out_gain = np.zeros(n_p)
     out_alpha = np.zeros(n_p, dtype=np.int64)
     out_a = np.zeros(n_p)
     out_q = np.zeros(n_p)
     smm = np.zeros(n_a); sww = np.zeros(n_a); smw = np.zeros(n_a); smr = np.zeros(n_a); swr = np.zeros(n_a)
-    smd = np.zeros((n_a, 4)); swd = np.zeros((n_a, 4))
+    smd = np.zeros((n_a, n_c)); swd = np.zeros((n_a, n_c))
     phase_e = np.zeros(n_e)
     two_pi = 2 * np.pi
     b2 = impact * impact
@@ -91,9 +102,10 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
             phase_e[e] = ((epochs[e] - planet_t0) % period) / period * two_pi
         smm[:] = 0.0; sww[:] = 0.0; smw[:] = 0.0; smr[:] = 0.0; swr[:] = 0.0; smd[:, :] = 0.0; swd[:, :] = 0.0
         for i in range(n):
-            theta = phase_e[epoch_of[i]] + omega * dt[i]
+            theta = sense * (phase_e[epoch_of[i]] + omega * dt[i])
             c0, s0 = np.cos(theta), np.sin(theta)
             wi, ri, ti, di = w[i], r[i], t0col[i], dt[i]
+            base = n_s + n_l * epoch_of[i]
             for j in range(n_a):
                 c = c0 * cos_alpha[j] - s0 * sin_alpha[j]
                 x = speed * (di - tau * c)
@@ -107,15 +119,18 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
                     continue
                 wm, ww = wi * m, wi * wob
                 smm[j] += wm * m; sww[j] += ww * wob; smw[j] += wm * wob; smr[j] += wm * ri; swr[j] += ww * ri
-                for col in range(4):
-                    smd[j, col] += wm * design[i, col]
-                    swd[j, col] += ww * design[i, col]
+                for col in range(n_s):
+                    smd[j, col] += wm * shared[i, col]
+                    swd[j, col] += ww * shared[i, col]
+                for col in range(n_l):
+                    smd[j, base + col] += wm * local[i, col]
+                    swd[j, base + col] += ww * local[i, col]
         best = -1.0
         for j in range(n_a):
             m00, m11, m01, v0, v1 = smm[j], sww[j], smw[j], smr[j], swr[j]
-            for p1 in range(4):
+            for p1 in range(n_c):
                 im_p, iw_p = 0.0, 0.0
-                for p2 in range(4):
+                for p2 in range(n_c):
                     im_p += inv[p1, p2] * smd[j, p2]
                     iw_p += inv[p1, p2] * swd[j, p2]
                 m00 -= smd[j, p1] * im_p
@@ -175,6 +190,14 @@ class MovingMoonSearch:
             return None
         time, flux, flux_err = (np.asarray(a, dtype=float) for a in (time, flux, flux_err))
         epochs = self.moving_epochs()
+        per_epoch = bool(getattr(self, "moving_epoch_planet", True))
+        # The planet of each epoch: at its fitted mid-time (planet frame) with per-epoch freedoms, or at the linear
+        # ephemeris. The moon phase keeps the linear epochs (the moon orbits the planet whatever the planet timing).
+        centres = epochs
+        if per_epoch:
+            mids = np.asarray(self.planet_mid_times(), dtype=float)
+            if len(mids) == len(epochs) and np.all(np.isfinite(mids)):
+                centres = mids
         planet_mass = float(np.max(self.planet_mass_grid))
         max_period = self.max_moon_period(planet_mass)
         widest = self.search_input(max_period, 0.0, self.planet_mass, max_period, self.planet_impact_param)
@@ -182,10 +205,10 @@ class MovingMoonSearch:
         reach = self.planet_duration / 2 + tau_max + widest.half_moon_transit_duration
         epoch_of = np.full(len(time), -1)
         dt = np.full(len(time), np.nan)
-        for index, epoch in enumerate(epochs):
-            near = np.abs(time - epoch) < reach
+        for index, centre in enumerate(centres):
+            near = np.abs(time - centre) < reach
             epoch_of[near] = index
-            dt[near] = time[near] - epoch
+            dt[near] = time[near] - centre
         keep = (epoch_of >= 0) & np.isfinite(flux) & np.isfinite(flux_err) & (flux_err > 0)
         if np.count_nonzero(keep) < 10:
             return None
@@ -201,8 +224,15 @@ class MovingMoonSearch:
         model = planet()
         h = self.MOVING_DERIVATIVE_STEP
         t0_column = -(planet(h) - planet(-h)) / (2 * h)     # dF/dt0
-        design = np.column_stack([np.ones_like(model), planet(rp_scale=1 + self.MOVING_SCALE_STEP) - model,
-                                  t0_column, planet(a_scale=1 + self.MOVING_SCALE_STEP) - model])
+        depth_column = planet(rp_scale=1 + self.MOVING_SCALE_STEP) - model
+        duration_column = planet(a_scale=1 + self.MOVING_SCALE_STEP) - model
+        if per_epoch:
+            shared = np.column_stack([np.ones_like(model), duration_column])
+            local = np.column_stack([depth_column, t0_column])
+        else:
+            shared = np.column_stack([np.ones_like(model), depth_column, t0_column, duration_column])
+            local = np.zeros((len(model), 0))
+        design = self.moving_dense_design(shared, local, epoch_of, len(epochs))
         weights = 1.0 / flux_err ** 2
         residual = flux / model - 1.0
         normal_inverse = np.linalg.pinv(design.T @ (design * weights[:, None]))
@@ -216,18 +246,30 @@ class MovingMoonSearch:
         star_radius_m = self.star_radius * 6.957e8
         q_per_k15 = self.max_moon_density * 1000.0 * 4 / 3 * np.pi * star_radius_m ** 3 / (self.planet_mass * 5.9722e24)
         prep = {"epochs": epochs, "epoch_of": epoch_of, "dt": dt, "weights": weights, "residual": residual,
-                "design": design, "normal_inverse": normal_inverse, "right": right, "t0_column": t0_column,
+                "design": design, "shared": np.ascontiguousarray(shared), "local": np.ascontiguousarray(local),
+                "normal_inverse": normal_inverse, "right": right, "t0_column": t0_column,
                 "speed": 2 * np.pi * params.a / self.planet_period, "impact": params.a * np.cos(inclination),
                 "u": tuple(params.u), "k2_max": k2_max, "q_max": q_max, "q_per_k15": q_per_k15, "max_period": max_period,
                 "chi2_planet": float(np.sum(weights * residual ** 2) - right @ normal_inverse @ right)}
         prep["binned"] = self.moving_bin(prep)
         return prep
 
+    @staticmethod
+    def moving_dense_design(shared, local, epoch_of, n_epochs):
+        """The full planet design: the shared columns, then n_local columns per epoch (0 off that epoch)."""
+        n_l = local.shape[1]
+        design = np.zeros((len(shared), shared.shape[1] + n_l * n_epochs))
+        design[:, :shared.shape[1]] = shared
+        rows = np.arange(len(shared))
+        for j in range(n_l):
+            design[rows, shared.shape[1] + n_l * epoch_of + j] = local[:, j]
+        return design
+
     def moving_bin(self, prep):
         """Weighted bins of moving_rank_bin days within each epoch, for ranking the periods (None when binning would
         not reduce the points by a third)."""
         width = float(getattr(self, "moving_rank_bin", 0.0) or 0.0)
-        if width <= 0:
+        if width <= 0 or prep["local"].shape[1] > 0:  # binned ranking only with the shared planet design
             return None
         key = prep["epoch_of"].astype(np.int64) * 10 ** 7 + np.floor(prep["dt"] / width).astype(np.int64)
         unique, inverse = np.unique(key, return_inverse=True)
@@ -245,7 +287,8 @@ class MovingMoonSearch:
         right = design.T @ (wsum * residual)
         binned = dict(prep)
         binned.update(epoch_of=(unique // 10 ** 7).astype(np.int64), dt=mean(prep["dt"]), weights=wsum,
-                      residual=residual, design=design, t0_column=mean(prep["t0_column"]),
+                      residual=residual, design=design, shared=np.ascontiguousarray(design),
+                      local=np.zeros((len(design), 0)), t0_column=mean(prep["t0_column"]),
                       normal_inverse=normal_inverse, right=right)
         binned.pop("binned", None)
         return binned
@@ -307,7 +350,12 @@ class MovingMoonSearch:
         amplitudes = np.array([[candidates[b][0][i], candidates[b][1][i]] for i, b in enumerate(best)])
         return np.maximum(gains[best, rows], 0.0), amplitudes
 
-    def moving_kernel_arrays(self, prep, periods):
+    def moving_senses(self):
+        """The orbital senses searched: +1 prograde, -1 retrograde."""
+        senses = getattr(self, "moving_sense", (1, -1))
+        return tuple(int(s) for s in senses)
+
+    def moving_kernel_arrays(self, prep, periods, sense=1):
         """Per period: (gain, phase index, (R_m/R_*)^2, q) of the best phase, from the compiled kernel."""
         alphas = np.linspace(0, 2 * np.pi, int(self.moving_phases), endpoint=False)
         taus = self.moving_taus(prep, periods)
@@ -316,9 +364,11 @@ class MovingMoonSearch:
             np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas), np.asarray(prep["epochs"], float),
             float(self.planet_t0), np.asarray(prep["epoch_of"], np.int64), np.ascontiguousarray(prep["dt"]),
             np.ascontiguousarray(prep["weights"]), np.ascontiguousarray(prep["residual"]),
-            np.ascontiguousarray(prep["design"]), np.ascontiguousarray(prep["t0_column"]), prep["normal_inverse"],
+            np.ascontiguousarray(prep["shared"]), np.ascontiguousarray(prep["local"]),
+            np.ascontiguousarray(prep["t0_column"]), prep["normal_inverse"],
             prep["right"], float(prep["speed"]), float(prep["impact"]), float(u1), float(u2),
-            float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]))
+            float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]),
+            float(sense))
 
     def moving_scan_periods(self, prep, periods):
         """Best hypothesis over the given periods (all phases): dict or None (compiled kernel, same model as
@@ -326,10 +376,14 @@ class MovingMoonSearch:
         if njit is None or getattr(self, "moving_numpy", False):
             return self.moving_scan_periods_numpy(prep, periods)
         alphas = np.linspace(0, 2 * np.pi, int(self.moving_phases), endpoint=False)
-        gains, alpha_index, amps_a, amps_q = self.moving_kernel_arrays(prep, periods)
-        k = int(np.argmax(gains))
-        return {"gain": float(gains[k]), "period": float(periods[k]), "alpha": float(alphas[alpha_index[k]]),
-                "k2": float(amps_a[k]), "q": float(amps_q[k])}
+        best = None
+        for sense in self.moving_senses():
+            gains, alpha_index, amps_a, amps_q = self.moving_kernel_arrays(prep, periods, sense)
+            k = int(np.argmax(gains))
+            if best is None or gains[k] > best["gain"]:
+                best = {"gain": float(gains[k]), "period": float(periods[k]), "alpha": float(alphas[alpha_index[k]]),
+                        "k2": float(amps_a[k]), "q": float(amps_q[k]), "sense": int(sense)}
+        return best
 
     def moving_taus(self, prep, periods):
         """Largest moon offset tau (days) of every period, cached per process for the same planet and grid."""
@@ -357,11 +411,11 @@ class MovingMoonSearch:
         epochs, epoch_of, dt = prep["epochs"], prep["epoch_of"], prep["dt"]
         speed, impact = prep["speed"], prep["impact"]
         best = None
-        for period in periods:
+        for period, sense in ((p, s) for s in self.moving_senses() for p in periods):
             si = self.search_input(period, 0.0, self.planet_mass, prep["max_period"], self.planet_impact_param)
             tau = self.compute_moon_ts(0.0, si.half_moon_orbit_transit_duration, si.half_moon_transit_duration)
             phase_e = (((epochs - self.planet_t0) % period) / period) * 2 * np.pi
-            phase = alphas[:, None] + (phase_e[epoch_of] + 2 * np.pi * dt / period)[None, :]
+            phase = alphas[:, None] + sense * (phase_e[epoch_of] + 2 * np.pi * dt / period)[None, :]
             cosine = np.cos(phase)
             x = speed * (dt[None, :] - tau * cosine)
             r2 = x * x + impact * impact
@@ -372,7 +426,7 @@ class MovingMoonSearch:
             index = int(np.argmax(gains))
             if best is None or gains[index] > best["gain"]:
                 best = {"gain": float(gains[index]), "period": float(period), "alpha": float(alphas[index]),
-                        "k2": float(amplitudes[index][0]), "q": float(amplitudes[index][1])}
+                        "k2": float(amplitudes[index][0]), "q": float(amplitudes[index][1]), "sense": int(sense)}
         return best
 
     def moving_scan(self, prep):
@@ -414,10 +468,11 @@ class MovingMoonSearch:
         best = max(results, key=lambda r: r["gain"])
         noise = float(getattr(self, "red_noise_factor", 1.0) or 1.0)
         best["snr"] = float(np.sqrt(max(best.pop("gain"), 0.0))) / noise
-        best["hypotheses"] = int(len(periods) * len(alphas))
+        best["hypotheses"] = int(len(periods) * len(alphas) * len(self.moving_senses()))
         best["periods"] = int(len(periods))
         best["exact_periods"] = int(len(periods) if ranked is None else ranked)
-        logging.info("Moving-moon search: %d periods x %d phases, best SNR %.2f at P=%.4f d, alpha=%.3f rad "
-                     "((R_m/R_*)^2 %.2e, q %.3g)", len(periods), len(alphas), best["snr"], best["period"],
-                     best["alpha"], best["k2"], best["q"])
+        logging.info("Moving-moon search: %d periods x %d phases x %d senses, best SNR %.2f at P=%.4f d, alpha=%.3f "
+                     "rad, %s ((R_m/R_*)^2 %.2e, q %.3g)", len(periods), len(alphas), len(self.moving_senses()),
+                     best["snr"], best["period"], best["alpha"],
+                     "retrograde" if best.get("sense", 1) < 0 else "prograde", best["k2"], best["q"])
         return best
