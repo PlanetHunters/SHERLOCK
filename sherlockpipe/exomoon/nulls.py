@@ -229,13 +229,20 @@ class NullDistribution:
                 null.time, null.flux, null.flux_err = null.detrend(null.time, null.flux, null.flux_err)
             null.time, null.flux, null.flux_err = null.remove_non_transit_flux(
                 null.time, null.flux, null.flux_err, null.bary_t0s, np.max(null.planet_mass_grid))
+            before_subtraction = (null.time, null.flux, null.flux_err)
             null.time, null.flux, null.flux_err = null.subtract_planet_transit(null.time, null.flux, null.flux_err,
                                                                                mode=self.subtract_mode)
+            moving = None
+            if getattr(self, "moving_moon", False):
+                moving = null.moving_scan(null.moving_prepare(*before_subtraction))
             null.build_search_templates()
             period_grid, alpha_grid, _, residuals = null.null_grid_search()
             best = null.select_best(period_grid, alpha_grid,
                                     self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
-        return np.nan if best is None else best[3]
+        value = np.nan if best is None else best[3]
+        if moving is not None and np.isfinite(moving["snr"]):
+            value = moving["snr"] if not np.isfinite(value) else max(value, moving["snr"])
+        return value
 
     def run_nulls(self, before_trim, period_grid, observed_snr=None):
         """Return the null distribution of the detection SNR from null_runs pseudo-epoch searches (audit item H10).

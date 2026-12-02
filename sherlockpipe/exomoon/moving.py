@@ -1,0 +1,225 @@
+"""Moving-moon search: the moon followed point by point through each transit, with the planet barycentre wobble.
+
+The template search stacks each epoch at the moon window and treats the moon dip as separate from the planet. A moon
+close to its planet never leaves the transit and moves a large part of its orbit during it: its dip overlaps the
+planet and changes shape, and the per-epoch planet corrections of the joint fit absorb it. This search works on the
+detrended curve over the fitted planet at the linear ephemeris (no per-epoch timing or depth correction), and for each
+hypothesis (moon period P, phase alpha) builds two columns:
+
+- moon: the small-body occultation of the quadratic limb-darkened star at the moon's distance from the star centre,
+  the moon at sky x = v_p ((t - T_e) - tau cos(phi_e + 2 pi (t - T_e) / P)) relative to the star, tau = a_m / v_p,
+  phi_e the moon phase at the epoch (the convention of `moon_crossing_offsets`); amplitude (R_m / R_*)^2;
+- wobble: the planet displaced opposite the moon, F(t + q tau cos(...)) - F(t), linearised as -dF/dt0 tau cos(...);
+  amplitude q = M_m / M_p.
+
+Both amplitudes are fitted by weighted least squares together with shared planet freedoms (a flux offset and one
+depth, mid-time and duration correction for all epochs), within 0 <= (R_m/R_*)^2 <= (R_max/R_*)^2 and
+0 <= q <= q_max (the largest searched radius at the largest moon density). The statistic is the square root of the
+chi-squared gain over the planet freedoms alone, divided by the red-noise factor, as the template SNR. Mutual
+planet-moon events are not modelled.
+
+The period grid keeps the moon phase at the last epoch within pi / moving_phases of every hypothesis:
+P_{k+1} = P_k (1 + P_k / (moving_phases T)), T the epoch baseline, with moving_phases phases per period.
+"""
+import logging
+import multiprocessing
+from multiprocessing import Pool
+
+import numpy as np
+
+from sherlockpipe.exomoon.constants import R_earth_to_R_sun
+from sherlockpipe.exomoon.orbits import forecast_moon_mass
+
+
+_MOVING_WORKER = None
+
+
+def _set_moving_worker(search, prep):
+    global _MOVING_WORKER
+    _MOVING_WORKER = (search, prep)
+
+
+def _moving_chunk(periods):
+    search, prep = _MOVING_WORKER
+    return search.moving_scan_periods(prep, periods)
+
+
+class MovingMoonSearch:
+    """Moving-moon search mixed into ExoMoonLeastSquares (see the module docstring)."""
+
+    MOVING_MAX_STEP = 0.01      # largest relative period step
+    MOVING_DERIVATIVE_STEP = 1e-4  # days, numerical mid-time derivative of the planet model
+    MOVING_SCALE_STEP = 0.01    # relative radius / semi-major axis step of the depth / duration columns
+
+    def moving_epochs(self):
+        """Linear-ephemeris epochs of the searched transits."""
+        numbers = np.round((np.asarray(self.bary_t0s, dtype=float) - self.planet_t0) / self.planet_period)
+        return self.planet_t0 + numbers * self.planet_period
+
+    def moving_prepare(self, time, flux, flux_err):
+        """Return the residual curve, the shared planet design and its normal equations, or None.
+
+        time, flux and flux_err are the detrended curve before the planet subtraction.
+        """
+        if flux_err is None:
+            return None
+        time, flux, flux_err = (np.asarray(a, dtype=float) for a in (time, flux, flux_err))
+        epochs = self.moving_epochs()
+        planet_mass = float(np.max(self.planet_mass_grid))
+        max_period = self.max_moon_period(planet_mass)
+        widest = self.search_input(max_period, 0.0, self.planet_mass, max_period, self.planet_impact_param)
+        tau_max = self.compute_moon_ts(0.0, widest.half_moon_orbit_transit_duration, widest.half_moon_transit_duration)
+        reach = self.planet_duration / 2 + tau_max + widest.half_moon_transit_duration
+        epoch_of = np.full(len(time), -1)
+        dt = np.full(len(time), np.nan)
+        for index, epoch in enumerate(epochs):
+            near = np.abs(time - epoch) < reach
+            epoch_of[near] = index
+            dt[near] = time[near] - epoch
+        keep = (epoch_of >= 0) & np.isfinite(flux) & np.isfinite(flux_err) & (flux_err > 0)
+        if np.count_nonzero(keep) < 10:
+            return None
+        time, flux, flux_err, epoch_of, dt = time[keep], flux[keep], flux_err[keep], epoch_of[keep], dt[keep]
+        params = self.null_planet_params()
+        exposure = self.exposure_at(time)
+
+        def planet(shift=0.0, rp_scale=1.0, a_scale=1.0):
+            p = self.null_planet_params()
+            p.t0, p.rp, p.a = 0.0, p.rp * rp_scale, p.a * a_scale
+            return self.transit_model(p, dt + shift, exposure).light_curve(p)
+
+        model = planet()
+        h = self.MOVING_DERIVATIVE_STEP
+        t0_column = -(planet(h) - planet(-h)) / (2 * h)     # dF/dt0
+        design = np.column_stack([np.ones_like(model), planet(rp_scale=1 + self.MOVING_SCALE_STEP) - model,
+                                  t0_column, planet(a_scale=1 + self.MOVING_SCALE_STEP) - model])
+        weights = 1.0 / flux_err ** 2
+        residual = flux / model - 1.0
+        normal_inverse = np.linalg.pinv(design.T @ (design * weights[:, None]))
+        right = design.T @ (weights * residual)
+        inclination = np.deg2rad(params.inc)
+        k2_max = (self.max_radius * R_earth_to_R_sun / self.star_radius) ** 2
+        moon_mass = forecast_moon_mass(self.max_radius, self.max_moon_density)
+        q_max = (moon_mass if moon_mass is not None else 0.0) / self.planet_mass
+        # q of a moon of (R_m/R_*)^2 = k2 at the largest moon density: q <= q_per_k15 * k2^1.5, so the wobble needs a
+        # moon dip of a matching size (a timing variation from elsewhere cannot pass as a moon on its own).
+        star_radius_m = self.star_radius * 6.957e8
+        q_per_k15 = self.max_moon_density * 1000.0 * 4 / 3 * np.pi * star_radius_m ** 3 / (self.planet_mass * 5.9722e24)
+        return {"epochs": epochs, "epoch_of": epoch_of, "dt": dt, "weights": weights, "residual": residual,
+                "design": design, "normal_inverse": normal_inverse, "right": right, "t0_column": t0_column,
+                "speed": 2 * np.pi * params.a / self.planet_period, "impact": params.a * np.cos(inclination),
+                "u": tuple(params.u), "k2_max": k2_max, "q_max": q_max, "q_per_k15": q_per_k15, "max_period": max_period,
+                "chi2_planet": float(np.sum(weights * residual ** 2) - right @ normal_inverse @ right)}
+
+    def moving_grid(self, max_period):
+        """Return the moving-search periods from the shortest moon period to max_period, and the phases."""
+        phases = int(self.moving_phases)
+        min_period = self.compute_min_moon_period(self.max_moon_density, float(np.max(self.planet_mass_grid)),
+                                                  self.planet_radius, self.max_radius)
+        epochs = self.moving_epochs()
+        baseline = float(epochs[-1] - epochs[0]) if len(epochs) > 1 else 0.0
+        periods = []
+        period = min_period
+        while period <= max_period:
+            periods.append(period)
+            step = period / (phases * baseline) if baseline > 0 else self.MOVING_MAX_STEP
+            period *= 1 + min(step, self.MOVING_MAX_STEP)
+        return np.asarray(periods), np.linspace(0, 2 * np.pi, phases, endpoint=False)
+
+    def moving_gain(self, prep, moon, wobble):
+        """Chi-squared gain of the moon and wobble columns (rows: hypotheses) within their bounds, and the amplitudes."""
+        w, r, design, inv, right = prep["weights"], prep["residual"], prep["design"], prep["normal_inverse"], prep["right"]
+        cross_moon = (moon * w) @ design            # (H, 4)
+        cross_wob = (wobble * w) @ design
+        m00 = np.sum(w * moon * moon, axis=1) - np.einsum("ij,jk,ik->i", cross_moon, inv, cross_moon)
+        m11 = np.sum(w * wobble * wobble, axis=1) - np.einsum("ij,jk,ik->i", cross_wob, inv, cross_wob)
+        m01 = np.sum(w * moon * wobble, axis=1) - np.einsum("ij,jk,ik->i", cross_moon, inv, cross_wob)
+        v0 = (moon * w) @ r - cross_moon @ inv @ right
+        v1 = (wobble * w) @ r - cross_wob @ inv @ right
+        a_max, q_max = prep["k2_max"], prep["q_max"]
+
+        def gain(a, q):
+            return 2 * (a * v0 + q * v1) - (a * a * m00 + 2 * a * q * m01 + q * q * m11)
+
+        q_per = prep["q_per_k15"]
+
+        def coupled(a, q):
+            """Clip a to its bounds and q to the wobble the moon of amplitude a can cause; refit a once."""
+            a = np.clip(a, 0, a_max)
+            q = np.clip(q, 0, np.minimum(q_max, q_per * a ** 1.5))
+            a = np.where(m00 > 0, np.clip((v0 - m01 * q) / np.where(m00 > 0, m00, 1), 0, a_max), 0.0)
+            q = np.clip(q, 0, np.minimum(q_max, q_per * a ** 1.5))
+            return a, q
+
+        with np.errstate(divide="ignore", invalid="ignore"):
+            det = m00 * m11 - m01 * m01
+            candidates = []
+            a_free = np.where(det > 0, (v0 * m11 - v1 * m01) / det, 0.0)
+            q_free = np.where(det > 0, (v1 * m00 - v0 * m01) / det, 0.0)
+            candidates.append(coupled(a_free, q_free))
+            a_only = np.where(m00 > 0, v0 / m00, 0.0)
+            candidates.append(coupled(a_only, np.zeros_like(a_only)))
+            # the largest wobble the fitted moon allows
+            a_c, _ = coupled(a_only, np.zeros_like(a_only))
+            candidates.append(coupled(a_c, np.full_like(a_c, np.inf)))
+            gains = np.array([np.nan_to_num(gain(a, q), nan=0.0) for a, q in candidates])
+        best = np.argmax(gains, axis=0)
+        rows = np.arange(gains.shape[1])
+        amplitudes = np.array([[candidates[b][0][i], candidates[b][1][i]] for i, b in enumerate(best)])
+        return np.maximum(gains[best, rows], 0.0), amplitudes
+
+    def moving_scan_periods(self, prep, periods):
+        """Best hypothesis over the given periods (all phases): dict or None."""
+        alphas = np.linspace(0, 2 * np.pi, int(self.moving_phases), endpoint=False)
+        u1, u2 = prep["u"]
+        i_norm = 1 - u1 / 3 - u2 / 6
+        epochs, epoch_of, dt = prep["epochs"], prep["epoch_of"], prep["dt"]
+        speed, impact = prep["speed"], prep["impact"]
+        best = None
+        for period in periods:
+            si = self.search_input(period, 0.0, self.planet_mass, prep["max_period"], self.planet_impact_param)
+            tau = self.compute_moon_ts(0.0, si.half_moon_orbit_transit_duration, si.half_moon_transit_duration)
+            phase_e = (((epochs - self.planet_t0) % period) / period) * 2 * np.pi
+            phase = alphas[:, None] + (phase_e[epoch_of] + 2 * np.pi * dt / period)[None, :]
+            cosine = np.cos(phase)
+            x = speed * (dt[None, :] - tau * cosine)
+            r2 = x * x + impact * impact
+            mu = np.sqrt(np.clip(1 - r2, 0, 1))
+            moon = np.where(r2 < 1, -(1 - u1 * (1 - mu) - u2 * (1 - mu) ** 2) / i_norm, 0.0)
+            wobble = -prep["t0_column"][None, :] * tau * cosine
+            gains, amplitudes = self.moving_gain(prep, moon, wobble)
+            index = int(np.argmax(gains))
+            if best is None or gains[index] > best["gain"]:
+                best = {"gain": float(gains[index]), "period": float(period), "alpha": float(alphas[index]),
+                        "k2": float(amplitudes[index][0]), "q": float(amplitudes[index][1])}
+        return best
+
+    def moving_scan(self, prep):
+        """Search the moving-moon grid; return {snr, period, alpha, k2, q, hypotheses, periods} or None.
+
+        With cpus > 1 outside a worker process the periods are split in chunks over a Pool (the result is the same).
+        """
+        if prep is None:
+            return None
+        periods, alphas = self.moving_grid(prep["max_period"])
+        if len(periods) == 0:
+            return None
+        cpus = int(getattr(self, "cpus", 1) or 1)
+        if cpus > 1 and not multiprocessing.current_process().daemon and len(periods) > 4 * cpus:
+            chunks = [chunk for chunk in np.array_split(periods, 8 * cpus) if len(chunk)]
+            with Pool(processes=cpus, initializer=_set_moving_worker, initargs=(self, prep)) as pool:
+                results = pool.map(_moving_chunk, chunks)
+        else:
+            results = [self.moving_scan_periods(prep, periods)]
+        results = [r for r in results if r is not None]
+        if not results:
+            return None
+        best = max(results, key=lambda r: r["gain"])
+        noise = float(getattr(self, "red_noise_factor", 1.0) or 1.0)
+        best["snr"] = float(np.sqrt(max(best.pop("gain"), 0.0))) / noise
+        best["hypotheses"] = int(len(periods) * len(alphas))
+        best["periods"] = int(len(periods))
+        logging.info("Moving-moon search: %d periods x %d phases, best SNR %.2f at P=%.4f d, alpha=%.3f rad "
+                     "((R_m/R_*)^2 %.2e, q %.3g)", len(periods), len(alphas), best["snr"], best["period"],
+                     best["alpha"], best["k2"], best["q"])
+        return best

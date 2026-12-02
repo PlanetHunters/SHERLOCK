@@ -12,6 +12,7 @@ import numpy as np
 from scipy import stats
 from sherlockpipe.exomoon import plots as exomoon_plots
 from sherlockpipe.exomoon.approximate import ApproximateGrid
+from sherlockpipe.exomoon.moving import MovingMoonSearch
 from sherlockpipe.exomoon.constants import AU_TO_RSUN, M_earth_to_M_sun, R_earth_to_R_sun
 from sherlockpipe.exomoon.detrending import Detrending
 from sherlockpipe.exomoon.exposure import ExposureHandling
@@ -62,7 +63,7 @@ def _worker_search(search_input):
     return tuple(scores) + (tuple(getattr(_WORKER_SEARCH, "last_planet_bounds_active", ())),)
 
 
-class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanetFit, MoonStacking, SearchStatistics, MoonTemplates, Detrending, MoonInjection, NullDistribution, ApproximateGrid):
+class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanetFit, MoonStacking, SearchStatistics, MoonTemplates, Detrending, MoonInjection, NullDistribution, ApproximateGrid, MovingMoonSearch):
     """Performs exomoon least-squares search and fitting."""
 
     # Hypothesis figures written: the selected one and the next SNR peaks at other periods.
@@ -85,7 +86,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  physical_planet_bounds=True, fold_start_from_input_duration=True, moon_motion=True,
                  free_fit_inflation=True, adaptive_grid=True, grid_tolerance=0.25,
                  follow_large_ttv=True, exclude_epochs=None, approximate_nulls=True, approximate_search=False,
-                 approximate_exact=50):
+                 approximate_exact=50, moving_moon=False, moving_phases=16):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -303,6 +304,13 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             Use `approximate_grid_search` in the real search too. The selected hypothesis and its SNR
             are exact; the spectra hold the scaled approximate SNR and no residual gain outside the
             exactly scored cells. Default False (every hypothesis scored exactly).
+        moving_moon : bool, optional
+            Also run the moving-moon search (`MovingMoonSearch`: the moon followed through each transit with the
+            planet wobble, on the curve before the planet subtraction); the detection statistic is then the larger
+            of the template SNR and the moving-moon SNR, in the observed search and in every null search, so the
+            false-alarm probability covers both. Default False (experimental).
+        moving_phases : int, optional
+            Phases per period of the moving-moon grid, which also sets its period step. Default 16.
         approximate_exact : int, optional
             Number of best ranked hypotheses scored exactly by the approximate grid, default 50.
         """
@@ -362,6 +370,10 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         if int(approximate_exact) < 1:
             raise ValueError(f"approximate_exact must be at least 1, got {approximate_exact}")
         self.approximate_exact = int(approximate_exact)
+        self.moving_moon = bool(moving_moon)
+        self.moving_phases = int(moving_phases)
+        self.moving_result = None
+        self.detection_statistic = None
         self.approximate_info = None
         # Set by `grid_search`: which (alpha, period) cells were evaluated (None: all) and the grid summary.
         self.grid_evaluated = None
@@ -1206,6 +1218,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.build_search_templates()
         self.check_model_validity()
         self.set_red_noise_factor(before_trim)
+        self.moving_result = None
+        if self.moving_moon:
+            # On the detrended curve before the planet subtraction, with the fitted planet (see `MovingMoonSearch`).
+            self.moving_result = self.moving_scan(self.moving_prepare(before_planet_fit.time, before_planet_fit.flux,
+                                                                      before_planet_fit.flux_err))
         if self.planet_shape_check_inputs is not None:
             self.planet_shape_check = self.check_planet_shape(*self.planet_shape_check_inputs,
                                                               noise_factor=self.red_noise_factor)
@@ -1473,11 +1490,16 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                                    for alias in close[:5]))
         self.absorbed_fraction = self.measure_absorbed_fraction(before_planet_fit, best_input, rec_t0s)
         self.assess_single_event(best_input)
+        # The detection statistic: the template SNR, or with moving_moon the larger of it and the moving-moon SNR
+        # (the nulls return the same maximum, see `null_statistic`).
+        self.detection_statistic = self.max_snr
+        if self.moving_moon and self.moving_result is not None and np.isfinite(self.moving_result["snr"]):
+            self.detection_statistic = float(max(self.max_snr, self.moving_result["snr"]))
         if null_snrs is not None:
             self.null_snrs = [float(value) for value in null_snrs]
         elif self.null_runs > 0:
-            self.null_snrs = self.run_nulls(before_trim, period_grid, self.max_snr)
-        self.assess_false_alarm(self.max_snr)
+            self.null_snrs = self.run_nulls(before_trim, period_grid, self.detection_statistic)
+        self.assess_false_alarm(self.detection_statistic)
         if self.fap is None:
             logging.info("No false-alarm probability: SNR %.2f at P=%.4f d, alpha=%.3f rad is a search statistic "
                          "without a calibrated significance%s", self.max_snr, best_snr_period, best_snr_alpha,
