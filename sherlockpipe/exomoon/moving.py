@@ -31,7 +31,112 @@ from sherlockpipe.exomoon.constants import R_earth_to_R_sun
 from sherlockpipe.exomoon.orbits import forecast_moon_mass
 
 
+try:
+    from numba import njit
+except ImportError:  # the pure numpy path is used
+    njit = None
+
+
+def _coupled_best(m00, m11, m01, v0, v1, a_max, q_max, q_per):
+    """Best (gain, a, q) of the bounded, coupled two-amplitude fit (scalar version of `moving_gain`)."""
+    best_gain, best_a, best_q = 0.0, 0.0, 0.0
+    det = m00 * m11 - m01 * m01
+    for case in range(3):
+        if case == 0:
+            if det > 0:
+                a = (v0 * m11 - v1 * m01) / det
+                q = (v1 * m00 - v0 * m01) / det
+            else:
+                a, q = 0.0, 0.0
+        elif case == 1:
+            a = v0 / m00 if m00 > 0 else 0.0
+            q = 0.0
+        else:
+            a = v0 / m00 if m00 > 0 else 0.0
+            a = min(max(a, 0.0), a_max)
+            q = 1e300
+        # coupled clipping, then refit a for that q, then clip q again (as `moving_gain`)
+        a = min(max(a, 0.0), a_max)
+        q_cap = min(q_max, q_per * a ** 1.5)
+        q = min(max(q, 0.0), q_cap)
+        a = min(max((v0 - m01 * q) / m00, 0.0), a_max) if m00 > 0 else 0.0
+        q_cap = min(q_max, q_per * a ** 1.5)
+        q = min(max(q, 0.0), q_cap)
+        g = 2 * (a * v0 + q * v1) - (a * a * m00 + 2 * a * q * m01 + q * q * m11)
+        if g != g:
+            g = 0.0
+        if g > best_gain:
+            best_gain, best_a, best_q = g, a, q
+    return best_gain, best_a, best_q
+
+
+def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_of, dt, w, r, design, t0col, inv, right,
+                 speed, impact, u1, u2, i_norm, a_max, q_max, q_per):
+    """For every period, the best phase: (gain, alpha index, a, q) arrays. Same model as `moving_scan_periods`."""
+    n_p, n_a, n = len(periods), len(cos_alpha), len(dt)
+    n_e = len(epochs)
+    out_gain = np.zeros(n_p)
+    out_alpha = np.zeros(n_p, dtype=np.int64)
+    out_a = np.zeros(n_p)
+    out_q = np.zeros(n_p)
+    smm = np.zeros(n_a); sww = np.zeros(n_a); smw = np.zeros(n_a); smr = np.zeros(n_a); swr = np.zeros(n_a)
+    smd = np.zeros((n_a, 4)); swd = np.zeros((n_a, 4))
+    phase_e = np.zeros(n_e)
+    two_pi = 2 * np.pi
+    b2 = impact * impact
+    for k in range(n_p):
+        period, tau = periods[k], taus[k]
+        omega = two_pi / period
+        for e in range(n_e):
+            phase_e[e] = ((epochs[e] - planet_t0) % period) / period * two_pi
+        smm[:] = 0.0; sww[:] = 0.0; smw[:] = 0.0; smr[:] = 0.0; swr[:] = 0.0; smd[:, :] = 0.0; swd[:, :] = 0.0
+        for i in range(n):
+            theta = phase_e[epoch_of[i]] + omega * dt[i]
+            c0, s0 = np.cos(theta), np.sin(theta)
+            wi, ri, ti, di = w[i], r[i], t0col[i], dt[i]
+            for j in range(n_a):
+                c = c0 * cos_alpha[j] - s0 * sin_alpha[j]
+                x = speed * (di - tau * c)
+                r2 = x * x + b2
+                m = 0.0
+                if r2 < 1.0:
+                    mu = np.sqrt(1.0 - r2)
+                    m = -(1.0 - u1 * (1.0 - mu) - u2 * (1.0 - mu) ** 2) / i_norm
+                wob = -ti * tau * c
+                if m == 0.0 and wob == 0.0:
+                    continue
+                wm, ww = wi * m, wi * wob
+                smm[j] += wm * m; sww[j] += ww * wob; smw[j] += wm * wob; smr[j] += wm * ri; swr[j] += ww * ri
+                for col in range(4):
+                    smd[j, col] += wm * design[i, col]
+                    swd[j, col] += ww * design[i, col]
+        best = -1.0
+        for j in range(n_a):
+            m00, m11, m01, v0, v1 = smm[j], sww[j], smw[j], smr[j], swr[j]
+            for p1 in range(4):
+                im_p, iw_p = 0.0, 0.0
+                for p2 in range(4):
+                    im_p += inv[p1, p2] * smd[j, p2]
+                    iw_p += inv[p1, p2] * swd[j, p2]
+                m00 -= smd[j, p1] * im_p
+                m11 -= swd[j, p1] * iw_p
+                m01 -= smd[j, p1] * iw_p
+                v0 -= im_p * right[p1]
+                v1 -= iw_p * right[p1]
+            g, amp_a, amp_q = _coupled_best(m00, m11, m01, v0, v1, a_max, q_max, q_per)
+            if g > best:
+                best = g
+                out_gain[k], out_alpha[k], out_a[k], out_q[k] = g, j, amp_a, amp_q
+    return out_gain, out_alpha, out_a, out_q
+
+
+if njit is not None:
+    _coupled_best = njit(cache=True)(_coupled_best)
+    _scan_kernel = njit(cache=True)(_scan_kernel)
+
+
 _MOVING_WORKER = None
+_TAU_CACHE = {}  # per process: the moon offsets tau of a period grid, the same for every null of a target
 
 
 def _set_moving_worker(search, prep):
@@ -169,7 +274,43 @@ class MovingMoonSearch:
         return np.maximum(gains[best, rows], 0.0), amplitudes
 
     def moving_scan_periods(self, prep, periods):
-        """Best hypothesis over the given periods (all phases): dict or None."""
+        """Best hypothesis over the given periods (all phases): dict or None (compiled kernel, same model as
+        `moving_scan_periods_numpy`)."""
+        if njit is None or getattr(self, "moving_numpy", False):
+            return self.moving_scan_periods_numpy(prep, periods)
+        alphas = np.linspace(0, 2 * np.pi, int(self.moving_phases), endpoint=False)
+        taus = self.moving_taus(prep, periods)
+        u1, u2 = prep["u"]
+        gains, alpha_index, amps_a, amps_q = _scan_kernel(
+            np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas), np.asarray(prep["epochs"], float),
+            float(self.planet_t0), np.asarray(prep["epoch_of"], np.int64), prep["dt"], prep["weights"], prep["residual"],
+            np.ascontiguousarray(prep["design"]), prep["t0_column"], prep["normal_inverse"], prep["right"],
+            float(prep["speed"]), float(prep["impact"]), float(u1), float(u2), float(1 - u1 / 3 - u2 / 6),
+            float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]))
+        k = int(np.argmax(gains))
+        return {"gain": float(gains[k]), "period": float(periods[k]), "alpha": float(alphas[alpha_index[k]]),
+                "k2": float(amps_a[k]), "q": float(amps_q[k])}
+
+    def moving_taus(self, prep, periods):
+        """Largest moon offset tau (days) of every period, cached per process for the same planet and grid."""
+        periods = np.asarray(periods, float)
+        key = (len(periods), float(periods[0]), float(periods[-1]), float(self.planet_mass),
+               float(self.planet_impact_param), float(self.planet_duration), float(self.star_radius),
+               float(self.star_mass), float(prep["max_period"]))
+        cached = _TAU_CACHE.get(key)
+        if cached is not None:
+            return cached
+        taus = np.empty(len(periods))
+        for index, period in enumerate(periods):
+            si = self.search_input(period, 0.0, self.planet_mass, prep["max_period"], self.planet_impact_param)
+            taus[index] = self.compute_moon_ts(0.0, si.half_moon_orbit_transit_duration, si.half_moon_transit_duration)
+        if len(_TAU_CACHE) > 16:
+            _TAU_CACHE.clear()
+        _TAU_CACHE[key] = taus
+        return taus
+
+    def moving_scan_periods_numpy(self, prep, periods):
+        """Best hypothesis over the given periods (all phases): dict or None (numpy reference path)."""
         alphas = np.linspace(0, 2 * np.pi, int(self.moving_phases), endpoint=False)
         u1, u2 = prep["u"]
         i_norm = 1 - u1 / 3 - u2 / 6
