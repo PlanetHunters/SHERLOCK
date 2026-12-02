@@ -87,7 +87,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  free_fit_inflation=True, adaptive_grid=True, grid_tolerance=0.25,
                  follow_large_ttv=True, exclude_epochs=None, approximate_nulls=True, approximate_search=False,
                  approximate_exact=50, moving_moon=False, moving_phases=16, moving_rank_bin=0.0,
-                 moving_exact_periods=300, moving_epoch_planet=True, moving_sense=(1, -1)):
+                 moving_exact_periods=300, moving_epoch_planet=True, moving_sense=(1, -1),
+                 moving_retro_min_speed=0.05):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -323,6 +324,10 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             which took planet timing variations as a moon).
         moving_sense : tuple of int, optional
             Orbital senses of the moving-moon grid, +1 prograde and -1 retrograde (default both).
+        moving_retro_min_speed : float, optional
+            With both senses, the retrograde sense is searched only at periods where the moon's own sky velocity
+            during the transit, v_m / v_p = 2 pi tau / P, reaches this value (default 0.05; 0 searches it at every
+            period). Below it the two senses give the same model.
         approximate_exact : int, optional
             Number of best ranked hypotheses scored exactly by the approximate grid, default 50.
         """
@@ -388,6 +393,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.moving_exact_periods = int(moving_exact_periods)
         self.moving_epoch_planet = bool(moving_epoch_planet)
         self.moving_sense = tuple(int(sense) for sense in moving_sense)
+        self.moving_retro_min_speed = float(moving_retro_min_speed or 0.0)
         if not self.moving_sense or any(sense not in (1, -1) for sense in self.moving_sense):
             raise ValueError(f"moving_sense must hold +1 and/or -1, got {moving_sense}")
         self.moving_result = None

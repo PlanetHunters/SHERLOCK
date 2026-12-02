@@ -355,6 +355,16 @@ class MovingMoonSearch:
         senses = getattr(self, "moving_sense", (1, -1))
         return tuple(int(s) for s in senses)
 
+    def moving_sense_periods(self, prep, periods, sense):
+        """The periods searched in this sense. Both senses give the same positions at every epoch and differ only by
+        the moon's own sky velocity during the transit, v_m / v_p = 2 pi tau / P; when the prograde sense is searched
+        too, the retrograde one is skipped where that ratio is below moving_retro_min_speed (the two models agree)."""
+        periods = np.asarray(periods, float)
+        floor = float(getattr(self, "moving_retro_min_speed", 0.0) or 0.0)
+        if sense > 0 or floor <= 0 or 1 not in self.moving_senses() or len(periods) == 0:
+            return periods
+        return periods[2 * np.pi * self.moving_taus(prep, periods) / periods >= floor]
+
     def moving_kernel_arrays(self, prep, periods, sense=1):
         """Per period: (gain, phase index, (R_m/R_*)^2, q) of the best phase, from the compiled kernel."""
         alphas = np.linspace(0, 2 * np.pi, int(self.moving_phases), endpoint=False)
@@ -378,10 +388,13 @@ class MovingMoonSearch:
         alphas = np.linspace(0, 2 * np.pi, int(self.moving_phases), endpoint=False)
         best = None
         for sense in self.moving_senses():
-            gains, alpha_index, amps_a, amps_q = self.moving_kernel_arrays(prep, periods, sense)
+            searched = self.moving_sense_periods(prep, periods, sense)
+            if len(searched) == 0:
+                continue
+            gains, alpha_index, amps_a, amps_q = self.moving_kernel_arrays(prep, searched, sense)
             k = int(np.argmax(gains))
             if best is None or gains[k] > best["gain"]:
-                best = {"gain": float(gains[k]), "period": float(periods[k]), "alpha": float(alphas[alpha_index[k]]),
+                best = {"gain": float(gains[k]), "period": float(searched[k]), "alpha": float(alphas[alpha_index[k]]),
                         "k2": float(amps_a[k]), "q": float(amps_q[k]), "sense": int(sense)}
         return best
 
@@ -411,7 +424,7 @@ class MovingMoonSearch:
         epochs, epoch_of, dt = prep["epochs"], prep["epoch_of"], prep["dt"]
         speed, impact = prep["speed"], prep["impact"]
         best = None
-        for period, sense in ((p, s) for s in self.moving_senses() for p in periods):
+        for period, sense in ((p, s) for s in self.moving_senses() for p in self.moving_sense_periods(prep, periods, s)):
             si = self.search_input(period, 0.0, self.planet_mass, prep["max_period"], self.planet_impact_param)
             tau = self.compute_moon_ts(0.0, si.half_moon_orbit_transit_duration, si.half_moon_transit_duration)
             phase_e = (((epochs - self.planet_t0) % period) / period) * 2 * np.pi
@@ -468,7 +481,9 @@ class MovingMoonSearch:
         best = max(results, key=lambda r: r["gain"])
         noise = float(getattr(self, "red_noise_factor", 1.0) or 1.0)
         best["snr"] = float(np.sqrt(max(best.pop("gain"), 0.0))) / noise
-        best["hypotheses"] = int(len(periods) * len(alphas) * len(self.moving_senses()))
+        searched = sum(len(self.moving_sense_periods(prep, periods, sense)) for sense in self.moving_senses())
+        best["hypotheses"] = int(searched * len(alphas))
+        best["retrograde_periods"] = int(len(self.moving_sense_periods(prep, periods, -1))) if -1 in self.moving_senses() else 0
         best["periods"] = int(len(periods))
         best["exact_periods"] = int(len(periods) if ranked is None else ranked)
         logging.info("Moving-moon search: %d periods x %d phases x %d senses, best SNR %.2f at P=%.4f d, alpha=%.3f "
