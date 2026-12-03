@@ -87,7 +87,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  free_fit_inflation=True, adaptive_grid=True, grid_tolerance=0.25,
                  follow_large_ttv=True, exclude_epochs=None, approximate_nulls=True, approximate_search=False,
                  approximate_exact=50, moving_moon=False, moving_phases=16, moving_rank_bin=0.0,
-                 moving_exact_periods=300, moving_epoch_planet=True, moving_sense=(1, -1),
+                 moving_exact_periods=300, moving_epoch_planet=True, moving_epoch_t0=False,
+                 moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1, -1),
                  moving_retro_min_speed=0.05):
         """Initialize the exomoon least-squares search.
 
@@ -322,6 +323,15 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             Moving-moon search with the planet of each epoch at its fitted mid-time and its own depth and mid-time
             correction (default True); False: one planet for all epochs at the linear ephemeris (first candidate,
             which took planet timing variations as a moon).
+        moving_epoch_t0 : bool, optional
+            With moving_epoch_planet, also a free mid-time correction per epoch (default False: one mid-time
+            correction shared by all epochs; a free one per epoch absorbs a moon dip near the planet limb and halved
+            the moon SNR of heavy or wide moons in the Kepler injections).
+        moving_adaptive_phases : bool, optional
+            Raise the phases of each moving-grid period (powers of 2) until one phase step moves the moon by at most
+            a quarter of the transit duration, 2 pi tau / N <= T14 / 4 (default True); False: moving_phases for all.
+        moving_max_phases : int, optional
+            Largest phase count of the adaptive grid (default 128).
         moving_sense : tuple of int, optional
             Orbital senses of the moving-moon grid, +1 prograde and -1 retrograde (default both).
         moving_retro_min_speed : float, optional
@@ -392,6 +402,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.moving_rank_bin = float(moving_rank_bin or 0.0)
         self.moving_exact_periods = int(moving_exact_periods)
         self.moving_epoch_planet = bool(moving_epoch_planet)
+        self.moving_epoch_t0 = bool(moving_epoch_t0)
+        self.moving_adaptive_phases = bool(moving_adaptive_phases)
+        if int(moving_max_phases) < 1:
+            raise ValueError(f"moving_max_phases must be at least 1, got {moving_max_phases}")
+        self.moving_max_phases = int(moving_max_phases)
         self.moving_sense = tuple(int(sense) for sense in moving_sense)
         self.moving_retro_min_speed = float(moving_retro_min_speed or 0.0)
         if not self.moving_sense or any(sense not in (1, -1) for sense in self.moving_sense):

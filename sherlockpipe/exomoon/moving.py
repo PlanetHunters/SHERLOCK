@@ -226,9 +226,15 @@ class MovingMoonSearch:
         t0_column = -(planet(h) - planet(-h)) / (2 * h)     # dF/dt0
         depth_column = planet(rp_scale=1 + self.MOVING_SCALE_STEP) - model
         duration_column = planet(a_scale=1 + self.MOVING_SCALE_STEP) - model
-        if per_epoch:
+        if per_epoch and getattr(self, "moving_epoch_t0", False):
             shared = np.column_stack([np.ones_like(model), duration_column])
             local = np.column_stack([depth_column, t0_column])
+        elif per_epoch:
+            # Per-epoch depth, shared mid-time correction: a free mid-time per epoch absorbs a moon dip near the
+            # planet limb (the moon SNR of heavy or wide moons halves), while the planet frame already carries the
+            # measured timing of every epoch.
+            shared = np.column_stack([np.ones_like(model), duration_column, t0_column])
+            local = depth_column[:, None]
         else:
             shared = np.column_stack([np.ones_like(model), depth_column, t0_column, duration_column])
             local = np.zeros((len(model), 0))
@@ -245,7 +251,9 @@ class MovingMoonSearch:
         # moon dip of a matching size (a timing variation from elsewhere cannot pass as a moon on its own).
         star_radius_m = self.star_radius * 6.957e8
         q_per_k15 = self.max_moon_density * 1000.0 * 4 / 3 * np.pi * star_radius_m ** 3 / (self.planet_mass * 5.9722e24)
-        prep = {"epochs": epochs, "epoch_of": epoch_of, "dt": dt, "weights": weights, "residual": residual,
+        tau_widest = float(self.compute_moon_ts(0.0, widest.half_moon_orbit_transit_duration,
+                                                widest.half_moon_transit_duration))
+        prep = {"epochs": epochs, "tau_widest": tau_widest, "epoch_of": epoch_of, "dt": dt, "weights": weights, "residual": residual,
                 "design": design, "shared": np.ascontiguousarray(shared), "local": np.ascontiguousarray(local),
                 "normal_inverse": normal_inverse, "right": right, "t0_column": t0_column,
                 "speed": 2 * np.pi * params.a / self.planet_period, "impact": params.a * np.cos(inclination),
@@ -293,8 +301,23 @@ class MovingMoonSearch:
         binned.pop("binned", None)
         return binned
 
-    def moving_grid(self, max_period):
-        """Return the moving-search periods from the shortest moon period to max_period, and the phases."""
+    def moving_phase_count(self, tau):
+        """Phases of the moving grid for a moon offset tau (days): moving_phases, raised (powers of 2, at most
+        moving_max_phases) so that one phase step moves the moon by at most a quarter of the transit duration,
+        2 pi tau / N <= T14 / 4, when moving_adaptive_phases is set."""
+        base = int(self.moving_phases)
+        if not getattr(self, "moving_adaptive_phases", False) or self.planet_duration <= 0:
+            return np.full(np.shape(tau), base, dtype=np.int64)
+        need = 8 * np.pi * np.asarray(tau, float) / float(self.planet_duration)
+        count = 2 ** np.ceil(np.log2(np.maximum(need, 1.0)))
+        return np.clip(count, base, max(base, int(getattr(self, "moving_max_phases", 128)))).astype(np.int64)
+
+    def moving_grid(self, max_period, tau_widest=None):
+        """Return the moving-search periods from the shortest moon period to max_period, and the base phases.
+
+        The period step is P / (N baseline), N the phase count of that period (moving_phase_count, with the moon
+        offset scaled as tau ~ P^(2/3) from tau_widest at max_period), so the phase drift over the baseline stays
+        within one phase step."""
         phases = int(self.moving_phases)
         min_period = self.compute_min_moon_period(self.max_moon_density, float(np.max(self.planet_mass_grid)),
                                                   self.planet_radius, self.max_radius)
@@ -304,7 +327,10 @@ class MovingMoonSearch:
         period = min_period
         while period <= max_period:
             periods.append(period)
-            step = period / (phases * baseline) if baseline > 0 else self.MOVING_MAX_STEP
+            count = phases
+            if tau_widest is not None:
+                count = int(self.moving_phase_count(tau_widest * (period / max_period) ** (2 / 3)))
+            step = period / (count * baseline) if baseline > 0 else self.MOVING_MAX_STEP
             period *= 1 + min(step, self.MOVING_MAX_STEP)
         return np.asarray(periods), np.linspace(0, 2 * np.pi, phases, endpoint=False)
 
@@ -365,10 +391,10 @@ class MovingMoonSearch:
             return periods
         return periods[2 * np.pi * self.moving_taus(prep, periods) / periods >= floor]
 
-    def moving_kernel_arrays(self, prep, periods, sense=1):
+    def moving_kernel_arrays(self, prep, periods, sense=1, phases=None, taus=None):
         """Per period: (gain, phase index, (R_m/R_*)^2, q) of the best phase, from the compiled kernel."""
-        alphas = np.linspace(0, 2 * np.pi, int(self.moving_phases), endpoint=False)
-        taus = self.moving_taus(prep, periods)
+        alphas = np.linspace(0, 2 * np.pi, int(phases or self.moving_phases), endpoint=False)
+        taus = self.moving_taus(prep, periods) if taus is None else np.asarray(taus, float)
         u1, u2 = prep["u"]
         return _scan_kernel(
             np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas), np.asarray(prep["epochs"], float),
@@ -385,17 +411,23 @@ class MovingMoonSearch:
         `moving_scan_periods_numpy`)."""
         if njit is None or getattr(self, "moving_numpy", False):
             return self.moving_scan_periods_numpy(prep, periods)
-        alphas = np.linspace(0, 2 * np.pi, int(self.moving_phases), endpoint=False)
         best = None
         for sense in self.moving_senses():
             searched = self.moving_sense_periods(prep, periods, sense)
             if len(searched) == 0:
                 continue
-            gains, alpha_index, amps_a, amps_q = self.moving_kernel_arrays(prep, searched, sense)
-            k = int(np.argmax(gains))
-            if best is None or gains[k] > best["gain"]:
-                best = {"gain": float(gains[k]), "period": float(searched[k]), "alpha": float(alphas[alpha_index[k]]),
-                        "k2": float(amps_a[k]), "q": float(amps_q[k]), "sense": int(sense)}
+            taus = self.moving_taus(prep, searched)
+            counts = self.moving_phase_count(taus)
+            for count in np.unique(counts):
+                group = counts == count
+                alphas = np.linspace(0, 2 * np.pi, int(count), endpoint=False)
+                gains, alpha_index, amps_a, amps_q = self.moving_kernel_arrays(prep, searched[group], sense, count,
+                                                                               taus[group])
+                k = int(np.argmax(gains))
+                if best is None or gains[k] > best["gain"]:
+                    best = {"gain": float(gains[k]), "period": float(searched[group][k]),
+                            "alpha": float(alphas[alpha_index[k]]), "k2": float(amps_a[k]), "q": float(amps_q[k]),
+                            "sense": int(sense)}
         return best
 
     def moving_taus(self, prep, periods):
@@ -418,7 +450,6 @@ class MovingMoonSearch:
 
     def moving_scan_periods_numpy(self, prep, periods):
         """Best hypothesis over the given periods (all phases): dict or None (numpy reference path)."""
-        alphas = np.linspace(0, 2 * np.pi, int(self.moving_phases), endpoint=False)
         u1, u2 = prep["u"]
         i_norm = 1 - u1 / 3 - u2 / 6
         epochs, epoch_of, dt = prep["epochs"], prep["epoch_of"], prep["dt"]
@@ -427,6 +458,7 @@ class MovingMoonSearch:
         for period, sense in ((p, s) for s in self.moving_senses() for p in self.moving_sense_periods(prep, periods, s)):
             si = self.search_input(period, 0.0, self.planet_mass, prep["max_period"], self.planet_impact_param)
             tau = self.compute_moon_ts(0.0, si.half_moon_orbit_transit_duration, si.half_moon_transit_duration)
+            alphas = np.linspace(0, 2 * np.pi, int(self.moving_phase_count(tau)), endpoint=False)
             phase_e = (((epochs - self.planet_t0) % period) / period) * 2 * np.pi
             phase = alphas[:, None] + sense * (phase_e[epoch_of] + 2 * np.pi * dt / period)[None, :]
             cosine = np.cos(phase)
@@ -449,7 +481,7 @@ class MovingMoonSearch:
         """
         if prep is None:
             return None
-        periods, alphas = self.moving_grid(prep["max_period"])
+        periods, alphas = self.moving_grid(prep["max_period"], prep.get("tau_widest"))
         if len(periods) == 0:
             return None
         cpus = int(getattr(self, "cpus", 1) or 1)
@@ -481,13 +513,17 @@ class MovingMoonSearch:
         best = max(results, key=lambda r: r["gain"])
         noise = float(getattr(self, "red_noise_factor", 1.0) or 1.0)
         best["snr"] = float(np.sqrt(max(best.pop("gain"), 0.0))) / noise
-        searched = sum(len(self.moving_sense_periods(prep, periods, sense)) for sense in self.moving_senses())
-        best["hypotheses"] = int(searched * len(alphas))
+        counts = {sense: self.moving_phase_count(self.moving_taus(prep, self.moving_sense_periods(prep, periods, sense)))
+                  for sense in self.moving_senses()}
+        best["hypotheses"] = int(sum(int(np.sum(c)) for c in counts.values()))
+        phase_range = (int(min(np.min(c) for c in counts.values() if len(c))),
+                       int(max(np.max(c) for c in counts.values() if len(c))))
         best["retrograde_periods"] = int(len(self.moving_sense_periods(prep, periods, -1))) if -1 in self.moving_senses() else 0
         best["periods"] = int(len(periods))
         best["exact_periods"] = int(len(periods) if ranked is None else ranked)
-        logging.info("Moving-moon search: %d periods x %d phases x %d senses, best SNR %.2f at P=%.4f d, alpha=%.3f "
-                     "rad, %s ((R_m/R_*)^2 %.2e, q %.3g)", len(periods), len(alphas), len(self.moving_senses()),
+        logging.info("Moving-moon search: %d periods x %d-%d phases x %d senses (%d hypotheses), best SNR %.2f at "
+                     "P=%.4f d, alpha=%.3f rad, %s ((R_m/R_*)^2 %.2e, q %.3g)", len(periods), phase_range[0],
+                     phase_range[1], len(self.moving_senses()), best["hypotheses"],
                      best["snr"], best["period"], best["alpha"],
                      "retrograde" if best.get("sense", 1) < 0 else "prograde", best["k2"], best["q"])
         return best
