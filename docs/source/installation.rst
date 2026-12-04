@@ -47,10 +47,15 @@ distribution):
 
 In case you are running a non-Linux distribution you will need to guess your OS packages matching the ones we mention for Linux.
 
-``pdf2image`` uses the Poppler commands ``pdfinfo`` and ``pdftoppm`` when
-WATSON is run through SHERLOCK's vetting module. These commands are required
-to read official mission Data Validation Report PDFs and include them in the
-generated vetting reports; installing the Python package alone is not enough.
+.. warning::
+
+   **Poppler is required to run the vetting module.** ``pdf2image`` calls the Poppler commands ``pdfinfo`` and
+   ``pdftoppm`` to convert the TRICERATOPS figures (field of view and scenario fits) and the official mission
+   Data Validation Report PDFs into the vetting report. Installing the Python package alone is not enough: without
+   the commands, ``python -m sherlockpipe.vet`` runs its checks and then fails when it builds the report. Install them
+   with ``sudo apt install poppler-utils`` (Debian and Ubuntu), ``brew install poppler`` (macOS) or
+   ``conda install -c conda-forge poppler``, and check them with ``pdfinfo -v`` and ``pdftoppm -v``. SHERLOCK warns
+   at the start of a vetting if they are missing. The Docker image already includes them.
 
 Therefore, once you have got the OS tools, the *SHERLOCK* package can be installed in several ways. The cleanest one is by running::
 

@@ -50,12 +50,13 @@ exists; the TRICERATOPS validation is part of `sherlockpipe.vet`. Every command 
 ## Install
 
 Requirements: Python **3.11 or newer**, a C/C++ compiler and `gfortran` (the `ellc` model is built from source),
-and `poppler-utils` (`pdfinfo` and `pdftoppm`), which the vetting reports use to include the official mission Data
-Validation Reports. A conda environment is the recommended way, because SHERLOCK pins many dependencies.
+and **`poppler-utils` (`pdfinfo` and `pdftoppm`), which the vetting needs**: the report converts the TRICERATOPS
+figures and the mission Data Validation Reports with them, and without them the vetting fails at the end, after the
+long part. Check with `pdfinfo -v` before launching a vetting. A conda environment is the recommended way, because SHERLOCK pins many dependencies.
 
 ```bash
 # Linux system packages (adapt the names to your system)
-sudo apt install build-essential gfortran poppler-utils
+sudo apt install build-essential gfortran poppler-utils   # poppler-utils: needed by the vetting
 
 conda create -n sherlock311 python=3.11
 conda activate sherlock311
@@ -185,7 +186,7 @@ Sherlock([SherlockTarget(object_info=info, detrends_number=2, max_runs=1)]).run(
 | Symptom | Likely cause and what to do |
 |---------|-----------------------------|
 | `XIO: fatal IO error ... on X server` | No display. Run with `MPLBACKEND=Agg`. |
-| `pdfinfo` or `pdftoppm` not found while vetting | Install `poppler-utils` (the Python package `pdf2image` is not enough). |
+| `PDFInfoNotInstalledError`, or a warning that Poppler was not found, while vetting | Install `poppler-utils` (`conda install -c conda-forge poppler` also works); the Python package `pdf2image` is not enough. Then run the vetting again. |
 | Build error mentioning `ellc` or Fortran | Install `gfortran` and a C compiler, then reinstall. |
 | Errors reaching MAST, ExoFOP or Vizier | The services are sometimes down or slow. Retry later; do not loop on it. A KIC or EPIC target failing with `object of type 'NoneType' has no len()` usually means the Vizier catalogue service is not answering. |
 | "User selected a wrong candidate number" | `N` is the row of `candidates.csv`, starting at 1. |

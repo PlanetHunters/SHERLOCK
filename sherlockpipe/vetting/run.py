@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 from sherlockpipe.loading import common
+from sherlockpipe.vetting.system_tools import warn_if_poppler_missing
 from sherlockpipe.vetting.vetter import Vetter
 from sherlockpipe.bayesian_fit.allesfitter_data_extractor import AllesfitterDataExtractor
 from sherlockpipe.bayesian_fit.alexfitter_compat import load_alexfitter_results
@@ -74,6 +75,7 @@ def run_vet(object_dir, candidate, properties, cpus=os.cpu_count() - 1, run_iats
     triceratops_filt_lcs : list, optional
         Filters corresponding to ``triceratops_external_lc_files``.
     """
+    warn_if_poppler_missing()
     object_dir = os.getcwd() if object_dir is None else object_dir
     candidates = pd.read_csv(object_dir + "/candidates.csv")
     if candidate is not None:

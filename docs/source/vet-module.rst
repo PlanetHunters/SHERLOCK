@@ -23,6 +23,11 @@ The vet module implements several tests and metrics to evaluate candidate signal
 
 This module leverages ``dearwatson`` , ``triceratops`` and other packages to provide comprehensive vetting capabilities.
 
+.. note::
+
+   The vetting report needs the Poppler commands ``pdfinfo`` and ``pdftoppm`` (``poppler-utils`` on Debian and
+   Ubuntu). Without them the report fails at the end of the vetting. See :doc:`installation`.
+
 Usage
 -----
 

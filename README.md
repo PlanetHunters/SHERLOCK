@@ -80,6 +80,16 @@ Active: <i>[F.J. Pozuelos](https://github.com/franpoz),
 ## Documentation
 Please visit [https://sherlock-ph.readthedocs.io](https://sherlock-ph.readthedocs.io) to get a complete set of explanations and tutorials to get started with <b>SHERLOCK</b>.
 
+## System requirements
+Besides the Python packages, SHERLOCK needs some tools of the operating system:
+* A C/C++ compiler and `gfortran`, to build `ellc` when installing.
+* **Poppler (`poppler-utils`: the `pdfinfo` and `pdftoppm` commands), required by the vetting module.** The vetting
+report converts the TRICERATOPS figures and the mission Data Validation Reports with them, so without Poppler the
+vetting fails when it builds the report. Install it with `sudo apt install poppler-utils`, `brew install poppler` or
+`conda install -c conda-forge poppler`. The Docker image already includes it.
+
+The full list is in the [installation guide](https://sherlock-ph.readthedocs.io/en/latest/installation.html).
+
 ## Launch
 Using an AI coding agent (Claude Code, Codex, OpenCode...) with SHERLOCK? Copy [docs/AGENTS_USER.md](docs/AGENTS_USER.md)
 as `AGENTS.md` into your working directory so the agent knows how to install, run and read the results.
