@@ -52,6 +52,29 @@ The input configuration file typically includes:
 - Observation constraints (airmass, moon separation)
 - Time period for planning
 
+The options that set the constraints of the plan:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Option
+     - Meaning
+   * - ``--observatories``, or ``--lat --lon --alt --tz``
+     - The csv file of observatories, or the coordinates, altitude and time zone of a single one.
+   * - ``--min_altitude`` [23]
+     - Minimum altitude of the target, in degrees, to be observable.
+   * - ``--moon_min_dist`` [30], ``--moon_max_dist`` [55]
+     - Minimum distance to the moon, in degrees, for a moon of minimum and of maximum illumination.
+   * - ``--transit_fraction`` [0.5], ``--baseline`` [0.5]
+     - Minimum fraction of the transit that has to be observable, and the baseline in hours required around it.
+   * - ``--max_days`` [365], ``--since``
+     - Days that the plan covers, and the date (``yyyy-mm-dd``) where it starts, today by default.
+   * - ``--error_sigma`` [2], ``--no_error_alert``
+     - Sigma of the epoch and period errors, and whether to plot imprecise observations anyway.
+   * - ``--max_cards`` [20]
+     - Event cards drawn in the report; 0 draws all of them.
+
 The report
 ----------
 

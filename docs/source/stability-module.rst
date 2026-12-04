@@ -23,18 +23,29 @@ The stability module offers capabilities for:
 Usage
 -----
 
-The stability module can be run directly from the command line:
+The stability module is run from the results directory of the target, or with ``--object_dir`` (absolute path). It takes the
+planets from the candidates of the search, from a properties file, or from both:
 
 .. code-block:: bash
 
-   # Using a properties YAML configuration file (main usage method)
+   # The system formed by candidates 1, 2 and 4 of the search
+   python3 -m sherlockpipe.stability --candidate 1,2,4
+
+   # Using a properties YAML configuration file
    python3 -m sherlockpipe.stability --properties stability.yaml
-   
-   # See example configuration file at examples/properties/stability.yaml
-   # `<https://github.com/franpoz/SHERLOCK/blob/master/examples/properties/stability.yaml>`_
-   
+
+   # The candidates plus additional bodies that the properties file defines
+   python3 -m sherlockpipe.stability --candidate 1,2,4 --properties stability.yaml
+
    # Additional optional parameters
    python3 -m sherlockpipe.stability --properties stability.yaml --years 1000 --dt 0.05 --cpus 4
+
+   # See examples/properties/stability.yaml for the configuration file
+   # `<https://github.com/PlanetHunters/SHERLOCK/blob/master/examples/properties/stability.yaml>`_
+
+The options that set the scenarios are ``--period_bins``, ``--ecc_bins``, ``--ecc_max``, ``--inc_bins``, ``--omega_bins``,
+``--omega_big_bins``, ``--mass_bins`` and ``--star_mass_bins`` (the number of values of each parameter), ``--years`` and ``--dt``
+(the length and the step of the simulation), ``--repetitions``, ``--free_params`` and ``--cpus``.
 
 The input configuration file (when used) typically includes:
 

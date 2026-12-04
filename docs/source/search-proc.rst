@@ -19,13 +19,21 @@ provided by the pipeline. You'd need to fill at least one object under the ``TAR
 pipeline to do something. If you still have any doubts please refer to the
 `examples/properties <https://github.com/PlanetHunters/SHERLOCK/tree/master/examples/properties>`_ directory
 
+.. warning::
+
+   Set ``EXPTIME``, the cadence of the light curve in seconds (``EXPTIME: [120]`` for the TESS 2-minute data, 200, 600 or 1800 for
+   the full-frame images), globally or for each target. With the default empty value a target such as TIC 305048087 gets no light
+   curve: the run ends with ``AttributeError: 'NoneType' object has no attribute 'time'`` in the log although the command exits
+   with code 0. Choosing the ``AUTHOR`` is not enough.
+
 Additionally, you could only want to inspect the preparation stage of **SHERLOCK** and therefore, you can execute it without
 running the analyse phase so you can watch the light curve, the periodogram and the initial report to take better
 decisions to tune the execution parameters. Just launch **SHERLOCK** with:
 
 ``python3 -m sherlockpipe --properties my_properties.yaml --explore``
 
-and it will end as soon as it has processed the preparation stages for each object.
+and it will end as soon as it has processed the preparation stages for each object. ``--results_dir`` sets the directory
+where the results are written.
 
 ------------------
 Preparation stage
@@ -120,45 +128,50 @@ that can be customized by the user. To illustrate the search algorithm we provid
 We will proceed to explain some of the boxes from the diagram. The *Transit Template* one represents the selected option
 of the kind of transit shape to be searched for into the folded light curve:
 
-* **tls**: A batman-modeled transit shape.
-* **bls**: The classical Box-Least Squares model.
-* **grazing**: A grazing transit model
+* **tls**: A batman-modeled transit shape (the default, ``FIT_METHOD: "tls"``).
+* **bls**: The classical Box-Least Squares model; ``bls-periodogram`` uses its periodogram.
+* **grazing**: A grazing transit model.
 * **tailed**: An approach to a tailed-object transit model like comets or disintegrating planets (this is currently included as an experimental feature).
-* **custom**: You can even implement your own transit model by extending our custom ``foldedleastsquares`` (fork from ``transitleastsquares``) `TransitTemplateGenerator <https://github.com/martindevora/tls/blob/master/transitleastsquares/template_generator/transit_template_generator.py>`_ class.
+* **custom**: You can even implement your own transit model by extending our custom ``foldedleastsquares`` (fork from ``transitleastsquares``) `TransitTemplateGenerator <https://github.com/martindevora/tls/blob/master/foldedleastsquares/template_generator/transit_template_generator.py>`_ class and injecting it with ``CUSTOM_TRANSIT_TEMPLATE``.
 
-The injected *Selection Algorithms* is the selection of the user of the way to decide which signal is the best one for each run:
+The search runs on the CPU by default and uses ``CPU_CORES`` processes, which spread the periods of the search. If you have an
+NVIDIA GPU, ``SEARCH_ENGINE: 'gpu'`` (and ``GPU_DEVICE_ID``) runs the TLS search on it with GTLS; see :doc:`installation`.
 
-* **Basic**: SHERLOCK will select the signal with highest SNR from all the detrended lightcurves for the current run.
-* **Border correct**: SHERLOCK will perform a correction on the SNR values of the selected signals from each detrended lightcurve depending on how many of their transits take place besides empty-data measurement gaps. This was developed because the quantity of false positives is highly increased when there are events close to those gaps affecting the folded lightcurve detected signal.
-* **Quorum algorithm**: Built on top of the ``Border correct`` algorithm, this one will correct the SNR of the selected signal for each detrended lightcurve also by counting the number of detrends that selected the same signal.
-* **Custom algorithm**: The user can also inject his own signal selection algorithm by implementing the `SignalSelector <https://github.com/PlanetHunters/SHERLOCK/tree/master/sherlockpipe/scoring/SignalSelector.py>`_ class. See the `example <https://github.com/PlanetHunters/SHERLOCK/tree/master/examples/properties/custom_algorithms.yaml>`_.
+The injected *Selection Algorithms* is the selection of the user of the way to decide which signal is the best one for each run
+(``BEST_SIGNAL_ALGORITHM``). The default is ``quorum``:
+
+* **basic** and **basic-snr**: SHERLOCK selects the signal with the highest SDE (or SNR) from all the detrended light curves of the current run.
+* **border-correct** and **border-correct-snr**: SHERLOCK corrects the SDE (or SNR) of the signal of each detrended light curve depending on how many of its transits take place beside empty-data regions, so it chooses signals whose transits are well observed.
+* **quorum** and **quorum-snr**: Built on top of the border correct algorithms, they also count how many detrends agree on the same signal. ``QUORUM_STRENGTH`` scales the votes and ``MIN_QUORUM`` is the share of agreeing signals below which SHERLOCK stops because the last run has no persistent signal.
+* **average-spectrum**: SHERLOCK averages the residuals of all the detrends and selects the highest SDE of the average spectrum.
+* **Custom algorithm**: The user can also inject his own signal selection algorithm by implementing the `SignalSelector <https://github.com/PlanetHunters/SHERLOCK/tree/master/sherlockpipe/scoring/SignalSelector.py>`_ class that we provide, and setting ``CUSTOM_SELECTION_ALGORITHM``.
+
+The search ends when a run finds no signal over ``SNR_MIN`` and ``SDE_MIN`` or when ``MAX_RUNS`` runs have been executed.
+After every run the selected signal is masked (``MASK_MODE``) and the search starts again.
 
 ---------------
 Reporting
 ---------------
 
-SHERLOCK produces several information items under a new directory for every analysed object:
+SHERLOCK writes the results of every analysed object into a new directory named after it and the sectors, for example
+``TIC305048087_[2]`` (``_all`` when all of them are used):
 
-* **Object report log**: The entire log of the object run is written here.
-* **Most Promising Candidates log**: A summary of the parameters of the best transits found for each run is written at the end of the object execution. Example content:
+* **candidates.csv**: One row per accepted signal, in the order that SHERLOCK found it. **The row number, starting at 1, is the candidate number that the fit, vetting, stability, plan and exomoon modules ask for.** The main columns are ``curve`` (the detrend it was found in), ``period`` (days), ``per_err``, ``duration`` (minutes), ``t0``, ``depth`` (ppt), ``snr``, ``sde``, ``border_score`` (the closer to 1, the farther the transits are from gaps and borders), ``oi`` (the TOI or KOI that matches it), ``rad_p`` (planet radius in Earth radii), ``rp_rs``, ``a``, ``hz`` (habitable zone), ``run``, ``score``, ``fap``, ``harmonic``, ``depth_err``, ``depth_sig``, ``transits`` and ``sectors``.
+* **Object report and candidates logs**: ``<name>_report.log`` is the entire log of the run and ``<name>_candidates.log`` lists the most promising candidates at the end. Example content:
 
    .. code-block::
 
-      Listing most promising candidates for ID MIS_TIC 470381900_all:
-      Detrend no. Period  Duration  T0      SNR     SDE     FAP       Border_score  Matching OI   Semi-major axis   Habitability Zone
-      1           2.5013  50.34     1816.69 13.30   14.95   0.000080  1.00          TOI 1696.01   0.02365           I
-      4           0.5245  29.65     1816.56 8.34    6.26    0.036255  1.00          nan           0.00835           I
-      5           0.6193  29.19     1816.43 8.76    6.57    0.019688  1.00          nan           0.00933           I
-      1           0.8111  29.04     1816.10 9.08    5.88    0.068667  0.88          nan           0.01116           I
-      2           1.0093  32.41     1817.05 8.80    5.59    nan       0.90          nan           0.01291           I
-      6           3.4035  45.05     1819.35 6.68    5.97    0.059784  1.00          nan           0.02904           I
+      Listing most promising candidates for ID TIC305048087_[2]:
+      Detrend no. Period    Per_err   Duration  T0      Depth   Depth_err  Depth_sig  SNR     SDE
+      0           5.4334    0.00760   70.66     1355.25 5.298   0.63       8.29       8.52    17.08
+      1           0.9226    0.00024   10.60     1354.18 2.939   0.61       4.81       4.81    10.23
 
-* **Runs directories**: Containing png images of the detrended fluxes and their suggested transits. Example of one detrended flux transit selection image:
+* **Run directories** (``1/``, ``2/``, ...): The png images of the detrended fluxes and their suggested transits for each run, and ``Run_N_SELECTED_...png``, the selected one. Example of one detrended flux transit selection image:
 
    .. image:: _static/example_run.png
       :alt: Example Run
 
-* **Light curve csv file**: The original (before pre-processing) PDCSAP signal stored in three columns:
+* **Light curve csv files**: ``lc.csv`` is the light curve as built from the mission data after the pre-processing of the preparation stage (time, flux, flux error and sector). ``lc_0.csv`` is the curve that the search uses before any detrend, and ``lc_predetrends.csv`` a copy of it that other modules read, like MORIARTY. ``lc_1.csv``, ``lc_2.csv``... are the detrended ones, with the columns ``time,flux,flux_err``. ``lc_data.csv`` is the full table of the download, with the background flux, the quality flags, the centroids and the pointing motion. Example:
 
    .. code-block::
 
@@ -166,20 +179,16 @@ SHERLOCK produces several information items under a new directory for every anal
       1816.0895073542242,0.9916135,0.024114653
       1816.0908962630185,1.0232307,0.024185425
       1816.0922851713472,1.0293404,0.024151148
-      1816.0936740796774,1.000998,0.024186047
-      1816.0950629880074,1.0168158,0.02415397
-      1816.0964518968017,1.0344968,0.024141008
-      1816.0978408051305,1.0061758,0.024101004
       ...
 
-* **Candidates csv file**: Containing the same information than the Most Promising Candidates log but in a csv format so it can be read by future additions to the pipeline like vetting or fitting endpoints.
-* **Star parameters csv file**: Containing several parameters of the host star.
-* **Lomb-Scargle periodogram plot**: Showing the period strengths. Example:
+* **params_star.csv**: Several parameters of the host star. **properties.yaml** and **apertures.yaml** store the properties of the run and the apertures.
+* **transits_stats.csv**: The depth of every individual transit of each candidate.
+* **Lomb-Scargle periodogram plot** (``periodicity``): Showing the period strengths. Example:
 
    .. image:: _static/periodogram.png
       :alt: Periodogram
 
-* **RMS masking plot**: In case the High RMS masking pre-processing is enabled. Example:
+* **RMS masking plot** (``rms_mask``): In case the High RMS masking pre-processing is enabled. Example:
 
    .. image:: _static/rms.png
       :alt: RMS
@@ -189,3 +198,7 @@ SHERLOCK produces several information items under a new directory for every anal
    .. image:: _static/autodetrend.png
       :alt: RMS
 
+* **fov** and **tpfs**: The field-of-view plots (one per sector) and the target pixel files used for them.
+* **detrends**: Plots of the detrending models.
+
+The later steps add their own directories next to these ones: ``fit_[N]``, ``vet_N``, ``emls_N``, ``moriarty`` and ``ttvs``.

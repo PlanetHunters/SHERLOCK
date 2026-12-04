@@ -15,6 +15,8 @@ Welcome to SHERLOCK PIPEline's documentation!
 The SHERLOCK (Searching for Hints of Exoplanets fRom Lightcurves Of spaCe-based seeKers) PIPEline is a user-friendly pipeline, which
 minimizes the interaction of the user to the minimum when using data coming from *Kepler* or *TESS* missions. **SHERLOCK** makes use of previous well-known and well-tested codes which allow the exoplanets community to explore the public data from space-based missions without need of a deep knowledge of how the data are built and stored.
 In most of cases the user only needs to provide with a ``KIC-ID``, ``EPIC-ID``, ``TIC-ID`` or coordinates of the host star where wants to search for exoplanets.
+From the search of transit signals it goes on to the Bayesian fit, the vetting and statistical validation, the stability of the
+system, the observation plan, and the search for exomoons and single transits, each one with its own command.
 
 
 .. toctree::
@@ -23,15 +25,16 @@ In most of cases the user only needs to provide with a ``KIC-ID``, ``EPIC-ID``, 
 
    installation
    the-pipeline
-   api
    fit-module
    vet-module
    stability-module
    plan-module
+   exomoon-module
+   single-transits-module
+   tools-module
    tutorials
+   api
    about-us
-
-
 
 
 Indices and tables

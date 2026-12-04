@@ -1,116 +1,125 @@
-.. SHERLOCK PIPEline documentation master file, created by
-   sphinx-quickstart on Thu Jul  8 08:43:51 2021.
-   You can adapt this file completely to your liking, but it should at least
-   contain the root `toctree` directive.
-
 =============================================
 Complete SHERLOCK Workflow
 =============================================
 
-This tutorial demonstrates a complete workflow using SHERLOCK's modules for exoplanet detection, characterization, and follow-up planning.
+This tutorial chains the modules of SHERLOCK, from the search of a signal to its follow-up. Every command is run in the
+results directory that the search creates for the target (the one named like ``TIC305048087_[2]``), except the search itself.
 
 Overview
 --------
 
-The SHERLOCK pipeline provides a comprehensive suite of tools for the complete exoplanet discovery and characterization workflow:
+1. **Search**: detect transit signals in the light curve of a target.
+2. **Fit**: estimate the parameters of a candidate with a Bayesian fit.
+3. **Vet**: vet the candidate and validate it statistically against false positives.
+4. **Stability**: assess the dynamical stability of the system.
+5. **Plan**: find the transits that can be observed from the ground.
+6. **Exomoons**: search for a moon around the candidate.
 
-1. **Search** - Detect transit signals in light curves
-2. **Fit** - Perform detailed parameter estimation 
-3. **Vet** - Validate candidates and rule out false positives
-4. **Stability** - Assess dynamical stability of multi-planet systems
-5. **Plan** - Create follow-up observation plans
+The candidates are numbered by the rows of ``candidates.csv``, starting at 1, and that number (``N`` below) is what the
+commands ask for. Before the first search, and when you want fresh catalogs, run ``python3 -m sherlockpipe.update``.
 
-This tutorial demonstrates how these modules can be used together in a coordinated workflow.
+Step 1: Search
+--------------
 
-Step 1: Candidate Detection
----------------------------
+Write a properties file with the targets and the search settings. Always set ``EXPTIME``, the cadence in seconds of the light
+curve to download; without it a target with several cadences may get no light curve at all:
 
-First, we use the search module to identify transit candidates:
+.. code-block:: yaml
+
+   TARGETS:
+     'TIC 305048087':
+       SECTORS: [2]
+   EXPTIME: [120]
+   PERIOD_MIN: 0.5
+   PERIOD_MAX: 15
+   MAX_RUNS: 5
+
+Look first at the preparation of the light curve, and then run the search:
 
 .. code-block:: bash
 
-   # Run SHERLOCK search with a properties file
+   python3 -m sherlockpipe --properties properties.yaml --explore
    python3 -m sherlockpipe --properties properties.yaml
-   
-   # For example properties files, see examples/properties directory
-   # `<https://github.com/franpoz/SHERLOCK/tree/master/examples/properties>`_
 
-Step 2: Parameter Fitting
--------------------------
-
-Next, move into the target directory and use the fit module to estimate physical parameters for the detected candidate:
+For more properties files see the
+`examples/properties <https://github.com/PlanetHunters/SHERLOCK/tree/master/examples/properties>`_ directory. Then move into
+the results directory and read ``candidates.csv``:
 
 .. code-block:: bash
 
-   # Run Bayesian fitting on the first detected candidate
+   cd "TIC305048087_[2]"
+
+Step 2: Fit
+-----------
+
+.. code-block:: bash
+
    python3 -m sherlockpipe.fit --candidate 1
-   
-   # Alternative: use a custom configuration file
-   # python3 -m sherlockpipe.fit --input fit_config.yaml
 
-Step 3: Candidate Vetting
--------------------------
+The results are written to ``fit_[1]``, with a PDF report. Several candidates can be fitted together with ``--candidate 1,2``.
+For a custom configuration use ``--properties fit.yaml`` instead.
 
-Validate that the candidate is likely a real planet using the vet module:
+Step 3: Vetting
+---------------
 
 .. code-block:: bash
 
-   # Run standard vetting tests on the first candidate
    python3 -m sherlockpipe.vet --candidate 1
-   
-   # Alternative: use a custom vetting configuration file
-   # python3 -m sherlockpipe.vet --input vet_config.yaml
 
-Step 4: Stability Analysis
---------------------------
+The vetting uses the parameters of the fit when ``fit_[1]`` exists, so run the fit first. It writes to ``vet_1``. It needs
+Poppler (``poppler-utils``) installed on the system, see :doc:`installation`.
 
-For multi-planet systems, assess orbital stability using the stability module:
+Step 4: Stability
+-----------------
+
+For a system of several candidates, give the numbers of the ones to use:
 
 .. code-block:: bash
 
-   # Run stability analysis using a properties file
+   python3 -m sherlockpipe.stability --candidate 1,2
+
+or describe the scenarios in a properties file, optionally together with the candidates:
+
+.. code-block:: bash
+
    python3 -m sherlockpipe.stability --properties stability.yaml
-   
-   # For example stability configuration file format:
-   # `<https://github.com/franpoz/SHERLOCK/blob/master/examples/properties/stability.yaml>`_
 
-Step 5: Observation Planning
-----------------------------
+Step 5: Observation plan
+------------------------
 
-Finally, plan follow-up observations using the observation plan module:
+The plan reads the ephemeris of the fit, so ``fit_[1]`` has to exist:
 
 .. code-block:: bash
 
-   # Plan observations for the first candidate (requires observatories file)
    python3 -m sherlockpipe.plan --candidate 1 --observatories observatories.csv
-   
-   # For example observatories.csv file format:
-   # `<https://github.com/franpoz/SHERLOCK/blob/master/examples/observatories.csv>`_
-   
-   # Alternative: use a custom planning configuration file
-   # python3 -m sherlockpipe.plan --input plan_config.yaml
 
-Complete Pipeline Integration
------------------------------
+``observatories.csv`` lists the observatories; see the
+`example <https://github.com/PlanetHunters/SHERLOCK/blob/master/examples/observatories.csv>`_. A single site can be given with
+``--lat``, ``--lon``, ``--alt`` and ``--tz`` instead.
 
-All these steps can be integrated into a single workflow script or shell script that executes the entire process from candidate detection to follow-up planning. Here's an example of a simple shell script that would run the complete workflow:
+Step 6: Exomoons
+----------------
+
+.. code-block:: bash
+
+   python3 -m sherlockpipe.emls --candidate 1
+
+See :doc:`exomoon-module` for the options and for how to read the result.
+
+All in one script
+-----------------
 
 .. code-block:: bash
 
    #!/bin/bash
-   # Complete SHERLOCK workflow example
-   
-   # 1. Run the search
+   set -e
+   python3 -m sherlockpipe.update
    python3 -m sherlockpipe --properties properties.yaml
-   
-   # 2. Perform Bayesian fitting on the first candidate
+   cd "TIC305048087_[2]"
    python3 -m sherlockpipe.fit --candidate 1
-   
-   # 3. Vet the candidate
    python3 -m sherlockpipe.vet --candidate 1
-   
-   # 4. Run stability analysis (if it's a multi-planet system)
-   python3 -m sherlockpipe.stability --system 1
-   
-   # 5. Plan follow-up observations
-   python3 -m sherlockpipe.plan --candidate 1 --observatories LCO-SSO,NOT
+   python3 -m sherlockpipe.plan --candidate 1 --observatories observatories.csv
+   python3 -m sherlockpipe.emls --candidate 1
+
+The search can run for hours and the fit and the vetting for hours or days, so launch the script in the background and read
+its log, for example with ``nohup bash workflow.sh > workflow.log 2>&1 &``.

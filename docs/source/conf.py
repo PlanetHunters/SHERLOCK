@@ -23,10 +23,14 @@ project = 'SHERLOCK PIPEline'
 copyright = '2021, Martín Dévora-Pajares & Francisco J. Pozuelos'
 author = ' Martín Dévora-Pajares & Francisco J. Pozuelos'
 
+import re
 sys.path.insert(0, os.path.abspath('../../'))
 
 # The full version, including alpha/beta/rc tags
-release = '0.26.0'
+# The version is read from the package file, without importing it: the package needs all its dependencies to import.
+with open(os.path.abspath('../../sherlockpipe/__init__.py')) as version_file:
+    release = re.search(r'__version__\s*=\s*"([^"]+)"', version_file.read()).group(1)
+version = '.'.join(release.split('.')[:2])
 extensions = [
     "sphinxcontrib.mermaid",
     "sphinx_rtd_theme",

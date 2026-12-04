@@ -23,20 +23,49 @@ The fit module is responsible for:
 Usage
 -----
 
-The fit module can be run directly from the command line:
+The fit module is run from the results directory of the target, or with ``--object_dir`` (absolute path):
 
 .. code-block:: bash
 
-   # Basic usage with a specific candidate
+   # Fit candidate 1 of the search
    python3 -m sherlockpipe.fit --candidate 1
-   
 
-The input configuration file (when used) specifies parameters like:
+   # Fit two candidates together
+   python3 -m sherlockpipe.fit --candidate 1,2
 
-- Transit model type
-- Sampling method and parameters
-- Prior distributions
-- Data sources
+   # A fit described by a properties file, for a signal that is not in the candidates of the search
+   python3 -m sherlockpipe.fit --properties fit.yaml
+
+The results are written to ``fit_[N]`` in the results directory (``fit_[1, 2]`` for several candidates), with the ``main`` fit of
+allesfitter, the fits of the odd and even transits, ``fit.log`` and the report. See
+`examples/fitting <https://github.com/PlanetHunters/SHERLOCK/tree/master/examples/fitting>`_ for properties files.
+
+The main options:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Option
+     - Meaning
+   * - ``--candidate``
+     - Candidates, as a comma separated list (1-based), used for the noise estimation and for the fit.
+   * - ``--only_fit_candidate``
+     - Candidates to fit, when they are fewer than the ones given with ``--candidate``.
+   * - ``--only_initial``
+     - Stops after the initial fit.
+   * - ``--mcmc``
+     - Samples with MCMC instead of the default nested sampling. ``--tolerance`` (0.01) is the tolerance of the nested sampling.
+   * - ``--detrend`` [``gp``]
+     - ``gp`` or ``no``: the detrending that is fitted together with the transit.
+   * - ``--fit_orbit``
+     - Fits the eccentricity and the argument of periastron.
+   * - ``--disable_odd_even``, ``--odd_even_tolerance``
+     - Disables the odd-even fits, and the tolerance of their comparison.
+   * - ``--rho_err_multi``, ``--sigma_err_multi``, ``--yerr_err_multi``
+     - Sigma multipliers of the error of the stellar density, the GP sigma and the flux errors in the final fit (1 by default).
+   * - ``--cpus``
+     - Number of processes.
 
 Fit report
 ----------
