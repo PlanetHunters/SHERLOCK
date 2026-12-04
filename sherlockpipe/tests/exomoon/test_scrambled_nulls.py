@@ -132,7 +132,7 @@ def test_scrambled_nulls_rerun_the_moving_search(moving_scrambled):
     assert emls.moving_result is not None
     assert len(emls.scramble_parts) == len(emls.scramble_snrs) == 8
     for statistic, template, moving in emls.scramble_parts:
-        assert np.isfinite(moving) and statistic == pytest.approx(max(template, moving))
+        assert np.isfinite(moving) and np.isfinite(template) and statistic == pytest.approx(moving)
     assert emls.scramble_snrs == pytest.approx([part[0] for part in emls.scramble_parts])
     assert emls.moving_prep is None  # released after the scrambled searches
 

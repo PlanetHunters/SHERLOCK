@@ -1548,11 +1548,14 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                                    for alias in close[:5]))
         self.absorbed_fraction = self.measure_absorbed_fraction(before_planet_fit, best_input, rec_t0s)
         self.assess_single_event(best_input)
-        # The detection statistic: the template SNR, or with moving_moon the larger of it and the moving-moon SNR
-        # (the nulls return the same maximum, see `null_statistic`).
+        # The detection statistic: the template SNR, or with moving_moon the moving-moon SNR alone (the nulls return
+        # the same statistic, see `null_statistic`); the template search is then a diagnostic. The larger of the two
+        # was the statistic before 2026-12-04: the moving search alone places more injected moons at the same false
+        # alarms on Kepler and PLATO, and the template SNR adds look-elsewhere without adding moons.
         self.detection_statistic = self.max_snr
-        if self.moving_moon and self.moving_result is not None and np.isfinite(self.moving_result["snr"]):
-            self.detection_statistic = float(max(self.max_snr, self.moving_result["snr"]))
+        if self.moving_moon:
+            self.detection_statistic = float(self.moving_result["snr"]) if self.moving_result is not None \
+                and np.isfinite(self.moving_result["snr"]) else float("nan")
         if null_snrs is not None:
             self.null_snrs = [float(value) for value in null_snrs]
         elif self.null_runs > 0:
@@ -1575,8 +1578,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                                 "the extrapolated false-alarm probability is less reliable", len(self.null_snrs))
         if self.scramble_runs > 0 and np.isfinite(self.detection_statistic) and (
                 self.scramble_trigger_fap is None or (self.fap is not None and self.fap < self.scramble_trigger_fap)):
-            # The same statistic the pseudo-epoch nulls calibrate: with moving_moon the larger of the template and
-            # moving-moon SNR, both rerun on each scrambled curve (scramble_parts keeps the two).
+            # The same statistic the pseudo-epoch nulls calibrate: with moving_moon the moving-moon SNR; both
+            # searches are rerun on each scrambled curve (scramble_parts keeps the two).
             self.scramble_snrs = self.run_scrambled_nulls(self.detection_statistic)
             self.assess_scrambled_false_alarm(self.detection_statistic)
             self.moving_prep = None

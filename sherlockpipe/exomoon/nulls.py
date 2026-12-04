@@ -257,12 +257,9 @@ class NullDistribution:
         if not getattr(self, "moving_moon", False):
             return value
         # With the moving-moon search: (detection statistic, template SNR, moving SNR), so `run_nulls` can keep the
-        # two parts (null_parts) besides the maximum it calibrates.
-        template = value
+        # two parts (null_parts) besides the statistic it calibrates, the moving SNR (see `search_run`).
         moving_snr = np.nan if moving is None else float(moving["snr"])
-        if np.isfinite(moving_snr):
-            value = moving_snr if not np.isfinite(value) else max(value, moving_snr)
-        return (float(value), float(template), moving_snr)
+        return (moving_snr, float(value), moving_snr)
 
     def run_nulls(self, before_trim, period_grid, observed_snr=None):
         """Return the null distribution of the detection SNR from null_runs pseudo-epoch searches (audit item H10).
@@ -594,7 +591,7 @@ class NullDistribution:
 
     def scrambled_statistic(self, phase_map, order):
         """Detection statistic of one scrambled-phase search: the template SNR, or with moving_moon the tuple
-        (statistic, template SNR, moving SNR) as `null_statistic`.
+        (statistic = moving SNR, template SNR, moving SNR) as `null_statistic`.
 
         The template search takes the phases through moon_phase_map; the moving-moon search through its prepared
         curve (moving_prep) with the epochs that set the moon phase permuted by order, the same permutation, so
@@ -615,10 +612,7 @@ class NullDistribution:
         prep = getattr(self, "moving_prep", None)
         moving = None if prep is None else self.moving_scan(scrambled_moving_prep(prep, order))
         moving_snr = np.nan if moving is None else float(moving["snr"])
-        value = template
-        if np.isfinite(moving_snr):
-            value = moving_snr if not np.isfinite(value) else max(value, moving_snr)
-        return (float(value), float(template), moving_snr)
+        return (moving_snr, float(template), moving_snr)
 
     def assess_scrambled_false_alarm(self, snr):
         """Set scramble_fap, scramble_fap_empirical, scramble_fap_upper and scramble_passed for an SNR.
