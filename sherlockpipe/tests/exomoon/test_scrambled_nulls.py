@@ -30,13 +30,13 @@ def best_snr(emls):
 @pytest.fixture(scope='module')
 def moon_scrambled(tmp_path_factory):
     return scrambled_run(tmp_path_factory.mktemp('moon_scrambled'), moon_radius=3.0, scramble_runs=20,
-                         scramble_trigger_fap=None)
+                         scramble_trigger_fap=None, exposure_time='auto')  # module scope: old default
 
 
 @pytest.fixture(scope='module')
 def residual_scrambled(tmp_path_factory):
     return scrambled_run(tmp_path_factory.mktemp('residual_scrambled'), residual=(1.5e-3, 0.05), scramble_runs=20,
-                         scramble_trigger_fap=None)
+                         scramble_trigger_fap=None, exposure_time='auto')
 
 
 def test_an_identity_phase_map_is_the_real_search(moon_scrambled):

@@ -2,9 +2,19 @@
 
 Example: ``python -m sherlockpipe.emls --candidate 3 --mask_candidates 1 2 4``
 """
-from argparse import ArgumentParser
+from argparse import ArgumentParser, ArgumentTypeError
 
 from sherlockpipe.exomoon.run import run_emls
+
+
+def exposure_time_argument(value):
+    """--exposure_time: 'auto', 'none' or a number of seconds (see run_emls)."""
+    if value.lower() in ("auto", "none"):
+        return value.lower()
+    try:
+        return float(value)
+    except ValueError:
+        raise ArgumentTypeError(f"--exposure_time must be 'auto', 'none' or seconds, got {value!r}")
 
 
 def parse_args(argv=None):
@@ -35,8 +45,13 @@ def parse_args(argv=None):
     ap.add_argument('--lc_file', default=None, help="Light curve CSV (time, flux, flux_err). Overrides --curve.")
     ap.add_argument('--no_fit', dest='use_fit', action='store_false',
                     help="Ignore the fit_[n] results even if they exist.")
-    ap.add_argument('--exposure_time', type=float, default=None,
-                    help="Exposure time in seconds. Default: the median point spacing of the light curve.")
+    ap.add_argument('--exposure_time', type=exposure_time_argument, required=True,
+                    help="Required: how long each point integrates. 'auto': the median point spacing of the light "
+                         "curve, for mission data whose exposure spans the cadence (Kepler, TESS); 'none': an "
+                         "instantaneous model, for curves evaluated at their time stamps (e.g. simulations injected "
+                         "with Pandora's default supersampling_factor = 1); or the exposure in seconds. The planet "
+                         "model, the moon templates and the null curves are averaged over it; a wrong exposure leaves "
+                         "a planet residual that can pass as a moon.")
     ap.add_argument('--max_moon_density', type=float, default=5.5, help="Maximum moon density in g/cm3.")
     ap.add_argument('--subtract_mode', choices=['subtract', 'mask'], default='subtract',
                     help="Whether the planet transit is subtracted or masked.")

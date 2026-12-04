@@ -103,9 +103,9 @@ def test_the_approximate_search_keeps_the_exact_selection(tmp_path):
 def test_the_options_are_checked_and_reach_the_command_line():
     with pytest.raises(ValueError):
         guard.build(np.ones(10), np.arange(10.0), np.ones(10), "/tmp", [0.0], 0.3, approximate_exact=0)
-    defaults = emls_cli.parse_args(["--candidate", "1"])
+    defaults = emls_cli.parse_args(["--candidate", "1", "--exposure_time", "auto"])
     assert defaults.exact_nulls is False and defaults.approximate_search is False and defaults.approximate_exact == 50
-    chosen = emls_cli.parse_args(["--candidate", "1", "--exact_nulls", "--approximate_search",
+    chosen = emls_cli.parse_args(["--candidate", "1", "--exposure_time", "auto", "--exact_nulls", "--approximate_search",
                                   "--approximate_exact", "80"])
     assert chosen.exact_nulls and chosen.approximate_search and chosen.approximate_exact == 80
     # The class defaults (conftest wraps __init__; the signature follows __wrapped__).

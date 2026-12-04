@@ -35,9 +35,9 @@ def continuous_curve(seed, epochs=6, moon_radius=None):
     return t0s, time, flux, np.full(len(time), guard.NOISE), duration
 
 
-def null_search(tmp_path, moon_radius=None, null_runs=30):
+def null_search(tmp_path, moon_radius=None, null_runs=30, **kwargs):
     t0s, time, flux, flux_err, duration = continuous_curve(3, moon_radius=moon_radius)
-    emls = guard.build(flux, time, flux_err, tmp_path, t0s, duration)
+    emls = guard.build(flux, time, flux_err, tmp_path, t0s, duration, **kwargs)
     emls.null_runs = null_runs
     emls.run()
     return emls
@@ -58,7 +58,7 @@ def test_best_hypothesis_is_the_grid_maximum(tmp_path):
 
 @pytest.fixture(scope='module')
 def moon_run(tmp_path_factory):
-    return guard.execute(tmp_path_factory.mktemp('moon'), moon_radius=3.0)
+    return guard.execute(tmp_path_factory.mktemp('moon'), moon_radius=3.0, exposure_time='auto')  # module scope: old default
 
 
 def test_reported_statistics_come_from_one_search(moon_run):
@@ -194,12 +194,12 @@ def test_no_upper_value_without_enough_nulls(tmp_path):
 
 @pytest.fixture(scope='module')
 def noise_with_nulls(tmp_path_factory):
-    return null_search(tmp_path_factory.mktemp('noise_nulls'))
+    return null_search(tmp_path_factory.mktemp('noise_nulls'), exposure_time='auto')  # module scope: old default
 
 
 @pytest.fixture(scope='module')
 def moon_with_nulls(tmp_path_factory):
-    return null_search(tmp_path_factory.mktemp('moon_nulls'), moon_radius=3.0)
+    return null_search(tmp_path_factory.mktemp('moon_nulls'), moon_radius=3.0, exposure_time='auto')
 
 
 def test_noise_is_not_a_detection(noise_with_nulls):

@@ -282,8 +282,9 @@ def estimate_exposure_time(time, lc_file, exposure_time=None):
         Light-curve times in days.
     lc_file : str
         Light-curve file, named in the source and the messages.
-    exposure_time : float, optional
-        Exposure time in seconds given by the user, which takes precedence.
+    exposure_time : float, "auto" or "none"
+        The user's choice: seconds, "auto" (the median point spacing, below) or "none" (an
+        instantaneous model). None is taken as "auto" for callers of this function alone.
 
     Returns
     -------
@@ -296,6 +297,11 @@ def estimate_exposure_time(time, lc_file, exposure_time=None):
     ValueError
         If the exposure is not a positive number of seconds up to one day.
     """
+    if exposure_time == "auto":
+        exposure_time = None
+    instantaneous = exposure_time == "none"
+    if instantaneous:
+        exposure_time = None
     if exposure_time is not None and not (np.isfinite(exposure_time) and 0 < exposure_time <= MAX_EXPOSURE_SECONDS):
         raise ValueError(f"--exposure_time must be a positive number of seconds up to {MAX_EXPOSURE_SECONDS}, "
                          f"got {exposure_time}")
@@ -304,6 +310,10 @@ def estimate_exposure_time(time, lc_file, exposure_time=None):
     spacing_s = spacing_s[spacing_s > 0]
     cadences = find_cadences(spacing_s)
     found = _describe_cadences(cadences) or "none"
+    if instantaneous:
+        logging.info("Instantaneous model chosen by the user (--exposure_time none); cadences in %s: %s", lc_file,
+                     found)
+        return None, "user", cadences
     if exposure_time is not None:
         exposure_time = float(exposure_time)
         logging.info("Exposure time %.1f s given by the user; cadences in %s: %s", exposure_time, lc_file, found)
@@ -369,8 +379,10 @@ def build_inputs(object_dir, candidate, mask=None, planet_mass=None, min_moon_ra
         Light curve file with time, flux and flux_err columns. Overrides curve.
     use_fit : bool, optional
         Use the fit_[n]/main results when they exist, default True.
-    exposure_time : float, optional
-        Exposure time in seconds. The median point spacing of the light curve when missing.
+    exposure_time : float, "auto" or "none"
+        Required: the exposure in seconds, "auto" (the median point spacing of the light curve,
+        for mission data) or "none" (an instantaneous model, for curves evaluated at their
+        time stamps). None raises a ValueError (see ExoMoonLeastSquares).
 
     Returns
     -------
@@ -567,8 +579,10 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
         Maximum moon density in g/cm3 for the Roche limit, default 5.5.
     subtract_mode : str, optional
         'subtract' or 'mask' for the planet transit, default 'subtract'.
-    exposure_time : float, optional
-        Exposure time in seconds. The median point spacing of the light curve when missing.
+    exposure_time : float, "auto" or "none"
+        Required: the exposure in seconds, "auto" (the median point spacing of the light curve,
+        for mission data) or "none" (an instantaneous model, for curves evaluated at their
+        time stamps). None raises a ValueError (see ExoMoonLeastSquares).
     ttv_prior_minutes : float, optional
         Timing variation in minutes allowed around the linear ephemeris, on top of the
         ephemeris uncertainty at each epoch, in the prior on the per-epoch t0. Default None: the largest planet TTV
@@ -603,6 +617,9 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
     dict
         The content written to emls_results.json.
     """
+    if exposure_time is None:
+        raise ValueError("exposure_time must be given: 'auto' (the median point spacing, for mission data), 'none' "
+                         "(an instantaneous model, for curves evaluated at their time stamps) or seconds")
     object_dir = os.getcwd() if object_dir is None else object_dir
     cpus = max(1, (os.cpu_count() or 2) - 1) if cpus is None else int(cpus)
     final_dir = os.path.join(object_dir, f"emls_{candidate}")

@@ -207,7 +207,8 @@ def test_the_selection_takes_only_evaluated_cells(tmp_path):
 def adaptive_moon_run(tmp_path_factory):
     t0s, time, flux, flux_err, duration = continuous_curve(3, moon_radius=3.0)
     emls = guard.build(flux, time, flux_err, tmp_path_factory.mktemp('adaptive'), t0s, duration,
-                       adaptive_grid=True, grid_tolerance=2.0, null_runs=4, null_stop_fap=None)
+                       adaptive_grid=True, grid_tolerance=2.0, null_runs=4, null_stop_fap=None,
+                       exposure_time='auto')  # module scope: the old class default
     calls = []
     original = ExoMoonLeastSquares.grid_search
 

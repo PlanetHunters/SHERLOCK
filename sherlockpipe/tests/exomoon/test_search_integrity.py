@@ -102,12 +102,14 @@ def execute(output_dir, seed=3, moon_radius=None, error_scale=1.0, **kwargs):
 
 @pytest.fixture(scope='module')
 def null_run(tmp_path_factory):
-    return execute(tmp_path_factory.mktemp('null'))
+    # exposure_time is required since 2026-12-04; module-scoped fixtures run outside the conftest wrapper (None) and
+    # used the old class default 'auto', which they keep.
+    return execute(tmp_path_factory.mktemp('null'), exposure_time='auto')
 
 
 @pytest.fixture(scope='module')
 def moon_run(tmp_path_factory):
-    return execute(tmp_path_factory.mktemp('moon'), moon_radius=3.0)
+    return execute(tmp_path_factory.mktemp('moon'), moon_radius=3.0, exposure_time='auto')
 
 
 @pytest.mark.parametrize('seed', [1, 2, 3])

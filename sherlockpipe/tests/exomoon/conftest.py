@@ -10,8 +10,9 @@ def instantaneous_exposure_by_default(monkeypatch):
     """Build EMLS with exposure_time=None unless a test passes it.
 
     The synthetic curves of these tests are instantaneous batman models at 4 to 10 min
-    cadence, so the class default exposure_time="auto" (the median point spacing) would
-    model them with the wrong exposure. Tests of the default pass exposure_time="auto".
+    cadence, so exposure_time="auto" (the median point spacing) would model them with the
+    wrong exposure. The class has no default since 2026-12-04 (the caller must choose); tests
+    of "auto" pass it, and test_exposure.py checks the class without this wrapper.
     """
     original = ExoMoonLeastSquares.__init__
 

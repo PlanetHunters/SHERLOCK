@@ -126,7 +126,8 @@ def sherlock_directory(directory, with_moon):
 def run_command(directory, monkeypatch):
     monkeypatch.chdir(directory)
     monkeypatch.setattr(sys, 'argv', ['emls.py', '--object_dir', str(directory), '--candidate', '1',
-                                      '--cpus', str(min(8, os.cpu_count() or 1)), '--null_runs', '0'])
+                                      '--cpus', str(min(8, os.cpu_count() or 1)), '--null_runs', '0',
+                                      '--exposure_time', 'auto'])
     runpy.run_module('sherlockpipe.emls', run_name='__main__')
     with open(os.path.join(directory, 'emls_1', 'emls_results.json')) as file:
         return json.load(file)

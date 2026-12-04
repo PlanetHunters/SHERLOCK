@@ -30,6 +30,10 @@ from sherlockpipe.exomoon.tides import TIDAL_SURVIVAL_AGE_GYR, TIDAL_SURVIVAL_K2
 _WORKER_SEARCH = None
 
 
+# exposure_time has no default: the caller must say how the points were taken (see ExoMoonLeastSquares).
+EXPOSURE_TIME_REQUIRED = object()
+
+
 class WarningCollector(logging.Handler):
     """Keep the warnings logged during a run for the vetting report (at most MAX_MESSAGES)."""
 
@@ -78,7 +82,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                   subtract_mode: str = "subtract", mask_duration_factor: float = None,
                   skip_fold_fit: bool = False, fit_rp_per_transit: bool = True,
                   min_transit_completeness: float = 0.5,
-                  max_subtraction_rms_ratio: float = 3.0, exposure_time="auto",
+                  max_subtraction_rms_ratio: float = 3.0, exposure_time=EXPOSURE_TIME_REQUIRED,
                   ttv_prior_width="auto", planet_t0_err=None, planet_period_err=None, null_runs=0,
                   fap_threshold=0.01, null_seed=0, detrend_window=None, duration_from_fit=True,
                  detrend_mask='auto', fix_impact_param=False, retrograde=True, null_stop_fap=0.1, null_clear_fap=1e-3,
@@ -166,13 +170,18 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             In-transit to out-of-transit residual RMS ratio above which an epoch is
             flagged in epochs_flagged_rms. It is kept, because a moon dip inside the
             transit also raises the ratio. Default 3.0.
-        exposure_time : float, "auto" or None, optional
-            Exposure time of each data point in days. The planet fits and the moon
-            templates are averaged over it. Default "auto": the median spacing between
-            consecutive points, which is the exposure of mission data. None gives an
-            instantaneous model, and a warning when the points are spaced by more than
-            SUBEXPOSURE_DAYS, because a long exposure smears the planet ingress and the
-            planet residual can then look like a moon.
+        exposure_time : float, "auto" or None, required
+            Exposure time of each data point in days, which must be given (no default): the
+            planet model, its fits, the moon templates, the moving-moon search and the planet
+            injected in the null curves are all averaged over it, and a wrong exposure leaves a
+            planet residual at ingress and egress that the moon searches can fit and the null
+            curves cannot reproduce (simulated PLATO curves injected with Pandora's default
+            supersampling_factor = 1 are instantaneous although spaced by 600 s; with "auto"
+            their planet residual gave fake moons at false-alarm probability ~0). "auto": the
+            median spacing between consecutive points, right for mission data whose exposure
+            spans the cadence (Kepler, TESS). None: an instantaneous model, right for curves
+            evaluated at their time stamps; it warns when the points are spaced by more than
+            SUBEXPOSURE_DAYS. A number: that exposure in days.
         ttv_prior_width : float, "auto" or None, optional
             Timing variation in days allowed around the linear ephemeris, on top of the
             ephemeris uncertainty at each epoch, in the Gaussian prior on the per-epoch t0.
@@ -424,6 +433,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.fit_rp_per_transit = fit_rp_per_transit
         self.min_transit_completeness = min_transit_completeness
         self.max_subtraction_rms_ratio = max_subtraction_rms_ratio
+        if exposure_time is EXPOSURE_TIME_REQUIRED:
+            raise ValueError("exposure_time must be given: 'auto' (the median point spacing, for mission data whose "
+                             "exposure spans the cadence, e.g. Kepler or TESS), None (an instantaneous model, for "
+                             "curves evaluated at their time stamps, e.g. simulations injected with Pandora's default "
+                             "supersampling_factor = 1) or the exposure in days")
         self.setup_point_exposures(exposure_time, time)
         if not (ttv_prior_width is None or ttv_prior_width == "auto"
                 or (isinstance(ttv_prior_width, (int, float)) and np.isfinite(ttv_prior_width) and ttv_prior_width > 0)):

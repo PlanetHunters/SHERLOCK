@@ -12,10 +12,14 @@ import numpy as np
 import pytest
 import pandas as pd
 
+from sherlockpipe import emls as emls_cli
 from sherlockpipe.exomoon import run as exomoon_run
+from sherlockpipe.exomoon import search as exomoon_search
 from sherlockpipe.exomoon import AU_TO_RSUN, R_earth_to_R_sun, ExoMoonLeastSquares
 from sherlockpipe.tests.exomoon.test_audit_fixes import LD, PERIOD, SMA, run_to_search, system
 from sherlockpipe.tests.exomoon.test_emls_run import guard_directory, write_lc
+from sherlockpipe.tests.exomoon import test_search_integrity as guard
+from sherlockpipe.tests.exomoon.test_detection import guard_args
 
 THIRTY_MINUTES = 30 / 1440
 
@@ -289,11 +293,10 @@ def long_cadence_curve():
     return t0s, time, np.ones_like(time), np.full(len(time), 1e-4), 0.2
 
 
-def test_default_exposure_is_the_median_point_spacing(tmp_path, caplog):
+def test_auto_exposure_is_the_median_point_spacing(tmp_path, caplog):
     with caplog.at_level(logging.INFO):
         emls = system(tmp_path, curve=long_cadence_curve(), exposure_time='auto', min_cadences_per_t0=5)
 
-    assert inspect.signature(ExoMoonLeastSquares.__init__).parameters['exposure_time'].default == 'auto'
     assert emls.exposure_time == pytest.approx(THIRTY_MINUTES, rel=1e-9)
     assert emls.exposure_source == 'median point spacing'
     assert any('Exposure time 30.00 min from the median point spacing' in r.getMessage() for r in caplog.records)
@@ -322,3 +325,55 @@ def test_unmeasurable_spacing_gives_an_instantaneous_model(caplog):
     assert any('cannot be measured' in r.getMessage() for r in caplog.records)
     with pytest.raises(ValueError, match="'auto' or None"):
         ExoMoonLeastSquares.resolve_exposure_time('median', np.arange(10.0))
+
+
+# --- the exposure must be chosen (2026-12-04): simulated PLATO curves injected with Pandora's default
+# supersampling_factor = 1 are instantaneous although spaced by 600 s, and the silent 'auto' smeared their planet model,
+# leaving an ingress/egress residual that the moon searches fitted and the null curves could not reproduce.
+
+def test_the_search_has_no_default_exposure():
+    assert inspect.signature(ExoMoonLeastSquares.__init__).parameters['exposure_time'].default is \
+        exomoon_search.EXPOSURE_TIME_REQUIRED
+
+
+def test_a_search_without_an_exposure_is_refused(tmp_path):
+    t0s, time, flux, flux_err, duration, _ = guard.planet_curve(3)
+    # conftest.py wraps __init__ to give these tests a default exposure; the class itself has none.
+    init = inspect.unwrap(ExoMoonLeastSquares.__init__)
+    with pytest.raises(ValueError, match="exposure_time must be given"):
+        init(ExoMoonLeastSquares.__new__(ExoMoonLeastSquares), *guard_args(tmp_path, t0s, time, flux, flux_err, duration))
+
+
+def test_the_command_requires_an_exposure(capsys):
+    with pytest.raises(SystemExit):
+        emls_cli.parse_args(["--candidate", "1"])
+    assert "--exposure_time" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value, expected", [("auto", "auto"), ("NONE", "none"), ("600", 600.0)])
+def test_the_command_exposure_values(value, expected):
+    assert emls_cli.parse_args(["--candidate", "1", "--exposure_time", value]).exposure_time == expected
+
+
+def test_the_command_rejects_other_exposure_words(capsys):
+    with pytest.raises(SystemExit):
+        emls_cli.parse_args(["--candidate", "1", "--exposure_time", "cadence"])
+
+
+def test_run_emls_without_an_exposure_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="exposure_time must be given"):
+        exomoon_run.run_emls(str(tmp_path), 1, planet_mass=300.0)
+
+
+def test_none_chosen_by_the_user_gives_an_instantaneous_model(caplog):
+    time = np.arange(0, 10, 600 / 86400)
+    with caplog.at_level(logging.INFO):
+        seconds, source, _ = exomoon_run.estimate_exposure_time(time, 'lc.csv', 'none')
+    assert seconds is None and source == 'user'
+    assert any('Instantaneous model chosen by the user' in r.getMessage() for r in caplog.records)
+
+
+def test_auto_chosen_by_the_user_is_the_median_spacing():
+    time = np.arange(0, 10, 600 / 86400)
+    seconds, source, _ = exomoon_run.estimate_exposure_time(time, 'lc.csv', 'auto')
+    assert seconds == pytest.approx(600.0, rel=1e-6) and source.startswith('median point spacing')
