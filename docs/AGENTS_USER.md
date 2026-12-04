@@ -59,24 +59,23 @@ exists; the TRICERATOPS validation is part of `sherlockpipe.vet`. Every command 
 
 ## Install
 
-Requirements: Python **3.11 or newer**, a C/C++ compiler and `gfortran` (the `ellc` model is built from source),
-and **`poppler-utils` (`pdfinfo` and `pdftoppm`), which the vetting needs**: the report converts the TRICERATOPS
-figures and the mission Data Validation Reports with them, and without them the vetting fails at the end, after the
-long part. Check with `pdfinfo -v` before launching a vetting. A conda environment is the recommended way, because SHERLOCK pins many dependencies.
+SHERLOCK needs **Python 3.11 or newer** and three tools of the operating system that `pip` cannot install: `gcc`,
+`gfortran` (the `ellc` model is built from source) and **Poppler (`poppler-utils`: `pdfinfo` and `pdftoppm`), which the
+vetting needs**: the report converts the TRICERATOPS figures and the mission Data Validation Reports with them, and without
+them the vetting fails at the end, after the long part. That is all: it was checked in a clean Python 3.11 container, where
+`pip install sherlockpipe` took about two minutes. Tk, HDF5, `make`, `g++` or a preinstalled `numpy` are not needed. The
+reference is [`docs/source/installation.rst`](source/installation.rst); keep this section equal to it.
 
 ```bash
-# Linux system packages (adapt the names to your system)
-sudo apt install build-essential gfortran poppler-utils   # poppler-utils: needed by the vetting
-
+sudo apt install gcc gfortran poppler-utils        # Debian or Ubuntu; check with: gfortran --version && pdfinfo -v
 conda create -n sherlock311 python=3.11
 conda activate sherlock311
 python -m pip install sherlockpipe
-python -m sherlockpipe.update          # first time only; downloads the TOI, KOI and EPIC tables
+python -m sherlockpipe.update                      # first time only; downloads the TOI, KOI and EPIC tables
 ```
 
-For a source checkout use `python -m pip install -r requirements.txt` followed by `python -m pip install -e .`.
-On a machine without a display set `MPLBACKEND=Agg`, otherwise matplotlib may try to open a window and the run can
-die with an X server error.
+For a source checkout use `python -m pip install -e .`. On a machine without a display set `MPLBACKEND=Agg`, otherwise
+matplotlib may try to open a window and the run can die with an X server error.
 
 **GPU search (optional).** Needs an NVIDIA GPU with a CUDA 13 driver. Install `cupy-cuda13x==14.1.1`,
 `nvidia-cuda-nvrtc==13.0.88` and `nvidia-cuda-runtime==13.0.96` and set `SEARCH_ENGINE: 'gpu'` and `GPU_DEVICE_ID: 0`
@@ -92,6 +91,7 @@ TARGETS:
   'TIC 305048087':          # TIC, KIC or EPIC ids; the quotes matter
     SECTORS: [2]            # a list of sectors or quarters, or 'all'
     MODE: 'GLOBAL'          # GLOBAL: all the sectors together · SECTOR: one by one · BOTH
+EXPTIME: [120]              # cadence in seconds: REQUIRED in practice, see below
 PERIOD_MIN: 0.5             # days
 PERIOD_MAX: 15
 MAX_RUNS: 5
@@ -106,6 +106,11 @@ python -m sherlockpipe --properties my.yaml --explore   # look at the light curv
 python -m sherlockpipe --properties my.yaml             # the search
 ```
 
+**Always set `EXPTIME`.** With the default empty value, a TESS target such as TIC 305048087 gets no light curve: the run
+ends with `AttributeError: 'NoneType' object has no attribute 'time'` in `lcbuilder` and the command still exits with code 0,
+so read the log, not the exit code. Use 120 for TESS 2-minute data (20 for 20-second data) and 200, 600 or 1800 for
+FFIs; the examples set it per target (`EXPTIME: 1800`). `AUTHOR` alone does not fix it.
+
 Settings you will want most (defaults in brackets; the full list, with comments, is in `properties.yaml`):
 
 | Key | Meaning |
@@ -117,7 +122,7 @@ Settings you will want most (defaults in brackets; the full list, with comments,
 | `DETREND_L_MIN`, `DETREND_L_MAX` | Window range of the detrending; by default derived from the transit duration. |
 | `BEST_SIGNAL_ALGORITHM` [`quorum`] | How the best signal is chosen among the detrended curves (`basic`, `border-correct`, `quorum`, `basic-snr`, `border-correct-snr`, `quorum-snr`, `average-spectrum`). |
 | `CPU_CORES` [7], `DETREND_CORES` [7] | Parallel processes of the search and of the detrending. With `foldedleastsquares` 1.1.14 or newer (check `pip show foldedleastsquares`) the search scales with `CPU_CORES`; older versions gain little from extra cores. Leave some for the rest of the machine. |
-| `AUTHOR` [SPOC, TESS-SPOC, Kepler], `EXPTIME` [any] | Which light curves are downloaded (pipeline and cadence in seconds). |
+| `EXPTIME` [empty: set it], `AUTHOR` [SPOC, TESS-SPOC, Kepler] | Which light curves are downloaded: the cadence in seconds and the pipeline. |
 | `INITIAL_TRANSIT_MASK` | Known transits to mask before searching: a list of `T0`, `P` (days) and `D` (minutes). |
 | `INITIAL_OIS_MASK` [False] | Mask the TOIs and KOIs SHERLOCK already knows. |
 | `STAR` | Your own stellar parameters per target (`MASS`, `RADIUS`, `TEFF`, `LD_COEFFICIENTS`, with errors). |
@@ -199,6 +204,7 @@ Sherlock([SherlockTarget(object_info=info, detrends_number=2, max_runs=1)]).run(
 
 | Symptom | Likely cause and what to do |
 |---------|-----------------------------|
+| `AttributeError: 'NoneType' object has no attribute 'time'` from `lcbuilder`, no `lc.csv`, exit code 0 | No light curve was found for the cadence. Set `EXPTIME` (see above). |
 | `XIO: fatal IO error ... on X server` | No display. Run with `MPLBACKEND=Agg`. |
 | `PDFInfoNotInstalledError`, or a warning that Poppler was not found, while vetting | Install `poppler-utils` (`conda install -c conda-forge poppler` also works); the Python package `pdf2image` is not enough. Then run the vetting again. |
 | Build error mentioning `ellc` or Fortran | Install `gfortran` and a C compiler, then reinstall. |

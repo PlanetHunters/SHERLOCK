@@ -1,6 +1,7 @@
 FROM python:3.11.13
 
-# poppler-utils (pdfinfo and pdftoppm) is required by the vetting report: do not remove it.
+# The minimum SHERLOCK needs is gcc, gfortran and poppler-utils (pdfinfo and pdftoppm, required by the vetting report:
+# do not remove it); the rest of the packages are extras kept for convenience. See docs/source/installation.rst.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential libssl-dev \
     libbz2-dev libssl-dev libreadline-dev \
     libffi-dev libsqlite3-dev tk-dev libpng-dev libfreetype6-dev \

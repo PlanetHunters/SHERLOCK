@@ -7,68 +7,65 @@
 Installation
 =============================================
 
-Firstly, you must know that *SHERLOCK* is a package that lies on many different dependencies whose versions are fixed.
-Hence, we strongly encourage all the users to use a *Python* virtual environment, preferently built with a conda distribution.
-If anaconda is available in your distribution, please try using it. You can install it following the next instructions
-https://docs.anaconda.com/free/anaconda/install/linux/
+-------------
+Requirements
+-------------
 
-Once you installed it, you'd have to create a new environment for *SHERLOCK*:
-`conda create -n sherlockenv python=3.10 anaconda`
+*SHERLOCK* needs **Python 3.11 or newer** and three tools of the operating system, which ``pip`` cannot install for you:
 
+.. list-table::
+   :header-rows: 1
+   :widths: 20 40 40
 
-Some of the *SHERLOCK* dependencies need ``numpy`` and ``Cython``  before being installed and therefore you should
-install them before trying the SHERLOCK installation. Take also into account that the dependencies brought by SHERLOCK
-also need additional operating system tools that need to be installed separately (C++ compiler, Fortran compiler, etc).
-So, be aware of counting with the next OS packages installed in your environment (e.g. for Python3 in a Linux
-distribution):
+   * - Tool
+     - Debian and Ubuntu package
+     - What needs it
+   * - C compiler (``gcc``)
+     - ``gcc``
+     - Building some of the Python dependencies
+   * - Fortran compiler (``gfortran``)
+     - ``gfortran``
+     - ``ellc``, which is built from source when *SHERLOCK* is installed
+   * - Poppler (``pdfinfo``, ``pdftoppm``)
+     - ``poppler-utils``
+     - **The vetting module.** ``pdf2image`` calls these commands to convert the TRICERATOPS figures and the official
+       mission Data Validation Reports into the vetting report. Without them ``python -m sherlockpipe.vet`` runs its
+       checks and then fails when it builds the report. *SHERLOCK* warns at the start of a vetting if they are missing.
 
-.. code-block::
+Install them on Debian or Ubuntu with::
 
-   build-essential
-   libssl-dev
-   python3.10
-   python3-pip
-   libbz2-dev
-   libssl-dev
-   libreadline-dev
-   libffi-dev
-   libsqlite3-dev
-   tk-dev
-   libpng-dev
-   libfreetype6-dev
-   llvm-9
-   llvm-9-dev
-    gfortran
-    gcc
-    poppler-utils
-    locales
-   python3-tk
-   python3.10-dev
+   sudo apt install gcc gfortran poppler-utils
 
-In case you are running a non-Linux distribution you will need to guess your OS packages matching the ones we mention for Linux.
+On macOS, ``brew install gcc poppler`` provides them (``gcc`` includes ``gfortran``); we have not tested it. With conda,
+``conda install -c conda-forge poppler`` installs Poppler. Check them with::
 
-.. warning::
+   gcc --version
+   gfortran --version
+   pdfinfo -v
+   pdftoppm -v
 
-   **Poppler is required to run the vetting module.** ``pdf2image`` calls the Poppler commands ``pdfinfo`` and
-   ``pdftoppm`` to convert the TRICERATOPS figures (field of view and scenario fits) and the official mission
-   Data Validation Report PDFs into the vetting report. Installing the Python package alone is not enough: without
-   the commands, ``python -m sherlockpipe.vet`` runs its checks and then fails when it builds the report. Install them
-   with ``sudo apt install poppler-utils`` (Debian and Ubuntu), ``brew install poppler`` (macOS) or
-   ``conda install -c conda-forge poppler``, and check them with ``pdfinfo -v`` and ``pdftoppm -v``. SHERLOCK warns
-   at the start of a vetting if they are missing. The Docker image already includes them.
+This is the whole list. We checked it in a clean ``python:3.11-slim`` container (Debian 12, x86-64) where only
+``gcc``, ``gfortran`` and ``poppler-utils`` were installed: ``pip install sherlockpipe`` took about two minutes, every
+module answered ``--help`` and a real ``--explore`` run built its light curve. Tk, HDF5, libpng, freetype, ``make``, ``g++``
+and ``numpy`` or ``Cython`` installed beforehand were not needed. On a machine without a display set the environment
+variable ``MPLBACKEND=Agg``.
 
-Therefore, once you have got the OS tools, the *SHERLOCK* package can be installed in several ways. The cleanest one is by running::
+-------------
+Installing
+-------------
 
-   conda activate sherlockenv
-   wget https://raw.githubusercontent.com/PlanetHunters/SHERLOCK/master/requirements.txt
-   python3 -m pip install -r requirements.txt
+*SHERLOCK* depends on many packages whose versions are fixed, so we strongly encourage you to use a virtual environment,
+preferably a conda one (see the `conda installation guide <https://docs.anaconda.com/free/anaconda/install/linux/>`_)::
 
-An additional installation method is running the next commands::
+   conda create -n sherlock311 python=3.11
+   conda activate sherlock311
+   python -m pip install sherlockpipe
+   python -m sherlockpipe.update
 
-   conda activate sherlockenv
-   python3 -m pip install numpy
-   python3 -m pip install Cython
-   python3 -m pip install sherlockpipe
+The last command downloads the TOI, KOI and EPIC tables and is only needed the first time. Do not upgrade the pinned
+packages one by one (``lcbuilder``, ``exoml``, ``keras``...): upgrade ``sherlockpipe`` itself instead. The
+`requirements.txt <https://github.com/PlanetHunters/SHERLOCK/blob/master/requirements.txt>`_ of the repository is a
+freeze of a tested environment, useful to reproduce it, but it also lists the optional GPU packages.
 
 GPU searches are optional. SHERLOCK installs ``gputls==0.6.1``, but does not
 install CuPy or CUDA runtime packages as base dependencies. To use
@@ -90,7 +87,7 @@ Docker usage
 -------------
 If you are not running on Linux or you're just curious, you can also use our Docker image from
 `DockerHub <https://hub.docker.com/repository/docker/sherlockpipe/sherlockpipe>`_
-or build it from our `Dockerfile <https://github.com/PlanetHunters/SHERLOCK/blob/master/docker/Dockerfile>`_. Therefore, you
+or build it from our `Dockerfile <https://github.com/PlanetHunters/SHERLOCK/blob/master/Dockerfile>`_. The image already includes every tool listed in the requirements. Therefore, you
 can also use as a Singularity container meanwhile they support Docker. You would need to install
 `Docker <https://docs.docker.com/engine/install/>`_. Once you've got it, the steps to get the *SHERLOCK* container up
 and running are::

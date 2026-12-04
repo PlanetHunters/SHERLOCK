@@ -81,14 +81,19 @@ Active: <i>[F.J. Pozuelos](https://github.com/franpoz),
 Please visit [https://sherlock-ph.readthedocs.io](https://sherlock-ph.readthedocs.io) to get a complete set of explanations and tutorials to get started with <b>SHERLOCK</b>.
 
 ## System requirements
-Besides the Python packages, SHERLOCK needs some tools of the operating system:
-* A C/C++ compiler and `gfortran`, to build `ellc` when installing.
-* **Poppler (`poppler-utils`: the `pdfinfo` and `pdftoppm` commands), required by the vetting module.** The vetting
-report converts the TRICERATOPS figures and the mission Data Validation Reports with them, so without Poppler the
-vetting fails when it builds the report. Install it with `sudo apt install poppler-utils`, `brew install poppler` or
-`conda install -c conda-forge poppler`. The Docker image already includes it.
+SHERLOCK needs **Python 3.11 or newer** and three tools of the operating system, which `pip` cannot install:
+`gcc`, `gfortran` (to build `ellc`) and **Poppler (`pdfinfo` and `pdftoppm`), required by the vetting module**: the vetting
+report converts the TRICERATOPS figures and the mission Data Validation Reports with it, and without Poppler the vetting
+fails when it builds the report. On Debian or Ubuntu:
 
-The full list is in the [installation guide](https://sherlock-ph.readthedocs.io/en/latest/installation.html).
+```
+sudo apt install gcc gfortran poppler-utils
+python -m pip install sherlockpipe
+python -m sherlockpipe.update
+```
+
+That is all that is needed (checked in a clean Python 3.11 container). Details, other systems and checks are in the
+[installation guide](https://sherlock-ph.readthedocs.io/en/latest/installation.html). The Docker image already includes everything.
 
 ## Launch
 Using an AI coding agent (Claude Code, Codex, OpenCode...) with SHERLOCK? Copy [docs/AGENTS_USER.md](docs/AGENTS_USER.md)
@@ -125,6 +130,10 @@ Set these properties:
 SEARCH_ENGINE: 'gpu'
 GPU_DEVICE_ID: 0
 ```
+
+**Always set `EXPTIME`**, the cadence in seconds, for all the targets (`EXPTIME: [120]`) or for each one (`EXPTIME: 120`):
+120 for TESS 2-minute data, 200, 600 or 1800 for FFIs. With the default empty value a TESS target such as TIC 305048087 gets no light curve and the run
+ends with an `AttributeError` in the log although the command exits with code 0.
 
 You only need to provide a YAML file with any of the properties contained in the internal 
 [properties.yaml](https://github.com/franpoz/SHERLOCK/blob/master/sherlockpipe/properties.yaml)

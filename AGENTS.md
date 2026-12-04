@@ -143,7 +143,9 @@ Sherlock([target]).run()
 ### Prerequisites
 
 - Python `>= 3.11`
-- A Fortran compiler (`gfortran`): `ellc==1.9.0` is installed from its PyPI sdist and builds `libellc.so` with meson at install time
+- `gcc` and a Fortran compiler (`gfortran`): `ellc==1.9.0` is installed from its PyPI sdist and builds `libellc.so` with meson at
+  install time. These two and Poppler (below) are the whole system list; it was verified in a clean `python:3.11-slim` container
+  (no `make`, `g++`, Tk or HDF5). The reference text is `docs/source/installation.rst`; keep every other copy equal to it.
 - `conda` (tox-conda is used for tests)
 - **Poppler (`poppler-utils`: the `pdfinfo` and `pdftoppm` commands).** Required by the vetting report (WATSON converts the
   TRICERATOPS figures and the mission DVR PDFs with `pdf2image`, unguarded) and by the regression suite; `release.sh`
