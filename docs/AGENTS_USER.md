@@ -47,6 +47,16 @@ exists; the TRICERATOPS validation is part of `sherlockpipe.vet`. Every command 
    find its TIC on <https://exofop.ipac.caltech.edu/> (for a KOI, its KIC), use `TIC 27989529` as the target and
    take the known planets' period, epoch and duration from the same page to fill `INITIAL_TRANSIT_MASK`.
 
+7. **Do not upgrade packages one by one.** SHERLOCK pins its dependencies in a chain (`foldedleastsquares` →
+   `lcbuilder` → `exoml` → `dearwatson` → `sherlockpipe`, and `keras` stays below 3.16 because of `exoml`). A
+   `pip install -U lcbuilder` or similar breaks the chain; to update, upgrade `sherlockpipe` itself in a clean
+   environment: `python -m pip install -U sherlockpipe`.
+8. **Stop on the Poppler warning.** The vetting prints a warning at its start if `pdfinfo` or `pdftoppm` is missing.
+   When you see it, stop, install Poppler and launch the vetting again: carrying on only means the report fails hours
+   later. Check with `pdfinfo -v` before any vetting.
+9. **Record the versions.** When you report a result, give `python -m pip show sherlockpipe foldedleastsquares lcbuilder
+   dearwatson exoml` and the properties file used (SHERLOCK saves it in the results directory as `properties.yaml`).
+
 ## Install
 
 Requirements: Python **3.11 or newer**, a C/C++ compiler and `gfortran` (the `ellc` model is built from source),
@@ -106,7 +116,7 @@ Settings you will want most (defaults in brackets; the full list, with comments,
 | `DETREND_METHOD` [`biweight`], `DETRENDS_NUMBER` [6] | `biweight` or `gp`, and how many window lengths are tried. |
 | `DETREND_L_MIN`, `DETREND_L_MAX` | Window range of the detrending; by default derived from the transit duration. |
 | `BEST_SIGNAL_ALGORITHM` [`quorum`] | How the best signal is chosen among the detrended curves (`basic`, `border-correct`, `quorum`, `basic-snr`, `border-correct-snr`, `quorum-snr`, `average-spectrum`). |
-| `CPU_CORES` [7], `DETREND_CORES` [7] | Parallel processes. More cores speed the search up; leave some for the rest of the machine. |
+| `CPU_CORES` [7], `DETREND_CORES` [7] | Parallel processes of the search and of the detrending. With `foldedleastsquares` 1.1.14 or newer (check `pip show foldedleastsquares`) the search scales with `CPU_CORES`; older versions gain little from extra cores. Leave some for the rest of the machine. |
 | `AUTHOR` [SPOC, TESS-SPOC, Kepler], `EXPTIME` [any] | Which light curves are downloaded (pipeline and cadence in seconds). |
 | `INITIAL_TRANSIT_MASK` | Known transits to mask before searching: a list of `T0`, `P` (days) and `D` (minutes). |
 | `INITIAL_OIS_MASK` [False] | Mask the TOIs and KOIs SHERLOCK already knows. |
@@ -115,6 +125,10 @@ Settings you will want most (defaults in brackets; the full list, with comments,
 | `AUTO_DETREND_ENABLED` [False] | Removes a strong periodic trend first. Good for fast rotators, bad for hot Jupiters. |
 
 More examples, one per feature, are in [`examples/properties`](../examples/properties).
+
+A run has fixed costs before the search starts, about one minute even for a single sector: importing the libraries,
+querying MAST for the light curve and the star, and the field-of-view plots (about 20 s per sector). It is normal and
+does not shrink with more cores. The search of every detrended curve that follows is what scales.
 
 ## Reading the results
 

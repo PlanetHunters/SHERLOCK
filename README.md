@@ -211,22 +211,21 @@ from the sherlock results directory. This execution will automatically read the 
 parameters from the Sherlock generated files.
 
 ### Validation
-SHERLOCK PIPEline implements a module to execute a statistical validation of a candidate by the usage
-of 
-[TRICERATOPS](https://github.com/stevengiacalone/triceratops). By calling:
-
-```python3 -m sherlockpipe.validate --candidate ${theCandidateNumber}```
-
-you will run the validation for one of the Sherlock candidates.
+The statistical validation of a candidate with
+[TRICERATOPS](https://github.com/stevengiacalone/triceratops) is part of the vetting module: running
+```python3 -m sherlockpipe.vet --candidate ${theCandidateNumber}```
+validates the candidate and includes the results in the vetting report (see [Vetting](#vetting); it needs Poppler,
+see [System requirements](#system-requirements)). The `--triceratops_*` options of that command let you provide your own
+light curve, contrast curve and nearby stars.
 
 ### Stability
 SHERLOCK PIPEline also implements a module to execute a system stability computation by the usage
 of 
 [Rebound](https://github.com/hannorein/rebound) (MEGNO). By calling:
 
-```python3 -m sherlockpipe.stability --bodies 1,2,4```
+```python3 -m sherlockpipe.stability --candidate 1,2,4```
 
-where the `--bodies` parameter is the set of the SHERLOCK accepted signals as CSV to be used in the scenarios 
+where the `--candidate` parameter is the set of the SHERLOCK accepted signals as CSV to be used in the scenarios 
 simulation. You can also provide a 
 [stability properties file](https://github.com/franpoz/SHERLOCK/tree/master/examples/properties/stability.yaml))
 to run a custom stability simulation:
@@ -235,7 +234,7 @@ to run a custom stability simulation:
 
 and you can even combine SHERLOCK accepted signals with some additional bodies provided by the properties file:
 
-```python3 -m sherlockpipe.stability --bodies 1,2,4 --properties stability.yaml```
+```python3 -m sherlockpipe.stability --candidate 1,2,4 --properties stability.yaml```
 
 The results will be stored into a `stability` directory containing the execution log and a `stability.csv`
 containing one line per simulated scenario, sorted by the best results score.

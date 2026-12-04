@@ -46,7 +46,7 @@ Always understand the user's question or command fully before writing any code. 
 **SHERLOCK** (Search for Hints of Exoplanets fRom Lightcurves Of spaCe-based seeKers) is an end-to-end Python pipeline for exploring TESS, Kepler, and K2 data to search for exoplanetary transit candidates. It can recover known candidates (TOIs, KOIs, EPICs), search for new ones, vet signals, perform Bayesian transit fitting, statistical validation, dynamical stability checks, and compute ground-based observational windows.
 
 - **Package:** `sherlockpipe`
-- **Version:** `1.4.0`
+- **Version:** the one in `sherlockpipe/__init__.py` and `setup.py` (`release.sh` bumps both; do not copy it here)
 - **Authors:** M. Dévora-Pajares & F.J. Pozuelos
 - **License:** MIT
 - **Repository:** https://github.com/franpoz/SHERLOCK
@@ -117,12 +117,13 @@ No `console_scripts` in `setup.py`. Entry is via `python -m` module execution or
 | `python3 -m sherlockpipe.update` | Download/update TOI/KOI/EPIC metadata. |
 | `python3 -m sherlockpipe.update --force` | Force update metadata. |
 | `python3 -m sherlockpipe.update --clean` | Wipe and rebuild metadata. |
-| `python3 -m sherlockpipe.vet --properties my_properties.yaml` | Run vetting (WATSON) on candidates. |
+| `python3 -m sherlockpipe.update --only_ois` | Refresh only the objects of interest. |
+| `python3 -m sherlockpipe.vet --properties my_properties.yaml` | Run vetting (WATSON and TRICERATOPS validation) on candidates. **Needs Poppler.** |
 | `python3 -m sherlockpipe.vet --candidate N` | Simplified vet from results directory. |
 | `python3 -m sherlockpipe.fit --properties my_properties.yaml` | Run Bayesian fitting (alexfitter). |
 | `python3 -m sherlockpipe.fit --candidate N` | Simplified fit from results directory. |
-| `python3 -m sherlockpipe.validate --candidate N` | Statistical validation with TRICERATOPS. |
-| `python3 -m sherlockpipe.stability --bodies 1,2,4` | System stability with Rebound (MEGNO). |
+| `python3 -m sherlockpipe.stability --candidate 1,2,4` | System stability with Rebound and SPOCK. `--candidate` is a comma-separated list. |
+| `python3 -m sherlockpipe.emls --candidate N` | EMLS exomoon search around a candidate (`emls_N/`). |
 | `python3 -m sherlockpipe.plan --candidate N --observatories obs.csv` | Observation planning. |
 
 ### Library Entrypoint
@@ -144,6 +145,10 @@ Sherlock([target]).run()
 - Python `>= 3.11`
 - A Fortran compiler (`gfortran`): `ellc==1.9.0` is installed from its PyPI sdist and builds `libellc.so` with meson at install time
 - `conda` (tox-conda is used for tests)
+- **Poppler (`poppler-utils`: the `pdfinfo` and `pdftoppm` commands).** Required by the vetting report (WATSON converts the
+  TRICERATOPS figures and the mission DVR PDFs with `pdf2image`, unguarded) and by the regression suite; `release.sh`
+  refuses to run the tests without them. `pip` cannot install them. `vetting/system_tools.py` warns at the start of a vetting.
+  Keep it in the Dockerfile, `docs/source/installation.rst`, `README.md` and `docs/AGENTS_USER.md`.
 
 ### Conda Environment Setup
 
@@ -167,19 +172,29 @@ docker run -it sherlock
 
 ### Key Dependencies
 
+The pins live in `setup.py` (authoritative) and `requirements.txt` (a full freeze that is not used to install). Most of
+the scientific stack reaches SHERLOCK **through `dearwatson`**, with exact pins at every step:
+
+```
+foldedleastsquares ──► lcbuilder ──► exoml ──► dearwatson ──► sherlockpipe
+```
+
+`setup.py` pins `dearwatson` (and `alexfitter`, `rebound`, `astroplan`, ...; `triceratops` comes through `dearwatson`), `dearwatson` pins `exoml==`, `exoml` pins
+`lcbuilder==` and `lcbuilder` pins `foldedleastsquares==`. **Taking a new `foldedleastsquares` therefore needs a release of
+`lcbuilder`, `exoml` and `dearwatson` first**, and then a pin change here. `setup.py` pins neither `lcbuilder` nor
+`foldedleastsquares`; do not add a pin that conflicts with the one of the package that brings them.
+
 | Package | Purpose |
 |---------|---------|
-| `lcbuilder==0.25.4` | Light curve building/preparation |
-| `foldedleastsquares==1.1.11` | TLS search engine |
-| `wotan==1.9` | Detrending |
-| `alexfitter==1.2.19` | Bayesian transit fitting |
-| `dearwatson==1.0.1` | Vetting (WATSON) |
-| `rebound==4.4.1` | N-body stability |
-| `triceratops==1.0.19` | Statistical false-positive validation |
-| `astroplan==0.10.1` | Observation planning |
-| `numpy==2.1.1` | Core numerics |
-| `lightkurve==2.5.0` | Mission data download |
-| `tensorflow==2.19.0`, `torch==2.7.0` | ML backends |
+| `lcbuilder` | Light curve building/preparation |
+| `foldedleastsquares` | TLS search engine (multi-process over the periods) |
+| `wotan` | Detrending |
+| `alexfitter` | Bayesian transit fitting |
+| `dearwatson` | Vetting (WATSON), brings `exoml` |
+| `rebound`, `triceratops` | N-body stability, statistical false-positive validation |
+| `astroplan` | Observation planning |
+| `lightkurve` | Mission data download |
+| `tensorflow`, `torch`, `keras` | ML backends (`exoml` keeps `keras<3.16`) |
 
 ## Build & Test
 
@@ -192,6 +207,17 @@ tox
 Runs two environments:
 - `py311-gha`: `pytest --forked -n 1 -v -x sherlockpipe/tests/`
 - `py311-local`: `pytest --forked -n 1 -v -x sherlockpipe/regression_tests/`
+
+Notes that cost time before:
+
+- `tox.ini` pins `pytest==9.1.1`. `pytest-forked` 1.7.5 does not work with pytest 9.2: every test run with `--forked`,
+  even an empty one, exits with status 3. If tox suddenly fails everything, check the pytest version first.
+- Poppler must be in the `PATH` (see Prerequisites) or `release.sh` aborts before running the tests.
+- Some tests and data need online services (MAST, ExoFOP, the Vizier catalogues of CDS). Vizier was down in December 2026
+  (`/viz-bin/votable` answered 404): `lcbuilder` could not resolve KIC and EPIC stars and the tests that need it skip
+  when Vizier returns nothing. A skip for that reason is not a pass of the Kepler and K2 paths.
+- Run `python -m pip cache purge` before a test cycle that must see a package published minutes ago: pip keeps a stale
+  copy of the index page and reports that the new version does not exist.
 
 ### Run Tests (pytest directly)
 
@@ -266,16 +292,16 @@ python3 -m sherlockpipe.vet --candidate 1
 python3 -m sherlockpipe.fit --candidate 1
 ```
 
-### Use Case F: Validation
+### Use Case F: Validation (part of the vetting)
 
 ```bash
-python3 -m sherlockpipe.validate --candidate 1
+python3 -m sherlockpipe.vet --candidate 1
 ```
 
 ### Use Case G: Stability Analysis
 
 ```bash
-python3 -m sherlockpipe.stability --bodies 1,2,4
+python3 -m sherlockpipe.stability --candidate 1,2,4
 ```
 
 ### Use Case H: Observation Planning
@@ -295,3 +321,48 @@ info = MissionObjectInfo([9], "TIC 181804752", cadence=[1800])
 target = SherlockTarget(object_info=info, detrends_number=2, max_runs=1)
 Sherlock([target]).run()
 ```
+
+## Releasing SHERLOCK and its dependency chain
+
+The cross-repository protocol is in `C:\workspace\ph\AGENTS.md` (dependency-first order, `bash release.sh VERSION --tests`,
+verify the tag and PyPI). What matters here:
+
+1. **Release from a clean clone** (`git clone https://github.com/PlanetHunters/SHERLOCK.git`, set `user.name` and
+   `user.email` in it) when your checkout is dirty or has local branches and tags. `release.sh` refuses a dirty tree and
+   requires `origin/master` to be an ancestor of `HEAD`.
+2. SHERLOCK's `release.sh` pushes `HEAD` to `master` and **only the new tag**. The other repositories of the chain
+   (`foldedleastsquares`, `lcbuilder`, `exoml`, `watson`) have scripts that run `git push --tags`: that uploads **every local
+   tag** to the public repository, with the commits behind it, and GitHub does not run the upload workflow when more than
+   three tags arrive in one push. Compare `git tag` with `git ls-remote --tags origin` before running them, or use a clean clone.
+3. Nothing can be pushed to `master` while a release is running: its final push would not be a fast-forward. Merge
+   documentation and other work before or after, not during.
+4. Pushing a change to `.github/workflows/` needs the `workflow` scope of the GitHub token (`gh auth refresh -h github.com -s workflow`).
+5. The PyPI upload is done by the GitHub workflow of the tag. After the push, wait for the workflow, then check the
+   version in a clean environment with `pip install --no-cache-dir --no-deps PACKAGE==VERSION`; `pip index versions` can
+   lag behind PyPI by minutes.
+6. Never reuse a tag that has been pushed. If the workflow fails because of the workflow itself, publish the next patch
+   version unless the owner decides otherwise.
+
+## Performance and benchmarking
+
+- More than 90 % of the time of a search is `foldedleastsquares`, which spreads the periods over `CPU_CORES` processes.
+  Before `foldedleastsquares` 1.1.14 it pickled the light curve and the template cache with every period (about 1 MB per
+  task, more than 20 GB for a long grid), so adding cores barely helped. Reference full run (TIC 305048087, sector 2, same
+  signals): 765 s with 2 cores before, 418-443 s with 2 cores and 195 s with 8 cores after.
+- Outside the search, about 50-60 s of a run are fixed costs: imports, the `lcbuilder` queries to MAST (lightkurve lists the
+  products of every author), and the field-of-view plots of WATSON (`Watson.vetting_field_of_view` runs one sector at a
+  time, `cpus = 1` and `cadence = 121` hard-coded, before the search starts). They do not depend on the cores.
+- `run_search(properties, explore, results_dir, cpus)` **overrides** `CPU_CORES` of the YAML with `cpus` when it is not
+  `None`; `python -m sherlockpipe` passes none.
+- To measure: check `uptime` and the busy cores first (the machine is shared; with a load of 15 or more the timings are
+  noise), pin the process with `taskset -c`, keep the number of processes within the limit you were given, set
+  `MPLBACKEND=Agg` (a headless run dies with an X server error otherwise), alternate the versions you compare and repeat
+  each one. Say how many repetitions a number comes from.
+
+## Keep the documents in sync
+
+A system requirement, a command or a default has to be changed in all of these together: `README.md`,
+`docs/source/installation.rst` and the page of the module, `Dockerfile` (`Singularity` builds on the published image),
+`docs/AGENTS_USER.md` (the guide for people who use SHERLOCK, copied by them as their `AGENTS.md`) and this file.
+The README used to describe a `sherlockpipe.validate` module and `stability --bodies`; neither exists (validation is part of
+`sherlockpipe.vet`, stability takes `--candidate`). Check the commands of the code (`--help`) before documenting them.
