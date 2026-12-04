@@ -302,8 +302,9 @@ def test_auto_exposure_is_the_median_point_spacing(tmp_path, caplog):
     assert any('Exposure time 30.00 min from the median point spacing' in r.getMessage() for r in caplog.records)
 
 
-def test_instantaneous_model_on_long_cadence_warns(tmp_path, caplog):
-    with caplog.at_level(logging.WARNING):
+def test_instantaneous_model_on_long_cadence_is_reported(tmp_path, caplog):
+    # A deliberate choice since the exposure must be given (simulations evaluated at their time stamps): reported, not a warning.
+    with caplog.at_level(logging.INFO):
         emls = system(tmp_path, curve=long_cadence_curve(), exposure_time=None, min_cadences_per_t0=5)
 
     assert emls.exposure_time is None
