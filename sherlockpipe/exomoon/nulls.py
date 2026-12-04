@@ -81,18 +81,31 @@ def _null_worker(curve):
         return float("nan")
 
 
-def _scramble_worker(phase_map):
-    """SNR of one scrambled-phase search (as `run_scrambled_nulls` in series), NaN on failure."""
-    search = _NULL_WORKER[0]
-    search.moon_phase_map = phase_map
-    search._search_stack_cache = None
+def _scramble_worker(item):
+    """Statistic of one scrambled-phase search (as `run_scrambled_nulls` in series), NaN on failure."""
+    phase_map, order = item
     try:
-        period_grid, alpha_grid, _, residuals = search.null_grid_search()
-        best = search.select_best(period_grid, alpha_grid,
-                                  search.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
-        return float("nan") if best is None else float(best[3])
+        return _NULL_WORKER[0].scrambled_statistic(phase_map, order)
     except Exception:
         return float("nan")
+
+
+def _scramble_worker_serial(search, item):
+    """`_scramble_worker` on the search itself, without a pool."""
+    try:
+        return search.scrambled_statistic(*item)
+    except Exception:
+        return float("nan")
+
+
+def scrambled_moving_prep(prep, order):
+    """A copy of a moving-moon prepared curve whose epoch e takes the moon phase of epoch order[e] (also in its
+    binned ranking curve); the data, weights and planet columns stay."""
+    epochs = np.asarray(prep["epochs"], dtype=float)[np.asarray(order)]
+    scrambled = dict(prep, epochs=epochs)
+    if prep.get("binned") is not None:
+        scrambled["binned"] = dict(prep["binned"], epochs=epochs)
+    return scrambled
 
 
 class NullDistribution:
@@ -516,6 +529,7 @@ class NullDistribution:
         """
         self.scramble_stopped_early = False
         self.scramble_stopped_clear = False
+        self.scramble_parts = []  # [statistic, template SNR, moving SNR] per scrambled search with moving_moon
         epochs = [float(t0) for t0 in self.bary_t0s]
         if len(epochs) < MIN_SCRAMBLE_EPOCHS:
             logging.warning("No scrambled nulls: %d epochs, fewer than %d, leave too few distinct phase permutations",
@@ -542,24 +556,18 @@ class NullDistribution:
                     order = rng.permutation(len(epochs))
                     while np.all(order == np.arange(len(epochs))):
                         order = rng.permutation(len(epochs))
-                    maps.append({epoch: epochs[index] for epoch, index in zip(epochs, order)})
+                    maps.append(({epoch: epochs[index] for epoch, index in zip(epochs, order)}, order))
                 if pool is not None:
                     results = pool.map(_scramble_worker, maps, chunksize=1)
                 else:
-                    results = []
-                    for phase_map in maps:
-                        self.moon_phase_map = phase_map
-                        try:
-                            period_grid, alpha_grid, _, residuals = self.null_grid_search()
-                            best = self.select_best(period_grid, alpha_grid,
-                                                    self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
-                            results.append(np.nan if best is None else best[3])
-                        except Exception:
-                            results.append(np.nan)
-                for snr in results:
+                    results = [_scramble_worker_serial(self, item) for item in maps]
+                for value in results:
                     run += 1
+                    snr = value[0] if isinstance(value, tuple) else value
                     if np.isfinite(snr):
                         snrs.append(float(snr))
+                        if isinstance(value, tuple):
+                            self.scramble_parts.append([float(v) for v in value])
                     log_progress("Scrambled nulls", run, self.scramble_runs, run - len(snrs), snrs, start,
                                  previous_disable)
                     if self.null_can_stop(snrs, observed_snr, self.scramble_runs):
@@ -583,6 +591,34 @@ class NullDistribution:
                          else " (stopped, clear)" if self.scramble_stopped_clear else "", np.median(snrs),
                          np.percentile(snrs, 95), np.max(snrs))
         return snrs
+
+    def scrambled_statistic(self, phase_map, order):
+        """Detection statistic of one scrambled-phase search: the template SNR, or with moving_moon the tuple
+        (statistic, template SNR, moving SNR) as `null_statistic`.
+
+        The template search takes the phases through moon_phase_map; the moving-moon search through its prepared
+        curve (moving_prep) with the epochs that set the moon phase permuted by order, the same permutation, so
+        the planet columns and the data of every epoch stay and only the moon orbit loses its coherence.
+        """
+        self.moon_phase_map = phase_map
+        self._search_stack_cache = None
+        try:
+            period_grid, alpha_grid, _, residuals = self.null_grid_search()
+            best = self.select_best(period_grid, alpha_grid,
+                                    self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
+        finally:
+            self.moon_phase_map = None
+            self._search_stack_cache = None
+        template = np.nan if best is None else float(best[3])
+        if not getattr(self, "moving_moon", False):
+            return template
+        prep = getattr(self, "moving_prep", None)
+        moving = None if prep is None else self.moving_scan(scrambled_moving_prep(prep, order))
+        moving_snr = np.nan if moving is None else float(moving["snr"])
+        value = template
+        if np.isfinite(moving_snr):
+            value = moving_snr if not np.isfinite(value) else max(value, moving_snr)
+        return (float(value), float(template), moving_snr)
 
     def assess_scrambled_false_alarm(self, snr):
         """Set scramble_fap, scramble_fap_empirical, scramble_fap_upper and scramble_passed for an SNR.

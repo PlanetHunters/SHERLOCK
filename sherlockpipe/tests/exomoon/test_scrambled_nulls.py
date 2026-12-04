@@ -110,3 +110,44 @@ def test_negative_scramble_runs_are_rejected(tmp_path):
     t0s, time, flux, flux_err, duration, _ = guard.planet_curve(3)
     with pytest.raises(ValueError, match='scramble_runs'):
         guard.build(flux, time, flux_err, tmp_path, t0s, duration, scramble_runs=-1)
+
+
+@pytest.fixture(scope='module')
+def moving_scrambled(tmp_path_factory):
+    # With the moving-moon search the scrambled searches rerun it too (PLATO 2026-12-04: 119 of 124 candidates were
+    # set by the moving statistic while the scrambled nulls only reran the template search).
+    return scrambled_run(tmp_path_factory.mktemp('moving_scrambled'), moon_radius=3.0, scramble_runs=8,
+                         scramble_trigger_fap=None, exposure_time='auto', moving_moon=True)
+
+
+def test_scrambled_moving_prep_permutes_only_the_phase_epochs():
+    prep = {'epochs': np.array([1.0, 2.0, 3.0]), 'dt': np.arange(4.0), 'binned': {'epochs': np.array([1.0, 2.0, 3.0])}}
+    out = exomoon.nulls.scrambled_moving_prep(prep, [2, 0, 1])
+    assert list(out['epochs']) == [3.0, 1.0, 2.0] and list(out['binned']['epochs']) == [3.0, 1.0, 2.0]
+    assert out['dt'] is prep['dt'] and list(prep['epochs']) == [1.0, 2.0, 3.0]  # data shared, input untouched
+
+
+def test_scrambled_nulls_rerun_the_moving_search(moving_scrambled):
+    emls = moving_scrambled
+    assert emls.moving_result is not None
+    assert len(emls.scramble_parts) == len(emls.scramble_snrs) == 8
+    for statistic, template, moving in emls.scramble_parts:
+        assert np.isfinite(moving) and statistic == pytest.approx(max(template, moving))
+    assert emls.scramble_snrs == pytest.approx([part[0] for part in emls.scramble_parts])
+    assert emls.moving_prep is None  # released after the scrambled searches
+
+
+def test_an_identity_scramble_is_the_real_moving_search(moving_scrambled, tmp_path):
+    emls = scrambled_run(tmp_path, moon_radius=3.0, exposure_time='auto', moving_moon=True)
+    identity = list(range(len(emls.bary_t0s)))
+    phase_map = {float(t0): float(t0) for t0 in emls.bary_t0s}
+    statistic, template, moving = emls.scrambled_statistic(phase_map, identity)
+    assert moving == pytest.approx(emls.moving_result['snr'], rel=1e-9)
+    assert template == pytest.approx(emls.max_snr, rel=1e-9)
+    assert statistic == pytest.approx(emls.detection_statistic, rel=1e-9)
+
+
+def test_a_coherent_moon_passes_the_moving_scrambled_nulls(moving_scrambled):
+    emls = moving_scrambled
+    assert max(part[2] for part in emls.scramble_parts) < emls.moving_result['snr']
+    assert emls.scramble_passed is not False

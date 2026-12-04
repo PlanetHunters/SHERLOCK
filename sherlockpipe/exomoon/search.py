@@ -487,7 +487,9 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.scramble_runs = int(scramble_runs)
         self.scramble_trigger_fap = None if scramble_trigger_fap is None else float(scramble_trigger_fap)
         self.moon_phase_map = None
+        self.moving_prep = None
         self.scramble_snrs = None
+        self.scramble_parts = None
         self.scramble_stopped_early = None
         self.scramble_fap = None
         self.scramble_fap_empirical = None
@@ -1275,8 +1277,10 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.moving_result = None
         if self.moving_moon:
             # On the detrended curve before the planet subtraction, with the fitted planet (see `MovingMoonSearch`).
-            self.moving_result = self.moving_scan(self.moving_prepare(before_planet_fit.time, before_planet_fit.flux,
-                                                                      before_planet_fit.flux_err))
+            # Kept for the scrambled-phase nulls, which rerun this search with the moon phases permuted.
+            self.moving_prep = self.moving_prepare(before_planet_fit.time, before_planet_fit.flux,
+                                                   before_planet_fit.flux_err)
+            self.moving_result = self.moving_scan(self.moving_prep)
         if self.planet_shape_check_inputs is not None:
             self.planet_shape_check = self.check_planet_shape(*self.planet_shape_check_inputs,
                                                               noise_factor=self.red_noise_factor)
@@ -1569,10 +1573,13 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             if self.null_fit_rejected:
                 logging.warning("An Anderson-Darling test rejects the Gumbel fit to the %d null SNRs at 5 %%, so "
                                 "the extrapolated false-alarm probability is less reliable", len(self.null_snrs))
-        if self.scramble_runs > 0 and np.isfinite(self.max_snr) and (
+        if self.scramble_runs > 0 and np.isfinite(self.detection_statistic) and (
                 self.scramble_trigger_fap is None or (self.fap is not None and self.fap < self.scramble_trigger_fap)):
-            self.scramble_snrs = self.run_scrambled_nulls(self.max_snr)
-            self.assess_scrambled_false_alarm(self.max_snr)
+            # The same statistic the pseudo-epoch nulls calibrate: with moving_moon the larger of the template and
+            # moving-moon SNR, both rerun on each scrambled curve (scramble_parts keeps the two).
+            self.scramble_snrs = self.run_scrambled_nulls(self.detection_statistic)
+            self.assess_scrambled_false_alarm(self.detection_statistic)
+            self.moving_prep = None
             if self.scramble_fap is not None:
                 logging.log(logging.INFO if self.scramble_passed else logging.WARNING,
                             "Scrambled-phase nulls: false-alarm probability %.2g (%d%% bootstrap upper value %.2g; "
