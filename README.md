@@ -81,6 +81,9 @@ Active: <i>[F.J. Pozuelos](https://github.com/franpoz),
 Please visit [https://sherlock-ph.readthedocs.io](https://sherlock-ph.readthedocs.io) to get a complete set of explanations and tutorials to get started with <b>SHERLOCK</b>.
 
 ## Launch
+Using an AI coding agent (Claude Code, Codex, OpenCode...) with SHERLOCK? Copy [docs/AGENTS_USER.md](docs/AGENTS_USER.md)
+as `AGENTS.md` into your working directory so the agent knows how to install, run and read the results.
+
 You can run SHERLOCK PIPEline as a standalone package by using:
 
 ```python3 -m sherlockpipe --properties my_properties.yaml```
