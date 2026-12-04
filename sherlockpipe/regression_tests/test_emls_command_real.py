@@ -146,10 +146,30 @@ def runs(tmp_path_factory):
     return results
 
 
-def test_the_injected_moon_period_is_found(runs):
-    found = runs['moon']['best_period']
+# With one look per planet orbit the data cannot tell a moon period from its sampling aliases
+# (1/P' = 1/P + k/P_p) and its mirror aliases (1/P' = k/P_p - 1/P): they differ only through the orbit size and the timing
+# offsets (alias_family of ExoMoonLeastSquares, 353d4ba). The search now also covers retrograde moons, so its best SNR can
+# sit on an alias. The injected moon must therefore be the selected period or an alias that is as likely as the selected one.
+ALIAS_TOLERANCE = 0.01
+ALIAS_SNR_FRACTION = 0.02
 
-    assert abs(found - moon_period()) / moon_period() < 0.01, f"found {found:.4f} d, injected {moon_period():.4f} d"
+
+def injected_alias(result):
+    """The entry of the alias family at the injected moon period, or None."""
+    candidates = [entry for entry in result['alias_family']
+                  if abs(entry['period'] - moon_period()) / moon_period() < ALIAS_TOLERANCE]
+    return min(candidates, key=lambda entry: abs(entry['period'] - moon_period())) if candidates else None
+
+
+def test_the_injected_moon_period_is_found(runs):
+    result = runs['moon']
+    entry = injected_alias(result)
+
+    assert entry is not None, (f"injected {moon_period():.4f} d is not the selected period {result['best_period']:.4f} d "
+                               f"nor one of its aliases")
+    assert entry['snr_below_best'] < ALIAS_SNR_FRACTION * result['max_snr'], (
+        f"injected {moon_period():.4f} d is the alias k={entry['k']} (mirror={entry['mirror']}) of "
+        f"{result['best_period']:.4f} d but its SNR is {entry['snr_below_best']:.2f} below the best one")
 
 
 def test_the_moon_stands_out_and_the_control_stays_quiet(runs):
@@ -168,11 +188,18 @@ def test_most_epochs_survive_the_planet_subtraction(runs, name):
 
 
 def test_the_moon_phase_is_found(runs):
-    """The recovered alpha must match the injected Pandora phase, which checks the timing model."""
-    injected_alpha = (2 * np.pi * (EPOCH / moon_period() - TAU_MOON) - np.pi) % (2 * np.pi)
-    error = abs((runs['moon']['best_alpha'] - injected_alpha + np.pi) % (2 * np.pi) - np.pi)
+    """The recovered alpha must match the injected Pandora phase, which checks the timing model.
 
-    assert error < 0.3, f"found alpha {runs['moon']['best_alpha']:.3f}, injected {injected_alpha:.3f}"
+    A sampling alias keeps the phase; a mirror alias negates it (the positions are the same), see alias_family.
+    """
+    injected_alpha = (2 * np.pi * (EPOCH / moon_period() - TAU_MOON) - np.pi) % (2 * np.pi)
+    entry = injected_alias(runs['moon'])
+    assert entry is not None
+    expected_alpha = -injected_alpha if entry['mirror'] else injected_alpha
+    error = abs((runs['moon']['best_alpha'] - expected_alpha + np.pi) % (2 * np.pi) - np.pi)
+
+    assert error < 0.3, (f"found alpha {runs['moon']['best_alpha']:.3f}, expected {expected_alpha % (2 * np.pi):.3f} "
+                         f"(injected {injected_alpha:.3f}, mirror alias: {entry['mirror']})")
 
 
 def test_the_moon_radius_is_of_the_right_size(runs):
