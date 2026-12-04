@@ -151,3 +151,24 @@ def test_a_coherent_moon_passes_the_moving_scrambled_nulls(moving_scrambled):
     emls = moving_scrambled
     assert max(part[2] for part in emls.scramble_parts) < emls.moving_result['snr']
     assert emls.scramble_passed is not False
+
+
+class _Verdict(exomoon.nulls.NullDistribution):
+    null_seed = 0
+    fap_threshold = 0.01
+
+    def __init__(self, snrs, clear=False, early=False):
+        self.scramble_snrs, self.scramble_stopped_clear, self.scramble_stopped_early = list(snrs), clear, early
+
+
+@pytest.mark.parametrize('snrs, observed, clear, expected', [
+    (np.linspace(40, 49, 100), 50.0, False, True),    # above all 100, close behind: the rank passes (Gumbel would not)
+    (np.r_[np.linspace(40, 49, 99), 51.0], 50.0, False, False),  # one scrambled search reaches it
+    (np.linspace(40, 49, 20), 50.0, False, None),     # above all 20, but 1/21 cannot reach 0.01
+    (np.linspace(40, 49, 20), 50.0, True, True),      # stopped because the signal is clear
+    (np.r_[np.linspace(40, 49, 19), 55.0], 50.0, False, False),
+])
+def test_the_scrambled_verdict_is_the_empirical_rank(snrs, observed, clear, expected):
+    verdict = _Verdict(snrs, clear=clear)
+    verdict.assess_scrambled_false_alarm(observed)
+    assert verdict.scramble_passed is expected

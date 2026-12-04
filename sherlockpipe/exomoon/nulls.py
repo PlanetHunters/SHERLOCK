@@ -623,8 +623,16 @@ class NullDistribution:
     def assess_scrambled_false_alarm(self, snr):
         """Set scramble_fap, scramble_fap_empirical, scramble_fap_upper and scramble_passed for an SNR.
 
-        scramble_passed is scramble_fap_upper < fap_threshold, the test `detected` applies to the
-        pseudo-epoch nulls; all stay None without enough scrambled nulls.
+        scramble_passed is the empirical rank: True when the scrambled searches leave
+        scramble_fap_empirical = (k + 1) / (n + 1) below fap_threshold (with 100 runs and 0.01, the real
+        SNR above every scrambled one), or when they stopped because the signal is clear; False when a
+        scrambled search reaches the real SNR otherwise; None when none does but too few runs completed
+        for the rank to reach the threshold. Not the Gumbel upper value: with
+        few epochs a scrambled orbit still catches most of a real moon (PLATO, 8 transits: scrambled
+        median 0.8 of the real SNR, every one below it), and the bootstrap upper value of that narrow
+        tail stays at 0.02-0.07, failing real moons the rank separates (2026-12-04: 41 of 44 real moons
+        pass against 30, with the same small-moon false alarms rejected). All stay None without
+        scrambled nulls.
         """
         self.scramble_fap, self.scramble_fap_empirical = self.false_alarm(snr, self.scramble_snrs or [])
         if self.scramble_fap is None:
@@ -632,4 +640,11 @@ class NullDistribution:
             return
         upper, _ = self.false_alarm_upper(snr, self.scramble_snrs)
         self.scramble_fap_upper = self.scramble_fap if upper is None else upper
-        self.scramble_passed = bool(self.scramble_fap_upper < self.fap_threshold)
+        if self.scramble_stopped_clear:
+            self.scramble_passed = True
+        elif self.scramble_fap_empirical < self.fap_threshold:
+            self.scramble_passed = True
+        elif not np.any(np.asarray(self.scramble_snrs) >= snr):
+            self.scramble_passed = None  # none reached the real SNR, but too few runs for the rank to decide
+        else:
+            self.scramble_passed = False

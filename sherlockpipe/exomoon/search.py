@@ -1583,10 +1583,10 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             if self.scramble_fap is not None:
                 logging.log(logging.INFO if self.scramble_passed else logging.WARNING,
                             "Scrambled-phase nulls: false-alarm probability %.2g (%d%% bootstrap upper value %.2g; "
-                            "empirical %.2g over %d runs) -> %s. They keep the real planet residuals, so a signal "
+                            "empirical %.2g over %d runs; the verdict is the empirical rank) -> %s. They keep the real planet residuals, so a signal "
                             "they reproduce does not need a moon%s", self.scramble_fap, FAP_UPPER_PERCENTILE,
                             self.scramble_fap_upper, self.scramble_fap_empirical, len(self.scramble_snrs),
-                            "passes" if self.scramble_passed else "fails",
+                            {True: "passes", False: "fails"}.get(self.scramble_passed, "undecided (too few runs)"),
                             "" if self.period_constrained is not False else "; the period is not constrained "
                             "(audit item G17), where even a real moon tends to fail")
         elif self.scramble_runs > 0:
