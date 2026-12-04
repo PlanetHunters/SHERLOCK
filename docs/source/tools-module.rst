@@ -71,4 +71,3 @@ API Reference
    sherlockpipe.tidal
    sherlockpipe.ttvs
    sherlockpipe.haunter
-   sherlockpipe.service

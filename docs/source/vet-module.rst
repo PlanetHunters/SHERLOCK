@@ -82,7 +82,7 @@ The statistical validation with TRICERATOPS is part of this command; there is no
 WATSON-NET neural network of ``exoml`` is part of the vetting too.
 
 API Reference
-------------
+-------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -92,7 +92,7 @@ API Reference
    sherlockpipe.vet
 
 Integration with External Packages
----------------------------------
+----------------------------------
 
 The vet module uses several external tools and libraries:
 

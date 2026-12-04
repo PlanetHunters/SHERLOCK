@@ -74,7 +74,7 @@ Crossing orbits are only a hint: a resonance can keep two planets apart in a con
 those scenarios are simulated and counted like the others. A failure writing the report never breaks the run.
 
 API Reference
-------------
+-------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -84,6 +84,6 @@ API Reference
    sherlockpipe.stability
 
 Integration with External Packages
----------------------------------
+----------------------------------
 
 The stability module integrates with specialized N-body simulation packages to perform stability analysis, providing a user-friendly interface to configure and run these simulations within the SHERLOCK environment.

@@ -95,7 +95,7 @@ directory of the candidate. The report has, in this order:
 - **Appendix:** the observatories with what limits them and every observation window, by date.
 
 API Reference
-------------
+-------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -106,7 +106,7 @@ API Reference
    sherlockpipe.plan
 
 Integration with External Packages
----------------------------------
+----------------------------------
 
 The plan module integrates with astronomical packages for:
 

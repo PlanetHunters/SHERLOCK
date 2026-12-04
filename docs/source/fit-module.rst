@@ -87,7 +87,7 @@ allesfitter (``results/ns_corner.pdf``, ``ns_trace.pdf``, ``ns_fit_*.pdf``, the 
 folders and the logs) are kept as they are. A failure writing the report never breaks the fit.
 
 API Reference
-------------
+-------------
 
 .. autosummary::
    :toctree: _autosummary
@@ -98,7 +98,7 @@ API Reference
    sherlockpipe.bayesian_fit
 
 Integration with External Packages
----------------------------------
+----------------------------------
 
 The fit module uses ``allesfitter`` as its main backend for parameter estimation. This integration allows SHERLOCK to leverage:
 
