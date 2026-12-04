@@ -48,7 +48,8 @@ and ``--model_dir`` complete it. It downloads its models the first time it runs.
 .. note::
 
    This script needs the models of the Haunter version that its release of ``exoml`` expects. Since ``exoml`` 1.5.0, whose Haunter
-   was rebuilt, the models that the script downloads do not load, and it stays unusable until new models are published.
+   was rebuilt (other inputs and outputs and another architecture), the models that the script downloads fail to load, and it stays
+   unusable until new models are published.
 
 SHERLOCK as a service
 ---------------------

@@ -351,7 +351,8 @@ verify the tag and PyPI). What matters here:
   mention it. It downloads the 10-fold models of the old Haunter (`HAUNTER_MODEL_ZIP_URL`, 6 raw inputs) and runs them with
   `exoml`'s `Haunter.predict_cv`. `exoml` 1.5.0 replaced that implementation (7 inputs, log10 outputs, residual network), whose
   `predict_cv` needs fold directories with `train_dataset.csv`, `validation_dataset.csv` and a `model.keras` trained with it, so
-  the old models do not load. This was deduced from the code, not run against the 820 MB zip, and no test covers it. It stays
+  the old models do not load. Checked on 2026-12-05 with the real zip: `predict_cv` of `exoml` 1.5.0 on fold 0 fails with `KeyError: 'input_log10_mass_Mearth'` (the
+  old `train_dataset.csv` has no log10 columns and its model is a `model.h5`). No test covers it. It stays
   broken until 10-fold models of the new Haunter are trained and hosted and `HAUNTER_MODEL_ZIP_URL` and `HAUNTER_MODEL_VERSION`
   are updated.
 
