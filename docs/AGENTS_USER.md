@@ -212,6 +212,7 @@ Sherlock([SherlockTarget(object_info=info, detrends_number=2, max_runs=1)]).run(
 | "User selected a wrong candidate number" | `N` is the row of `candidates.csv`, starting at 1. |
 | The search finds nothing | Check the period range, the sectors, and whether a known planet should be masked. Run `--explore` and look at the periodogram before relaxing thresholds. |
 | Many warnings from TensorFlow about CUDA or `cuInit` | Harmless on machines without a GPU. |
+| `python -m sherlockpipe.haunter` fails loading its models | Known: that standalone script (planetary interior prediction, not part of the search pipeline) needs models trained with the new Haunter of `exoml` 1.5.0, which are not published yet. Do not try to fix it by downgrading `exoml`. |
 | Results look stale after a SHERLOCK upgrade | Run `python -m sherlockpipe.update --force`, and re-run, since the results of different versions are not always comparable. |
 
 The `--explore` help text printed by `--help` ("Whether to run using mcmc or ns") is a typo of the program: the flag
