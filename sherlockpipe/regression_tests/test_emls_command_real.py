@@ -40,6 +40,8 @@ from astropy import constants as ac
 
 from sherlockpipe.exomoon import ExoMoonLeastSquares, M_earth_to_M_sun, R_earth_to_R_sun
 
+pytestmark = pytest.mark.regression
+
 DATA = os.path.join(os.path.dirname(__file__), 'emls_data', 'kepler706_pdcsap_windows.csv.gz')
 PERIOD = 41.408316686
 EPOCH = 2455028.78745 - 2454833

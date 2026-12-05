@@ -202,7 +202,9 @@ foldedleastsquares ──► lcbuilder ──► exoml ──► dearwatson ─�
 
 ### Testing
 
-The tests are split in tiers with markers (declared in `pytest.ini`, applied by `conftest.py`):
+`docs/TESTING.md` explains the types of test (unit, integration, e2e, smoke, regression, perf), what runs at each stage of the life of
+a change (pull request, merge, night, release, after the release) and what a new test must declare. The tiers, with markers (declared in
+`pytest.ini`, applied by `conftest.py`):
 
 | Tier | Selects | What is in it |
 |------|---------|---------------|

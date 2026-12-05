@@ -1,0 +1,26 @@
+name: SHERLOCK nightly
+
+# What the pull request gate leaves out because it depends on the world: the tests that need MAST, ExoFOP or Vizier, and the
+# timing of the search. A failure here is information (a service changed, a dependency moved), not a blocked merge.
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install the system tools that SHERLOCK needs
+        run: sudo apt-get update && sudo apt-get install -y gcc gfortran poppler-utils
+      - name: Install tox
+        run: python -m pip install tox
+      - name: Run the network and timing tests
+        run: tox -vv -e py311-nightly

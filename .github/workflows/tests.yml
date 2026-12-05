@@ -37,3 +37,18 @@ jobs:
         run: python -m pip install tox
       - name: Run test suite
         run: tox -vv -e "${{ matrix.toxenv }}"
+
+  package:
+    name: the built package installs and runs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install the system tools that SHERLOCK needs
+        run: sudo apt-get update && sudo apt-get install -y gcc gfortran poppler-utils
+      - name: Build, install in a clean environment and check
+        run: tools/verify_package.sh python
