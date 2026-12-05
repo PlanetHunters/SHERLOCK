@@ -60,6 +60,10 @@ needs ``--input_dir`` (the drop-in directory), ``--working_dir``, ``--output_dir
 ``--pa``, the application password used to send an email notification when a task ends. It checks the directory every minute
 and removes the old outputs daily.
 
+.. note::
+
+   ``apscheduler`` is not installed with SHERLOCK, and this command needs it: ``python3 -m pip install apscheduler``.
+
 API Reference
 -------------
 
