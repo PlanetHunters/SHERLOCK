@@ -70,3 +70,25 @@ def pytest_runtest_makereport(item, call):
         report.outcome = "skipped"
         report.longrepr = (str(item.fspath), item.location[1] or 0,
                            f"Skipped: online service error ({type(call.excinfo.value).__name__}): {call.excinfo.value}")
+
+
+OI_COLUMNS = ["Object Id", "OI", "Epoch (BJD)", "Period (days)", "Duration (hours)", "Depth (ppm)"]
+
+
+@pytest.fixture(autouse=True)
+def _tests_that_are_not_network_do_not_download_the_objects_of_interest(request, monkeypatch):
+    """Building a Sherlock object loads the TOIs, KOIs and EPICs, which are downloaded into ~/.sherlockpipe when they are not there.
+    A machine that has run SHERLOCK has them and the tests never noticed; a clean one (the CI) has not, and the pull request gate
+    forbids the network. A test that needs the real tables is marked network and gets them."""
+    if request.node.get_closest_marker("network") is not None:
+        yield
+        return
+    import pandas as pd
+    from sherlockpipe.search.sherlock import Sherlock
+
+    def load_without_download(self, refresh_ois, refresh_force, refresh_clean):
+        self.ois = pd.DataFrame(columns=OI_COLUMNS)
+        return self
+
+    monkeypatch.setattr(Sherlock, "load_ois", load_without_download)
+    yield
