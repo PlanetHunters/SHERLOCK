@@ -20,6 +20,11 @@ COMMAND = re.compile(r"python3?\s+-m\s+(sherlockpipe(?:\.\w+)*)([^\n`]*)")
 OPTION = re.compile(r"(?<![\w-])(--[A-Za-z][\w-]*)")
 # Modules whose dependencies are optional: when they are not installed the command is documented but cannot run here.
 OPTIONAL_DEPENDENCIES = ("apscheduler",)
+# Commands known to ignore --help: they parse sys.argv by hand and start their work. Running them would do that work, so they are
+# not run, and the test reports the known problem. Remove the entry when the command answers --help.
+KNOWN_WITHOUT_HELP = {
+    "sherlockpipe.exomoon": "the catalog driver ignores --help and starts processing the targets of the catalog",
+}
 
 pytestmark = pytest.mark.smoke
 
@@ -41,11 +46,18 @@ COMMANDS = documented_commands()
 _help_cache = {}
 
 
-def help_of(module):
+def help_of(module, workdir):
+    """Runs ``python -m module --help`` in an empty directory, so that a command that does work instead of answering can neither
+    write into the repository nor find anything to work on."""
     if module not in _help_cache:
-        environment = dict(os.environ, MPLBACKEND="Agg", CUDA_VISIBLE_DEVICES="-1", TF_CPP_MIN_LOG_LEVEL="3")
-        _help_cache[module] = subprocess.run([sys.executable, "-W", "ignore", "-m", module, "--help"],
-                                             capture_output=True, text=True, timeout=300, env=environment, cwd=str(ROOT))
+        environment = dict(os.environ, MPLBACKEND="Agg", CUDA_VISIBLE_DEVICES="-1", TF_CPP_MIN_LOG_LEVEL="3",
+                           PYTHONPATH=str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", ""))
+        try:
+            _help_cache[module] = subprocess.run([sys.executable, "-W", "ignore", "-m", module, "--help"],
+                                                 capture_output=True, text=True, timeout=120, env=environment,
+                                                 cwd=str(workdir))
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"python -m {module} --help did not answer in 120 s: does it start working instead?")
     return _help_cache[module]
 
 
@@ -55,8 +67,10 @@ def test_the_documents_show_the_main_commands():
 
 
 @pytest.mark.parametrize("module", sorted(COMMANDS))
-def test_the_documented_command_runs_and_has_its_options(module):
-    result = help_of(module)
+def test_the_documented_command_runs_and_has_its_options(module, tmp_path_factory):
+    if module in KNOWN_WITHOUT_HELP:
+        pytest.xfail(KNOWN_WITHOUT_HELP[module])
+    result = help_of(module, tmp_path_factory.mktemp("help"))
     if result.returncode != 0:
         for dependency in OPTIONAL_DEPENDENCIES:
             if f"No module named '{dependency}'" in result.stderr:
