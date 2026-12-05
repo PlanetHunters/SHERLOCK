@@ -47,6 +47,31 @@ Two rules make the stages worth something:
 2. **A skip is not a pass.** The release report lists what was skipped and why (`-ra` is on). A release made with the network
    tests skipped because an online service was down says so, and the owner decides.
 
+## Tests that need the network, and GitHub Actions
+
+MAST, ExoFOP and Vizier are shared services; the machines of GitHub Actions are shared too, and their addresses are sometimes
+slowed or refused by those services. A pull request must not depend on any of it. What is done about it:
+
+1. **The pull request gate cannot reach the network.** `py311-gha` deselects `network` and `slow`, and runs with
+   `--disable-socket --allow-unix-socket` (pytest-socket): a test that has no `network` marker and touches a socket fails at once with
+   `SocketBlockedError` instead of hanging in the runner. The only network that the pull request job uses is the package index
+   (`pip`) and `apt`. The tests that were hiding a download show up the first time the gate runs.
+2. **Network tests run in the night and in the release, and only inform.** The night is `py311-nightly` in its own workflow, which
+   blocks no merge; a release is run on the machine of the maintainer, whose address MAST does not throttle.
+3. **A service error is a skip, not a failure.** A test marked `network` that fails with an error of the network or of the service
+   (connection refused, timeout, 429, 5xx, `RemoteServiceError`, a `SearchError` of lightkurve) is reported as skipped with the error
+   (`service_errors.py`, applied in `conftest.py`). An assertion or any other error of the code still fails. If the service cannot be
+   reached at all, the test is skipped before it starts.
+4. **The night retries.** `--reruns 2 --reruns-delay 60` runs a failed test again after a minute, to ride out a short outage
+   or a throttling window. The test waits `SHERLOCK_TEST_NETWORK_DELAY` seconds (2) before it starts, and the night sets 5.
+5. **The night keeps its downloads** (`~/.lightkurve-cache`, `~/.sherlockpipe`) between runs with the cache of Actions, so that it
+   asks the services for much less.
+6. **The skips are read.** `-ra` lists them with their reasons. A release in which the network tests were skipped because a service was
+   down says so in its report, and the owner decides whether to publish; it is not a green light.
+
+The next step, so that the pull request can also run the entrypoints, is to give the E2E tests stored data (a light curve and the
+stored results of a target) instead of a download: then they leave `network` and enter the gate.
+
 ## What the tests may and may not do
 
 - Work in a temporary directory and with their own cache (`tmp_path`, `Sherlock(cache_dir=...)`): never write into the

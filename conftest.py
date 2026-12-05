@@ -17,6 +17,8 @@ import time
 
 import pytest
 
+from sherlockpipe.tests.service_errors import is_service_error
+
 NETWORK_HOSTS = (("mast.stsci.edu", 443), ("exofop.ipac.caltech.edu", 443))
 _reachability = {}
 
@@ -56,3 +58,15 @@ def _network_tests_are_polite_and_skip_when_offline(request):
     if delay > 0:
         time.sleep(delay)
     yield
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """A test marked network that fails with an error of the network or of the service is a skip, not a failure."""
+    outcome = yield
+    report = outcome.get_result()
+    if call.when == "call" and report.failed and call.excinfo is not None \
+            and item.get_closest_marker("network") is not None and is_service_error(call.excinfo.value):
+        report.outcome = "skipped"
+        report.longrepr = (str(item.fspath), item.location[1] or 0,
+                           f"Skipped: online service error ({type(call.excinfo.value).__name__}): {call.excinfo.value}")
