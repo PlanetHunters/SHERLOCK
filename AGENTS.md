@@ -200,36 +200,53 @@ foldedleastsquares ──► lcbuilder ──► exoml ──► dearwatson ─�
 
 ## Build & Test
 
-### Run Tests (tox — recommended)
+### Testing
+
+The tests are split in tiers with markers (declared in `pytest.ini`, applied by `conftest.py`):
+
+| Tier | Selects | What is in it |
+|------|---------|---------------|
+| fast (default) | `-m "not network and not slow"` | Everything that runs offline in seconds: unit tests of the modules, the reports, EMLS with synthetic data, and `test_docs_commands.py`, which runs `--help` of every command that README, AGENTS.md and the docs show and checks the options they mention. |
+| network | `-m network` | Needs MAST, ExoFOP or Vizier. **Skipped, not failed, when the service cannot be reached**, so an outage never blocks a release (an outage is not a pass: check the skips). They wait `SHERLOCK_TEST_NETWORK_DELAY` seconds (2) between them. |
+| slow | `-m slow` | Takes minutes: a full SHERLOCK run on a real target. |
+| regression | `sherlockpipe/regression_tests` | End-to-end checks of the commands on real data (EMLS on a Kepler light curve, the entrypoints). |
 
 ```bash
-tox
+tox -e py311-gha     # the fast tier, what the CI runs on every pull request
+tox -e py311-local   # network, slow and regression: what release.sh adds
+tox                  # both; release.sh runs this
+pytest -n 4 --dist loadfile sherlockpipe/tests -m "not network and not slow"   # the same without tox
 ```
 
-Runs two environments:
-- `py311-gha`: `pytest --forked -n 1 -v -x sherlockpipe/tests/`
-- `py311-local`: `pytest --forked -n 1 -v -x sherlockpipe/regression_tests/`
+How the suite is run and why:
+
+- **In parallel, one file per worker** (`-n 4 --dist loadfile`, `SHERLOCK_TEST_WORKERS` changes the 4). `loadfile` keeps the
+  module-scoped fixtures of a file in one process, so the expensive ones are computed once. `--forked` is not used any more: it
+  recomputed every module fixture in every test (the EMLS regression module took 7 times longer) and `pytest-forked` does not work
+  with pytest 9.2 (every forked test, even an empty one, exits with status 3). Each library runs with one thread
+  (`OMP_NUM_THREADS=1`...), the parallelism is the workers.
+- **No `-x`.** The run reports every failing test. With `-x` each release attempt of one hour showed one broken test, and five
+  attempts were needed in December 2026 to find three tests that nobody had run since the code changed.
+- **Quiet output.** No `-s` and no `--log-cli-level=DEBUG` (that printed the DEBUG log of TensorFlow, astropy and HTTP of every
+  test); the log is captured and shown for a failing test. `--durations=25` lists the slowest tests on every run: watch it.
+- **Isolated.** A test that touches the working directory or the caches of the user does it in a temporary directory
+  (`TestsSherlock.setUp` shows how, and the OI manager takes a `cache_dir`). A test must never delete files of the home of
+  the user, and must not need to run alone.
+- **The CI runs tests.** `.github/workflows/tests.yml` installs `gcc`, `gfortran` and `poppler-utils`, and runs `py311-gha` with a
+  plain virtualenv. Before, `tox-conda` could not find conda there and the job passed after 43 seconds without running a test.
 
 Notes that cost time before:
 
-- `tox.ini` pins `pytest==9.1.1`. `pytest-forked` 1.7.5 does not work with pytest 9.2: every test run with `--forked`,
-  even an empty one, exits with status 3. If tox suddenly fails everything, check the pytest version first.
+- `tox.ini` pins `pytest==9.1.1`.
 - Poppler must be in the `PATH` (see Prerequisites) or `release.sh` aborts before running the tests.
-- Some tests and data need online services (MAST, ExoFOP, the Vizier catalogues of CDS). Vizier was down in December 2026
-  (`/viz-bin/votable` answered 404): `lcbuilder` could not resolve KIC and EPIC stars and the tests that need it skip
-  when Vizier returns nothing. A skip for that reason is not a pass of the Kepler and K2 paths.
+- Vizier was down in December 2026 (`/viz-bin/votable` answered 404): `lcbuilder` could not resolve KIC and EPIC stars and the
+  tests that need it skip when Vizier returns nothing. A skip for that reason is not a pass of the Kepler and K2 paths.
 - Run `python -m pip cache purge` before a test cycle that must see a package published minutes ago: pip keeps a stale
   copy of the index page and reports that the new version does not exist.
-
-### Run Tests (pytest directly)
-
-```bash
-# Unit tests
-pytest --forked -n 1 -v -x sherlockpipe/tests/
-
-# Regression tests
-pytest --forked -n 1 -v -x sherlockpipe/regression_tests/
-```
+- A test that expects the output of another package (the files that WATSON writes, a period of EMLS) goes stale when that package
+  changes and nobody sees it until a release. Two did in December 2026: the vetting test asked for the summary pdf that
+  `dearwatson` 2.1 no longer writes, and the EMLS test for a period that is now an alias of the selected one. Keep such checks to
+  what the command promises.
 
 ## TOI / KOI Target Resolution
 

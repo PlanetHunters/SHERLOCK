@@ -1,0 +1,53 @@
+"""Test configuration shared by sherlockpipe/tests and sherlockpipe/regression_tests.
+
+Tiers (select them with -m):
+
+* ``pytest``                              the fast offline tier, what the CI runs on every pull request.
+* ``pytest -m "network and not slow"``    the online checks.
+* ``pytest sherlockpipe/regression_tests`` the end-to-end checks of the commands on real data.
+* ``pytest -m "not regression"``          everything but the regression checks.
+
+Tests that need an online service carry ``@pytest.mark.network``. They are skipped, not failed, when the service cannot
+be reached, so that an outage of MAST or Vizier does not block a release. Their delay between requests, to be kind with
+the services, is ``SHERLOCK_TEST_NETWORK_DELAY`` seconds (2 by default).
+"""
+import os
+import socket
+import time
+
+import pytest
+
+NETWORK_HOSTS = (("mast.stsci.edu", 443), ("exofop.ipac.caltech.edu", 443))
+_reachability = {}
+
+
+def _reachable(host, port):
+    key = (host, port)
+    if key not in _reachability:
+        try:
+            with socket.create_connection(key, timeout=5):
+                _reachability[key] = True
+        except OSError:
+            _reachability[key] = False
+    return _reachability[key]
+
+
+def pytest_collection_modifyitems(config, items):
+    for item in items:
+        if os.sep + "regression_tests" + os.sep in str(item.fspath):
+            item.add_marker(pytest.mark.regression)
+            item.add_marker(pytest.mark.slow)
+
+
+@pytest.fixture(autouse=True)
+def _network_tests_are_polite_and_skip_when_offline(request):
+    if request.node.get_closest_marker("network") is None:
+        yield
+        return
+    unreachable = [host for host, port in NETWORK_HOSTS if not _reachable(host, port)]
+    if unreachable:
+        pytest.skip("online service not reachable: " + ", ".join(unreachable))
+    delay = float(os.environ.get("SHERLOCK_TEST_NETWORK_DELAY", "2"))
+    if delay > 0:
+        time.sleep(delay)
+    yield

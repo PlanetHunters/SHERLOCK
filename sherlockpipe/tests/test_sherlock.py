@@ -1,7 +1,9 @@
 import os
 import shutil
-import time
+import tempfile
 import unittest
+
+import pytest
 
 import lcbuilder.constants
 from lcbuilder.star.starinfo import StarInfo
@@ -20,9 +22,15 @@ from sherlockpipe.search.sherlock_target import SherlockTarget
 class TestsSherlock(unittest.TestCase):
 
     def setUp(self):
+        """Every test works in its own directory, so that it neither writes into the repository, nor deletes the caches of
+        the user, nor collides with another test running in parallel."""
         super().setUp()
-        print(f"\n[pytest] Sleeping 10s")
-        time.sleep(10)
+        self.workdir = tempfile.mkdtemp(prefix="sherlock-test-")
+        self.cache_dir = self.workdir + "/"
+        previous_dir = os.getcwd()
+        self.addCleanup(shutil.rmtree, self.workdir, True)
+        self.addCleanup(os.chdir, previous_dir)
+        os.chdir(self.workdir)
 
     def test_setup_files(self):
         sherlock = Sherlock(None)
@@ -83,16 +91,18 @@ class TestsSherlock(unittest.TestCase):
         self.assertTrue(isinstance(sherlock.sherlock_targets[0].signal_score_selectors["quorum-snr"],
                                    QuorumSnrBorderCorrectedSignalSelector))
 
+    @pytest.mark.network
     def test_apdate_tois(self):
-        sherlock = Sherlock(None)
+        sherlock = Sherlock(None, cache_dir=self.cache_dir)
         sherlock.ois_manager.update_tic_csvs()
         try:
             self.assertTrue(os.path.isfile(sherlock.ois_manager.tois_csv))
         finally:
             os.remove(sherlock.ois_manager.tois_csv)
 
+    @pytest.mark.network
     def test_apdate_kois(self):
-        sherlock = Sherlock(None)
+        sherlock = Sherlock(None, cache_dir=self.cache_dir)
         sherlock.ois_manager.update_kic_csvs()
         try:
             self.assertTrue(os.path.isfile(sherlock.ois_manager.kic_star_csv))
@@ -103,16 +113,18 @@ class TestsSherlock(unittest.TestCase):
         finally:
             os.remove(sherlock.ois_manager.kois_csv)
 
+    @pytest.mark.network
     def test_apdate_epicois(self):
-        sherlock = Sherlock(None)
+        sherlock = Sherlock(None, cache_dir=self.cache_dir)
         sherlock.ois_manager.update_epic_csvs()
         try:
             self.assertTrue(os.path.isfile(sherlock.ois_manager.epic_csv))
         finally:
             os.remove(sherlock.ois_manager.epic_csv)
 
+    @pytest.mark.network
     def test_ois_loaded(self):
-        sherlock = Sherlock(None)
+        sherlock = Sherlock(None, cache_dir=self.cache_dir)
         sherlock.load_ois(True, False, False)
         sherlock.filter_hj_ois()
         try:
@@ -135,6 +147,8 @@ class TestsSherlock(unittest.TestCase):
         object_dir = "TIC181084752_[9]"
         self.assertFalse(os.path.exists(object_dir))
 
+    @pytest.mark.network
+    @pytest.mark.slow
     def test_run(self):
         run_dir = "TIC181804752_[9]"
         try:
@@ -147,6 +161,8 @@ class TestsSherlock(unittest.TestCase):
         finally:
             self.__clean(run_dir)
 
+    @pytest.mark.network
+    @pytest.mark.slow
     def test_run_with_rms_mask(self):
         run_dir = "TIC181804752_[9]"
         try:
@@ -158,6 +174,8 @@ class TestsSherlock(unittest.TestCase):
         finally:
             self.__clean(run_dir)
 
+    @pytest.mark.network
+    @pytest.mark.slow
     def test_run_with_explore(self):
         run_dir = None
         try:
@@ -172,6 +190,8 @@ class TestsSherlock(unittest.TestCase):
         finally:
             self.__clean(run_dir)
 
+    @pytest.mark.network
+    @pytest.mark.slow
     def test_run_with_autodetrend(self):
         run_dir = None
         try:
@@ -185,6 +205,8 @@ class TestsSherlock(unittest.TestCase):
         finally:
             self.__clean(run_dir)
 
+    @pytest.mark.network
+    @pytest.mark.slow
     def test_run_epic_ffi(self):
         run_dir = None
         try:
@@ -200,6 +222,8 @@ class TestsSherlock(unittest.TestCase):
         finally:
             self.__clean(run_dir)
 
+    @pytest.mark.network
+    @pytest.mark.slow
     def test_run_with_star_info(self):
         run_dir = None
         try:
@@ -231,6 +255,8 @@ class TestsSherlock(unittest.TestCase):
         finally:
             self.__clean(run_dir)
 
+    @pytest.mark.network
+    @pytest.mark.slow
     def test_run_with_transit_customs(self):
         run_dir = None
         try:
