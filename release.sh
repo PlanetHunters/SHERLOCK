@@ -74,7 +74,7 @@ fi
 "${CONDA_EXE}" create --override-channels -c conda-forge -n sherlockpipe-reqs python=3.11 -y
 RELEASE_PYTHON="${CONDA_BASE}/envs/sherlockpipe-reqs/bin/python"
 "${RELEASE_PYTHON}" -m pip install -U pip setuptools numpy==2.1.1
-if [[ "${run_tests}" == true && -x tools/verify_package.sh ]]; then
+if [[ "${run_tests}" == true && -f tools/verify_package.sh ]]; then
   # the built package, installed in a clean virtual environment, must carry its data and answer its commands
   if ! bash tools/verify_package.sh "${RELEASE_PYTHON}"; then
     echo "The built package failed its check; release aborted." >&2
