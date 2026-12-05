@@ -35,8 +35,9 @@ has to say `integration` (or `e2e`), so that the cost of each stage can be read 
 |---|---|---|---|---|
 | **While developing** | the tests of what you touch, `pytest path -x -n 4` | your machine | seconds | nothing |
 | **Pull request** | `py311-gha`: everything offline and not slow (unit, integration, smoke, and the offline E2E that are quick), plus the build and clean installation of the package | GitHub Actions | 10-15 min | the merge |
+| **Pull request that touches EMLS** | `py311-emls` as well (`workflows/emls.yml`, only when `sherlockpipe/exomoon/**`, `emls.py` or the EMLS tests change): the slow statistical tests of EMLS, which take minutes each | GitHub Actions | 15-20 min | the merge |
 | **Merge to master** | the same, on the merge result | GitHub Actions | 10-15 min | the status of master |
-| **Every night** | `py311-nightly`: the `network` tests and the E2E on real targets, and the timings (`perf`) | GitHub Actions, scheduled | 60 min | nothing, it reports |
+| **Every night** | `py311-nightly`: the `network` tests, the slow statistical tests and the timings (`perf`) | GitHub Actions, scheduled | 60 min | nothing, it reports |
 | **Release** (`release.sh --tests`) | everything: `py311-gha`, `py311-local` (network, slow, E2E, regression, perf), and `tools/verify_package.sh` on the built package | the machine of the release | 1-2 h | the release |
 | **After the release** | `tools/verify_release.sh VERSION`: the published version installed from PyPI in a clean container, its commands and a real `--explore` | any machine with Docker | 10 min | the announcement |
 

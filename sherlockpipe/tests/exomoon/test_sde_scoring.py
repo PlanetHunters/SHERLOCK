@@ -63,6 +63,7 @@ def test_noise_sde_does_not_sit_at_the_single_period_cap(seed, tmp_path):
     assert emls.max_sde < SDE_CAP
 
 
+@pytest.mark.slow
 def test_moon_sde_rises_above_the_noise_runs(tmp_path):
     """The residual SDE is a diagnostic only (audit item H7); a moon should still rank above noise."""
     folders = {name: tmp_path / name for name in ('noise1', 'noise2', 'noise3', 'moon')}
