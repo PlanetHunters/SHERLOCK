@@ -20,7 +20,17 @@ jobs:
           submodules: recursive
       - name: Install the system tools that SHERLOCK needs
         run: sudo apt-get update && sudo apt-get install -y gcc gfortran poppler-utils
+      - name: Keep the downloads between nights
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.lightkurve-cache
+            ~/.sherlockpipe
+          key: sherlock-downloads-${{ github.run_id }}
+          restore-keys: sherlock-downloads-
       - name: Install tox
         run: python -m pip install tox
       - name: Run the network and timing tests
+        env:
+          SHERLOCK_TEST_NETWORK_DELAY: "5"
         run: tox -vv -e py311-nightly

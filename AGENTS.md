@@ -37,6 +37,18 @@ Long-running commands should be delegated to a subagent via `task(subagent_type=
 
 The `master` branch tracks `origin/master`. When committing changes, always verify the target with `git branch -vv` before pushing.
 
+## Read the `docs/` folder first
+
+The `docs/` folder says how the project is meant to be worked on. Before anything beyond a trivial edit, read what applies, and
+update it in the same change when you change what it describes:
+
+| When you... | Read |
+|---|---|
+| write, change, run or fix tests; decide where a check belongs; touch the CI or `release.sh` | `docs/TESTING.md`: the types of test, what runs at each stage of the life of a change (pull request, merge, night, release, after the release), what a test may do |
+| change a system requirement or the installation | `docs/source/installation.rst`, the reference; the README, the user guide and the Dockerfile repeat it |
+| change a command, an option or a result | the page of the module in `docs/source/` (`*-module.rst`, `search-proc.rst`); `test_docs_commands.py` fails when a document shows an option that does not exist |
+| explain SHERLOCK to a person who uses it | `docs/AGENTS_USER.md`, the guide that users copy as their `AGENTS.md` |
+
 ## Before Making Changes
 
 Always understand the user's question or command fully before writing any code. If there is any ambiguity or doubt about what to change, ask clarifying questions. Only make edits when the action is clear and unambiguous. Do not assume intent — confirm it.
