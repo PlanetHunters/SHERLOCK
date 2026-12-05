@@ -1,6 +1,5 @@
 import os
 import shutil
-import time
 import types
 import unittest
 import pkg_resources
@@ -13,10 +12,8 @@ from sherlockpipe.system_stability.run import run_stability
 from sherlockpipe.vetting.run import run_vet
 
 
-@pytest.fixture(autouse=True)
-def delay_between_tests():
-    print("Sleeping for 1 second before next test")
-    time.sleep(10)
+# These entrypoints download their data: the conftest.py of the repository skips them when the services cannot be reached.
+pytestmark = pytest.mark.network
 
 
 class TestsEntrypoints(unittest.TestCase):
