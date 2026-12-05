@@ -4,8 +4,8 @@ Tiers (select them with -m):
 
 * ``pytest``                              the fast offline tier, what the CI runs on every pull request.
 * ``pytest -m "network and not slow"``    the online checks.
-* ``pytest sherlockpipe/regression_tests`` the end-to-end checks of the commands on real data.
-* ``pytest -m "not regression"``          everything but the regression checks.
+* ``pytest sherlockpipe/regression_tests`` the end-to-end checks of the commands.
+* ``pytest -m unit``                       only the unit tests; a test with no type marker is a unit test.
 
 Tests that need an online service carry ``@pytest.mark.network``. They are skipped, not failed, when the service cannot
 be reached, so that an outage of MAST or Vizier does not block a release. Their delay between requests, to be kind with
@@ -32,11 +32,16 @@ def _reachable(host, port):
     return _reachability[key]
 
 
+TYPES = ("integration", "e2e", "smoke", "regression", "perf")
+
+
 def pytest_collection_modifyitems(config, items):
     for item in items:
         if os.sep + "regression_tests" + os.sep in str(item.fspath):
-            item.add_marker(pytest.mark.regression)
+            item.add_marker(pytest.mark.e2e)
             item.add_marker(pytest.mark.slow)
+        if not any(item.get_closest_marker(kind) for kind in TYPES):
+            item.add_marker(pytest.mark.unit)
 
 
 @pytest.fixture(autouse=True)
