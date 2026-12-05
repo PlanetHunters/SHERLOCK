@@ -15,7 +15,7 @@ what it needs and decide *where* it can run. They are independent: an E2E test c
 | `e2e` | A command launched from its entrypoint (`python -m sherlockpipe...`, `run_search`, `run_vet`) and run to the end, checking that the results are consistent. | when the data is stored | minutes | search, fit, vet, plan, stability and EMLS on one reference target. |
 | `smoke` | That what the documents promise exists: every documented command answers `--help` with the documented options, the package imports, the installed package carries its data. | yes | seconds | `test_docs_commands.py`. |
 | `regression` | A result that was validated once and must not change without a decision (golden numbers, with the tolerance that the method has). | yes | minutes | the injected moon is the selected period or an alias as likely. |
-| `perf` | Time and scaling of what dominates a run. | yes | minutes | the TLS search with 1 and 4 processes: the 4 must be clearly faster. |
+| `perf` | Time and scaling of what dominates a run. Runs alone, after the parallel tests: a timing taken next to other workers is noise, and the test skips itself when the machine is busy. | yes | minutes | the TLS search with 1 and 4 processes: the 4 must be clearly faster. |
 
 | Condition (marker) | Meaning |
 |---|---|
