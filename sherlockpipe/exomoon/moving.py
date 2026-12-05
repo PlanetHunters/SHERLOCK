@@ -13,8 +13,9 @@ hypothesis (moon period P, phase alpha) builds two columns:
   amplitude q = M_m / M_p.
 
 Both amplitudes are fitted by weighted least squares together with planet freedoms. With moving_epoch_planet
-(default) each epoch's planet sits at its fitted mid-time (`planet_mid_times`, the planet frame of the template search)
-and has its own depth and mid-time correction, with a shared flux offset and duration correction; the moon offsets
+(default) each epoch's planet sits at its fitted mid-time (bary_t0s + ttvs, in the frame of the unshifted curve)
+and has its own depth correction (and mid-time correction with moving_epoch_t0), with a shared flux offset,
+mid-time and duration correction; the moon offsets
 are measured from that planet. Without it, one depth, mid-time and duration correction for all epochs at the linear
 ephemeris (the first candidate, 2026-12-02: planet timing variations of 36 min were taken as a deep moon on top of the
 planet). Both orbital senses are searched (moving_senses): the projected positions at each epoch are the same for
@@ -195,9 +196,13 @@ class MovingMoonSearch:
         # ephemeris. The moon phase keeps the linear epochs (the moon orbits the planet whatever the planet timing).
         centres = epochs
         if per_epoch:
-            mids = np.asarray(self.planet_mid_times(), dtype=float)
-            if len(mids) == len(epochs) and np.all(np.isfinite(mids)):
-                centres = mids
+            # The fitted mid-times in the frame of the curve given here (before the planet subtraction, which is
+            # where `move_to_barycentre_frame` shifts the epochs): bary_t0s + ttvs. Not `planet_mid_times`, which
+            # removes that shift and so gives the linear ephemeris whenever a timing model is fitted, leaving the
+            # planet timing variations in the residuals (2026-12-05: false moons of SNR 14-38 on companion TTVs).
+            ttvs = np.asarray(getattr(self, "ttvs", []), dtype=float)
+            if len(ttvs) == len(epochs) and np.all(np.isfinite(ttvs)):
+                centres = np.asarray(self.bary_t0s, dtype=float) + ttvs
         planet_mass = float(np.max(self.planet_mass_grid))
         max_period = self.max_moon_period(planet_mass)
         widest = self.search_input(max_period, 0.0, self.planet_mass, max_period, self.planet_impact_param)

@@ -267,3 +267,52 @@ def test_the_pre_pass_reports_no_timing_model(tmp_path):
     assert emls.epoch_offsets is None
     assert emls.prepass_timing["model"]["name"] == "none"
     assert emls.prepass_timing["offsets_minutes"] is None
+
+
+def test_the_moving_search_puts_each_planet_at_its_fitted_mid_time(tmp_path):
+    """The moving search works on the curve before the planet subtraction, so it must centre each epoch on the
+    fitted planet time bary_t0s + ttvs, not on `planet_mid_times` (the frame of the shifted curve, the linear
+    ephemeris once a timing model is fitted). It once did the latter and took 30-240 min companion TTVs for moons
+    of SNR 14-38 (2026-12-05)."""
+    truth, shifts, data = strong_ttv_fixture()
+    emls = emls_for(tmp_path, data, t14(truth), skip_fold_fit=True, ttv_prior_width=TINY_MOON_TTV,
+                    moving_moon=True)
+    emls.subtract_planet_transit(*data[1:])
+    assert emls.ttv_model["name"] == "sinusoid"
+
+    prep = emls.moving_prepare(*data[1:])
+
+    # The planet model at the fitted times leaves no timing residual: the in-transit chi-squared per point is at
+    # the noise level (0.94 here; 1.55 with the planet at the linear ephemeris).
+    in_transit = np.abs(prep["dt"]) < t14(truth) / 2
+    chi2 = np.mean(prep["residual"][in_transit] ** 2 * prep["weights"][in_transit])
+    assert chi2 < 1.2
+
+
+@pytest.fixture(scope="module")
+def moving_snr_without_ttv(tmp_path_factory):
+    """Best moving-search SNR on the same planet and noise without timing variations (no moon either)."""
+    truth = planet_params()
+    noise = np.sqrt(t14(truth) / CADENCE) * truth.rp ** 2 / 30
+    data = curve(truth, epochs=20, noise=noise, shifts=np.zeros(20), seed=5)
+    emls = emls_for(tmp_path_factory.mktemp("no_ttv"), data, t14(truth), skip_fold_fit=True,
+                    ttv_prior_width=TINY_MOON_TTV, moving_moon=True, exposure_time=None)  # module scope: no conftest default
+    emls.subtract_planet_transit(*data[1:])
+    return emls.moving_scan(emls.moving_prepare(*data[1:]))["snr"]
+
+
+@pytest.mark.parametrize("follow", [True, False])
+def test_planet_timing_variations_do_not_make_a_moving_moon(tmp_path, moving_snr_without_ttv, follow):
+    """End to end: no moon, a 30-min sinusoidal TTV. The moving search must score it like the same curve without
+    TTVs, with the moon windows following the timing model or not. With the planet left at the linear ephemeris
+    the best SNR was 19.0 against 3.6 (2026-12-05; on Kepler, companion TTVs of 30-240 min gave false moons of
+    SNR 14-38 and 11 of the 13 catalog candidates came from planets with a fitted timing model)."""
+    truth, shifts, data = strong_ttv_fixture()
+    emls = emls_for(tmp_path, data, t14(truth), skip_fold_fit=True, ttv_prior_width=TINY_MOON_TTV,
+                    moving_moon=True, moon_windows_follow_ttv=follow)
+    emls.subtract_planet_transit(*data[1:])
+    assert emls.ttv_model["name"] == "sinusoid"
+
+    best = emls.moving_scan(emls.moving_prepare(*data[1:]))
+
+    assert best["snr"] < moving_snr_without_ttv + 1.5
