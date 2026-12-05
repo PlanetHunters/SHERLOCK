@@ -94,6 +94,7 @@ def test_red_noise_needs_data_away_from_the_transits():
     assert emls.measure_red_noise(time, flux, 3.5, 0.3) is None  # everything is within 3.5 d of a transit
 
 
+@pytest.mark.slow
 def test_correlated_noise_rarely_reaches_snr_5(tmp_path):
     """The audit's case: 20 % of the variance in AR(1) noise with a 0.1 d e-folding, rms 1e-3, no dip.
     Before, the SNR passed 5 in 21 of 40 runs."""

@@ -7,6 +7,8 @@ import pytest
 import sherlockpipe.exomoon as exomoon
 from sherlockpipe.tests.exomoon import test_search_integrity as guard
 
+pytestmark = pytest.mark.slow
+
 
 def scrambled_run(tmp_path, moon_radius=None, residual=None, **kwargs):
     t0s, time, flux, flux_err, duration, params = guard.planet_curve(3)

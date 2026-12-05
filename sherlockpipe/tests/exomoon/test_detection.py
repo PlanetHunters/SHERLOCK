@@ -61,6 +61,7 @@ def moon_run(tmp_path_factory):
     return guard.execute(tmp_path_factory.mktemp('moon'), moon_radius=3.0)
 
 
+@pytest.mark.slow
 def test_reported_statistics_come_from_one_search(moon_run):
     emls = moon_run
     # The selected (P, alpha) reproduces the reported SNR and radius in a single search call.
@@ -202,6 +203,7 @@ def moon_with_nulls(tmp_path_factory):
     return null_search(tmp_path_factory.mktemp('moon_nulls'), moon_radius=3.0)
 
 
+@pytest.mark.slow
 def test_noise_is_not_a_detection(noise_with_nulls):
     emls = noise_with_nulls
     # Enough nulls reach the noise SNR that the false-alarm probability cannot end below 0.1,
@@ -214,6 +216,7 @@ def test_noise_is_not_a_detection(noise_with_nulls):
     assert emls.detected is False
 
 
+@pytest.mark.slow
 def test_moon_is_a_detection(moon_with_nulls):
     emls = moon_with_nulls
     assert emls.max_snr > 10
@@ -288,6 +291,7 @@ def test_single_event_is_flagged(tmp_path):
     assert len(emls.epoch_stats) == len(emls.bary_t0s)
 
 
+@pytest.mark.slow
 def test_repeating_moon_is_not_a_single_event(moon_run):
     assert moon_run.single_event is False
     assert moon_run.loo_snr_min > 0.8 * moon_run.max_snr

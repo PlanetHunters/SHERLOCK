@@ -101,6 +101,7 @@ def test_data_window_holds_the_widest_moon_transit(tmp_path):
 
 # --- H4: depth against the out-of-window level -------------------------------------------------------------------
 
+@pytest.mark.slow
 def test_baseline_offset_does_not_create_signal(tmp_path):
     """A constant offset contains no moon. The planet stage is bypassed, as a planet fit with a
     unit baseline turns an offset into structure (audit item A3), which is not what H4 covers."""
@@ -286,6 +287,7 @@ def test_fitted_duration_does_not_depend_on_cadence(tmp_path):
 
 # --- A3, first step: per-epoch baseline before the planet fits ---------------------------------------------------
 
+@pytest.mark.slow
 def test_baseline_offset_does_not_create_signal_through_the_planet_fit(tmp_path):
     snrs = {}
     for offset in (0.0, -2e-4):

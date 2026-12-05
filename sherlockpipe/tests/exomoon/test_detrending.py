@@ -74,6 +74,7 @@ def amplitude(flat, model):
 # --- A1 ----------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize('moon_offset', [0.25, 1.5])
+@pytest.mark.slow
 def test_masked_detrending_keeps_the_planet_and_the_moon(moon_offset):
     """Acceptance: at 1000 ppm the moon keeps at least 0.9 and the planet 0.97 of their depth. The
     unmasked biweight of the catalog script (5 durations) keeps 0.24-0.46 of the moon."""
