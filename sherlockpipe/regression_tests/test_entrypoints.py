@@ -21,6 +21,7 @@ def delay_between_tests():
 
 class TestsEntrypoints(unittest.TestCase):
     def test_vetting(self):
+        # dearwatson 2.1 writes the compact landscape report, which has no separate summary pdf (it ignores only_summary).
         object_dir = TestsEntrypoints.get_path('test_endpoints_data/')
         vetting_dir = object_dir + '/vet_1'
         try:
@@ -28,7 +29,6 @@ class TestsEntrypoints(unittest.TestCase):
             vetting_files = set(os.listdir(vetting_dir))
             self.assertTrue({
                 'TIC 368287008_transits_validation_report.pdf',
-                'TIC 368287008_transits_validation_report_summary.pdf',
                 'metrics.csv',
             }.issubset(vetting_files), sorted(vetting_files))
             shutil.rmtree(vetting_dir, ignore_errors=True)
@@ -36,7 +36,6 @@ class TestsEntrypoints(unittest.TestCase):
             vetting_files = set(os.listdir(vetting_dir))
             self.assertTrue({
                 'TIC 368287008_transits_validation_report.pdf',
-                'TIC 368287008_transits_validation_report_summary.pdf',
                 'metrics.csv',
                 'iatson_predictions.csv',
                 'iatson_averages.csv',
