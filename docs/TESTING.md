@@ -39,7 +39,7 @@ has to say `integration` (or `e2e`), so that the cost of each stage can be read 
 | **Merge to master** | the same, on the merge result | GitHub Actions | 10-15 min | the status of master |
 | **Every night** | `py311-nightly`: the `network` tests, the slow statistical tests and the timings (`perf`) | GitHub Actions, scheduled | 60 min | nothing, it reports |
 | **Release** (`release.sh --tests`) | everything: `py311-gha`, `py311-local` (network, slow, E2E, regression, perf), and `tools/verify_package.sh` on the built package | the machine of the release | 1-2 h | the release |
-| **After the release** | `tools/verify_release.sh VERSION`: the published version installed from PyPI in a clean container, its commands and a real `--explore` | any machine with Docker | 10 min | the announcement |
+| **After the release** | `tools/verify_release.sh VERSION`: the published version installed from PyPI in a clean container, its commands and a real `--explore`; and `tools/verify_image.sh VERSION`: the Docker image that the publish workflow pushed, holding exactly that version, with Poppler and the pins of the chain | any machine with Docker | 10 + 1 min | the announcement |
 
 Two rules make the stages worth something:
 

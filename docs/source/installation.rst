@@ -106,6 +106,13 @@ And voilà! *SHERLOCK* should be running in explore mode for your defined target
 the current directory are automatically mapped into your host work directory, so you can inspect them easily on your
 machine.
 
+Every release of *SHERLOCK* has its own image tag (``sherlockpipe/sherlockpipe:1.8.0``): use it when you need the exact version
+of a previous run. ``latest`` is always the newest release. To build the image yourself with an exact version::
+
+   docker build --build-arg SHERLOCK_VERSION=1.8.0 -t sherlock .
+
+Without the argument the latest version of PyPI is installed.
+
 -------------
 Dependencies
 -------------

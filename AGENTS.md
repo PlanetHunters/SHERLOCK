@@ -187,9 +187,13 @@ pip install -r requirements.txt
 ### Docker (alternative)
 
 ```bash
-docker build -t sherlock .
+docker build -t sherlock .                                  # installs the latest sherlockpipe of PyPI
+docker build --build-arg SHERLOCK_VERSION=1.8.0 -t sherlock:1.8.0 .   # installs exactly that version (what a release does)
 docker run -it sherlock
 ```
+
+The published image is `sherlockpipe/sherlockpipe` on Docker Hub, tagged with every release and `latest`. Its build is part of
+the release: see "Releasing SHERLOCK and its dependency chain", item 7.
 
 ### Key Dependencies
 
@@ -382,6 +386,14 @@ verify the tag and PyPI). What matters here:
    lag behind PyPI by minutes.
 6. Never reuse a tag that has been pushed. If the workflow fails because of the workflow itself, publish the next patch
    version unless the owner decides otherwise.
+7. **The Docker image is part of the release.** The same workflow (`python-publish.yml`) builds and pushes
+   `sherlockpipe/sherlockpipe:<tag>` and `:latest` to Docker Hub right after the upload to PyPI (secrets `DOCKERHUB_USERNAME`
+   and `DOCKERHUB_TOKEN`), with `SHERLOCK_VERSION=<tag>` as a build argument: the `Dockerfile` installs exactly that version,
+   retries while the index of pip catches up with PyPI, and fails if the installed version is not the asked one. Nobody pushes it
+   by hand, and a machine that is not logged in to Docker Hub (this one is not) cannot. A release is not complete until
+   `tools/verify_image.sh VERSION` passes (it pulls the image, checks the version and the pins of `dearwatson` and `alexfitter`,
+   Poppler, the 8 commands, `pip check`, and that `latest` is the same image). Run it after `tools/verify_release.sh`. If the
+   Docker step of the workflow fails, the package is already on PyPI: fix the cause and publish the next patch version, as in 6.
 
 ## Known issues
 

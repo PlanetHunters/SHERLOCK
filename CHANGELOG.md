@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- The Docker image of a release carries exactly that release: `python-publish.yml` passes the tag as `SHERLOCK_VERSION` and the
+  `Dockerfile` installs that version, retrying while the index of pip catches up with PyPI and failing if the installed version is
+  not the asked one (it used to install whatever the latest was at that moment). `tools/verify_image.sh VERSION` checks the
+  published image, and it is part of the release in AGENTS.md.
+
 ### Performance
 
 - A search of TIC 305048087 (sector 2, 8 cores) goes from 185 s to 118 s, with the same output files:
