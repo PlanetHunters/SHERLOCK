@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed
+
+- **The EMLS catalog driver (`python -m sherlockpipe.exomoon`) failed on every target since `lcbuilder` 0.27.0** (August 2026). It
+  passed `eleanor_corr_flux` to `LcBuilder.build_object_info`, which dropped it when Eleanor support was removed; the `TypeError`
+  was caught per cadence and reported as "No light curve for ...", so a whole catalog run ended without a single search and
+  without an error. The tests did not see it because they replaced `LcBuilder` with a mock that accepts any arguments: they now
+  use `create_autospec(LcBuilder)`, which refuses what the real class refuses, and a test reads the calls of the driver against the
+  real signatures.
+- `python -m sherlockpipe.exomoon --help` answers at once and lists the options (it ignored `--help` and started processing the
+  catalog). The options are parsed with `argparse`: an option that does not exist is refused instead of ignored, and
+  `--catalog` accepts `kois` or `tois`. The documentation smoke test no longer needs a known exception for this command.
+
 ### Changed
 
 - The Docker image of a release carries exactly that release: `python-publish.yml` passes the tag as `SHERLOCK_VERSION` and the
