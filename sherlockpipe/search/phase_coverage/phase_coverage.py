@@ -6,6 +6,7 @@ from typing import List
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy import stats
+from sherlockpipe.threads import one_blas_thread_per_worker
 
 
 @dataclasses.dataclass
@@ -74,7 +75,7 @@ class PhaseCoverage:
         phase_coverage_inputs = []
         for period in period_grid:
             phase_coverage_inputs.append(PhaseCoverageInput(time, period))
-        with Pool(processes=cpus) as pool:
+        with Pool(processes=cpus, initializer=one_blas_thread_per_worker) as pool:
             phase_coverage = np.array(pool.map(PhaseCoverage.phase_coverage, phase_coverage_inputs))
         fig1, (ax1) = plt.subplots(1, 1, figsize=(10, 4), constrained_layout=True)
         fig1.patch.set_facecolor('xkcd:white'),

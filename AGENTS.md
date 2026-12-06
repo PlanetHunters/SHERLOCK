@@ -37,6 +37,9 @@ Long-running commands should be delegated to a subagent via `task(subagent_type=
 
 The `master` branch tracks `origin/master`. When committing changes, always verify the target with `git branch -vv` before pushing.
 
+**Every pull request updates the documentation that it touches, everywhere, in the same pull request:** see
+"Documentation goes in the same pull request" at the end of this file.
+
 ## Read the `docs/` folder first
 
 The `docs/` folder says how the project is meant to be worked on. Before anything beyond a trivial edit, read what applies, and
@@ -109,7 +112,11 @@ sherlockpipe/
 1. `__main__.py` or `search/run.py` parses CLI / properties YAML.
 2. `run_search()` loads default + user YAML, constructs `SherlockTarget`s.
 3. `Sherlock.run()` iterates over targets:
-   - **Prepare**: fetch light curve via `lcbuilder`, compute star info, FOV plots, mask known OIs.
+   - **Prepare**: fetch light curve via `lcbuilder`, compute star info, mask known OIs. In `--explore` the field-of-view plots and
+     the target info report are made here, in line, and `lcbuilder` lists what the archives hold for the target
+     (`log_available_data`, 10 to 35 s, only information). In a search the field-of-view plots and the report are made in a
+     forked process **while the signals are searched** (the sectors still go one after the other: the archives refuse parallel
+     requests) and the listing is not asked for.
    - **Detrend**: apply biweight or GP detrending with multiple window lengths.
    - **Identify signals**: run TLS/BLS on original + detrended curves.
    - **Select best signal** using configured `SignalSelector`.
@@ -393,9 +400,28 @@ verify the tag and PyPI). What matters here:
   Before `foldedleastsquares` 1.1.14 it pickled the light curve and the template cache with every period (about 1 MB per
   task, more than 20 GB for a long grid), so adding cores barely helped. Reference full run (TIC 305048087, sector 2, same
   signals): 765 s with 2 cores before, 418-443 s with 2 cores and 195 s with 8 cores after.
-- Outside the search, about 50-60 s of a run are fixed costs: imports, the `lcbuilder` queries to MAST (lightkurve lists the
-  products of every author), and the field-of-view plots of WATSON (`Watson.vetting_field_of_view` runs one sector at a
-  time, `cpus = 1` and `cadence = 121` hard-coded, before the search starts). They do not depend on the cores.
+- Outside the search there are fixed costs that do not depend on the cores: imports, the `lcbuilder` queries to MAST, and the
+  field-of-view plots of WATSON (`Watson.vetting_field_of_view` runs one sector at a time, `cpus = 1` and `cadence = 121`
+  hard-coded, because the archive refuses parallel requests). Since `lcbuilder` 0.28.0 the build does not list everything the
+  archives hold (that was 10 to 35 s of ~50 s of a build, only to write the log) and skips the authors with no data of the
+  mission; on `master` (not yet in a release) the field of view is made in a process of its own while the search runs. TIC
+  305048087 sector 2, 8 cores: complete run 185 s -> 118 s (one run each). Explore keeps the listing and took 72 s and 115 s
+  in two runs, the difference being how fast MAST answered: almost all of it is waiting for the archives.
+- The vetting (`dearwatson` 2.3.0) runs the TRICERATOPS validation in a process of its own next to the plots and the DVR,
+  downloads the TRILEGAL population once and validates the scenarios at the same time (one per two cpus, four at most, as many
+  as the free memory holds, ~2 GB each): 273 s -> 191 s with the 5 scenarios of the default.
+- **What kinds of problem were found, so that the next one is looked for by kind.** (1) Threads that wait for one another:
+  BLAS, numba and OpenMP threads times the processes of a pool; every `Pool` starts its workers with
+  `sherlockpipe.threads.one_blas_thread_per_worker` and `test_threads.py` fails for one that does not. (2) Work that grows with
+  the data when it should not: drawing every point of 169 pixels, pickling 1 MB per period. (3) Serial waits for a network
+  service. (4) The same work done twice: six identical PNGs, TRILEGAL once per scenario. (5) Something computed only to be
+  logged. Measure the kind first: the CPU time of a run against its wall time separates waiting from computing, and the slope
+  of the cost against the size of the data separates what scales from what does not.
+- **The machine is not a constant.** `uptime`, the busy cores and the topology change the numbers: cores 8-15 of the development
+  machine are 4 physical cores with SMT (`lscpu`, `thread_siblings_list`), so a speed-up measured on them stops at ~4x. A test
+  never asserts seconds. It compares with the alternative measured in the same process at the same moment (a ratio), or it
+  checks a property that does not depend on the clock (the BLAS threads, the number of axes). Something found under load,
+  like the 200x of a decomposition with the threads free, is reported as found under load.
 - `run_search(properties, explore, results_dir, cpus)` **overrides** `CPU_CORES` of the YAML with `cpus` when it is not
   `None`; `python -m sherlockpipe` passes none.
 - To measure: check `uptime` and the busy cores first (the machine is shared; with a load of 15 or more the timings are
@@ -403,10 +429,44 @@ verify the tag and PyPI). What matters here:
   `MPLBACKEND=Agg` (a headless run dies with an X server error otherwise), alternate the versions you compare and repeat
   each one. Say how many repetitions a number comes from.
 
-## Keep the documents in sync
+## Documentation goes in the same pull request
 
-A system requirement, a command or a default has to be changed in all of these together: `README.md`,
-`docs/source/installation.rst` and the page of the module, `Dockerfile` (`Singularity` builds on the published image),
-`docs/AGENTS_USER.md` (the guide for people who use SHERLOCK, copied by them as their `AGENTS.md`) and this file.
-The README used to describe a `sherlockpipe.validate` module and `stability --bodies`; neither exists (validation is part of
-`sherlockpipe.vet`, stability takes `--candidate`). Check the commands of the code (`--help`) before documenting them.
+**Every pull request updates the documentation that its change touches, everywhere it is written, in that same pull
+request.** Not afterwards and not in a follow-up: a change merged with stale documents is a regression of the documents, and
+the next person or agent that reads them acts on what is false. This holds for every kind of change, **performance changes
+included**: if a number, a default, a log line, a file, a mode or a limitation changed, the pages that mention it change.
+
+Where to look. A change usually touches several of these; check all of them, do not stop at the first that you find:
+
+| Surface | What lives there |
+|---|---|
+| `README.md` | what SHERLOCK is, installation, the commands |
+| `docs/source/*.rst` (Read the Docs) | one page per module, `search-proc.rst` (the results directory and the explore mode), `installation.rst` (the reference for system requirements), `complete-workflow.rst`, `the-pipeline.rst` |
+| `docs/TESTING.md` | the types of test, the stages, what a test may do, where the tests live |
+| `docs/AGENTS_USER.md` | the guide for people who use SHERLOCK, copied by them as their `AGENTS.md` |
+| `AGENTS.md` (this file) | architecture, execution flow, environment, release, known issues, performance notes |
+| `CHANGELOG.md` | every change a user can see, under *Unreleased* |
+| docstrings | the API pages of Read the Docs are built from them (autosummary) |
+| `sherlockpipe/properties.yaml`, `examples/` | the comments of every option, the example YAML files and notebooks |
+| `Dockerfile`, `.github/workflows/*` | system requirements, the stages of the CI (their comments say what they do) |
+
+What counts as a change to document: a command, an option or a default; a file or a directory of the results, or what is
+written to the log; a system requirement or a dependency version **and what that version changes**; how the tests or the
+CI work; the release; a known issue that appears or goes away; and a measured performance number or a finding about it.
+
+Before you open the pull request:
+
+1. List what your change alters that a reader could rely on.
+2. Search every surface for it (`grep -rn` the option, the file name, the old number, the old behaviour) and update what you find.
+3. Run `test_docs_commands.py`: it fails when a document shows a command or an option that does not exist.
+4. Put a `## Docs` section in the description: the files that you updated, or `Docs: not needed, because ...` with the
+   reason. The template of the pull request has it. A pull request without it is not ready.
+
+Other rules:
+
+- **A dependency that changes what SHERLOCK does or shows** (`lcbuilder`, `exoml`, `dearwatson`, `foldedleastsquares`): the
+  pull request that bumps its pin here updates these documents too, and the dependency updates its own.
+- **Numbers in the documents** say where they come from: the target, the machine, the number of repetitions. A timing is
+  not a promise: say the ratio and what it was compared with.
+- Check the commands of the code (`--help`) before documenting them. The README once described a `sherlockpipe.validate`
+  module and `stability --bodies`; neither exists (validation is part of `sherlockpipe.vet`, stability takes `--candidate`).

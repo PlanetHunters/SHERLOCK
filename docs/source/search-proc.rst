@@ -32,8 +32,10 @@ decisions to tune the execution parameters. Just launch **SHERLOCK** with:
 
 ``python3 -m sherlockpipe --properties my_properties.yaml --explore``
 
-and it will end as soon as it has processed the preparation stages for each object. ``--results_dir`` sets the directory
-where the results are written.
+and it will end as soon as it has processed the preparation stages for each object. In this mode the log also lists
+everything that the archives hold for the target (every author, cadence and sector), which a search does not ask for: that
+listing costs 10 to 35 s of waiting for MAST and is only information. ``--results_dir`` sets the directory where the results
+are written.
 
 ------------------
 Preparation stage
@@ -198,7 +200,12 @@ SHERLOCK writes the results of every analysed object into a new directory named 
    .. image:: _static/autodetrend.png
       :alt: RMS
 
-* **fov** and **tpfs**: The field-of-view plots (one per sector) and the target pixel files used for them.
+* **fov** and **tpfs**: The field-of-view plots (one per sector) and the target pixel files used for them. In a search they are
+  made **while the signals are being searched**, so they can appear after the first runs have started; in ``--explore`` mode
+  they are ready when the command ends. ``fov_Flux_pixels[S].png`` is the light curve of every pixel of the cutout: from
+  ``dearwatson`` 2.4.0 it has the background that the pixels share and the slow trend of each one removed, every panel in
+  units of the noise of its pixel, the first and last day of every orbit and the instants when most of the field moves at
+  once in grey (not counted), and the points below -3 sigma in red. It is a screening aid: it does not say which star dips.
 * **detrends**: Plots of the detrending models.
 
 The later steps add their own directories next to these ones: ``fit_[N]``, ``vet_N``, ``emls_N``, ``moriarty`` and ``ttvs``.

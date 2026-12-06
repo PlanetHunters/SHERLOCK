@@ -13,6 +13,7 @@ from astropy import units as u
 from lcbuilder.helper import LcbuilderHelper
 
 from sherlockpipe.system_stability.mr_forecast import MrForecast
+from sherlockpipe.threads import one_blas_thread_per_worker
 
 """Includes classes to be used ase base for stability simulations"""
 
@@ -398,7 +399,7 @@ class StabilityCalculator(ABC):
         simulation_inputs = StabilityCalculator.build_simulation_inputs(star_masses, planet_params, free_params,
                                                                         ecc_max, seed)
         logging.info("Finished preparing scenarios")
-        with Pool(processes=cpus) as pool:
+        with Pool(processes=cpus, initializer=one_blas_thread_per_worker) as pool:
             simulation_results = pool.map(self.log_and_run_simulation, simulation_inputs)
         self.store_simulation_results(simulation_results, results_dir)
 
