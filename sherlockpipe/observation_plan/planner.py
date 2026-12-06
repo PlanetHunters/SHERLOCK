@@ -15,6 +15,7 @@ from astroplan import (Observer, FixedTarget, AtNightConstraint, AltitudeConstra
 from astropy.time import Time, TimeDelta
 from timezonefinder import TimezoneFinder
 from pytz import timezone, utc
+from sherlockpipe.threads import one_blas_thread_per_worker
 
 
 class MoonIlluminationSeparationConstraint(Constraint):
@@ -236,7 +237,7 @@ class Planner:
                                  transits_since_epoch, midtransit_time_low_err, midtransit_time_up_err, low_err_delta,
                                  up_err_delta, i, plan_dir, target, min_altitude, transit_fraction, baseline,
                                  error_alert)]
-        with Pool(processes=cpus) as pool:
+        with Pool(processes=cpus, initializer=one_blas_thread_per_worker) as pool:
             alert_dates_and_observables = pool.map(Planner.plan_event, planner_inputs)
         alert_dates = [item[0] for item in alert_dates_and_observables]
         alert_date = alert_dates[0] if len(alert_dates) > 0 else None

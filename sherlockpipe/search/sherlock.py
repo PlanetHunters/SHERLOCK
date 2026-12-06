@@ -35,6 +35,7 @@ from multiprocessing import Pool
 from scipy import stats
 
 from sherlockpipe.update import Updater
+from sherlockpipe.threads import one_blas_thread_per_worker
 
 
 class Sherlock:
@@ -964,7 +965,7 @@ class Sherlock:
         list
             Results of ``func`` applied to each input element.
         """
-        with Pool(processes=n_processors) as pool:
+        with Pool(processes=n_processors, initializer=one_blas_thread_per_worker) as pool:
             return pool.map(func, func_input)
 
     class KoiInput:

@@ -23,14 +23,16 @@ from sherlockpipe.exomoon.stacking import MoonStacking
 from sherlockpipe.exomoon.statistics import SearchStatistics
 from sherlockpipe.exomoon.templates import MoonTemplates
 from sherlockpipe.exomoon.tides import TIDAL_SURVIVAL_AGE_GYR, TIDAL_SURVIVAL_K2_Q_FACTOR, max_surviving_moon_radius
+from sherlockpipe.threads import one_blas_thread_per_worker
 
 
 _WORKER_SEARCH = None
 
 
 def _set_worker_search(emls):
-    """Pool initializer: keep the searching EMLS object in the worker process."""
+    """Pool initializer: keep the searching EMLS object in the worker process, with one BLAS thread."""
     global _WORKER_SEARCH
+    one_blas_thread_per_worker()
     _WORKER_SEARCH = emls
 
 
