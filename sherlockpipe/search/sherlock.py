@@ -30,6 +30,7 @@ from lcbuilder.star.HabitabilityCalculator import HabitabilityCalculator
 from sherlockpipe.search.phase_coverage.phase_coverage import PhaseCoverage
 from sherlockpipe.search.sherlock_target import SherlockTarget
 from sherlockpipe.search.transitresult import TransitResult
+import multiprocessing
 from multiprocessing import Pool
 from scipy import stats
 
@@ -83,6 +84,7 @@ class Sherlock:
         self.sherlock_targets = sherlock_targets
         self.habitability_calculator = HabitabilityCalculator()
         self.lcbuilder = LcBuilder()
+        self.__fov_jobs = {}
 
     def setup_files(self, refresh_ois, refresh_force, refresh_clean, results_dir=None):
         """
@@ -255,6 +257,35 @@ class Sherlock:
         except (Exception, SystemExit):
             logging.exception("The target info report could not be written")
 
+    def __fov_then_target_info_report(self, fov_job, object_dir, sherlock_id, sherlock_target, window_lengths):
+        """
+        Makes the field of view plots and then writes the target info report, which includes them. Both are a
+        convenience for the user, so whatever goes wrong is logged and never stops anything.
+        """
+        try:
+            if fov_job is not None:
+                fov_job()
+        except (Exception, SystemExit):
+            logging.exception("The field of view plots could not be made")
+        self.__write_target_info_report(object_dir, sherlock_id, sherlock_target, window_lengths)
+
+    def __write_target_info_report_after_fov(self, object_dir, sherlock_id, sherlock_target, window_lengths):
+        """
+        Writes the target info report once the field of view plots exist. In a search both are made in a separate
+        process while the signals are searched (the plots go one sector after the other, as ever: the archives
+        refuse parallel requests), so the search does not wait for them. Returns that process, to be joined when the
+        object is done, or None when everything was done here.
+        """
+        fov_job = self.__fov_jobs.pop(sherlock_id, None)
+        if fov_job is not None and not self.explore and 'fork' in multiprocessing.get_all_start_methods():
+            process = multiprocessing.get_context('fork').Process(
+                target=self.__fov_then_target_info_report,
+                args=(fov_job, object_dir, sherlock_id, sherlock_target, window_lengths))
+            process.start()
+            return process
+        self.__fov_then_target_info_report(fov_job, object_dir, sherlock_id, sherlock_target, window_lengths)
+        return None
+
     def __min_transits_count(self, lc_build, sherlock_target):
         return sherlock_target.min_transits_count \
                 if sherlock_target.min_transits_count > 0 else lc_build.transits_min_count
@@ -267,6 +298,7 @@ class Sherlock:
         """
         sherlock_id = sherlock_target.object_info.sherlock_id()
         mission_id = sherlock_target.object_info.mission_id()
+        fov_process = None
         try:
             lc_build = self.__prepare(sherlock_target)
             object_dir = self.__init_object_dir(sherlock_id)
@@ -314,7 +346,7 @@ class Sherlock:
                 lc_df.to_csv(object_dir + "/lc_" + str(i) + ".csv", index=False)
                 i = i + 1
             wl = np.concatenate(([0], wl), axis=0)
-            self.__write_target_info_report(object_dir, sherlock_id, sherlock_target, wl)
+            fov_process = self.__write_target_info_report_after_fov(object_dir, sherlock_id, sherlock_target, wl)
             transits_stats_df = pandas.DataFrame(columns=['candidate', 't0', 'depth', 'depth_err'])
             if self.explore:
                 candidates_df = pandas.DataFrame(columns=['curve', 'period', 'per_err', 'duration', 't0', 'depth',
@@ -417,6 +449,10 @@ class Sherlock:
             self.__remove_object_dir(sherlock_id)
         except Exception as e:
             logging.exception("Unexpected exception")
+        finally:
+            self.__fov_jobs.pop(sherlock_id, None)
+            if fov_process is not None:
+                fov_process.join()
 
     def noise(self, time, flux, signal_power):
         """
@@ -569,7 +605,10 @@ class Sherlock:
                 object_info.oscillation_max_period < object_info.oscillation_min_period:
             logging.info("Stellar oscillation period has been set to empty. Defaulting to 1/3 the minimum search period")
             object_info.oscillation_max_period = sherlock_target.period_min / 3
-        lc_build = self.lcbuilder.build(object_info, object_dir, cpus=sherlock_target.cpu_cores)
+        # Listing everything the archives have for the target costs 10 to 35 s and is only information: it is what
+        # an explore is for, and not worth the wait in a search.
+        lc_build = self.lcbuilder.build(object_info, object_dir, cpus=sherlock_target.cpu_cores,
+                                        log_available_data=self.explore)
         min_transits_count = self.__min_transits_count(lc_build, sherlock_target)
         logging.info('Minimum number of transits: %s', min_transits_count)
         lightcurve_timespan = lc_build.lc.time[len(lc_build.lc.time) - 1] - lc_build.lc.time[0]
@@ -631,9 +670,19 @@ class Sherlock:
             logging.info("Field Of View Plots")
             logging.info("======================================")
             fov_dir = object_dir + "/fov"
-            Watson.vetting_field_of_view(fov_dir, mission, object_num, lc_build.cadence, lc_build.star_info.ra,
-                                         lc_build.star_info.dec, lc_build.sectors if isinstance(lc_build.sectors, (list, np.ndarray))
-                                         else list(lc_build.sectors), None, lc_build.tpf_apertures)
+            fov_sectors = lc_build.sectors if isinstance(lc_build.sectors, (list, np.ndarray)) \
+                else list(lc_build.sectors)
+
+            def fov_job(fov_dir=fov_dir, mission=mission, object_num=object_num, cadence=lc_build.cadence,
+                        ra=lc_build.star_info.ra, dec=lc_build.star_info.dec, sectors=fov_sectors,
+                        apertures=lc_build.tpf_apertures):
+                Watson.vetting_field_of_view(fov_dir, mission, object_num, cadence, ra, dec, sectors, None, apertures)
+            if self.explore:
+                fov_job()
+            else:
+                # Nothing is searched in explore mode, so there is nothing to overlap with. In a search the field
+                # of view is made while the signals are being looked for.
+                self.__fov_jobs[sherlock_id] = fov_job
         if sherlock_target.ois_mask and self.ois is not None:
             logging.info("Masking OIS")
             target_ois = self.ois[self.ois["Object Id"] == object_info.mission_id()]
@@ -734,10 +783,12 @@ class Sherlock:
             logging.info("%-25s%-17s%-15.4f%-11.2f%-15.2f", 'flatten_lc & trend_lc ' + str(i),
                          sherlock_target.detrend_method,
                          flatten_wl, np.std(flatten_lc_detrended) * 1e6, np.std(bin_means[~np.isnan(bin_means)]) * 1e6)
+            i = i + 1
+        # The figure holds every detrend, so it is drawn once, not once per detrend
+        if len(flatten_results) > 0:
             self.__plot_detrends(star_info.object_id, sherlock_target.detrends_number,
                                  sherlock_target.detrend_method, wl, time, lc, flatten_results, 0, len(time) - 1,
                                  'Detrends_' + str(star_info.object_id) + '.png')
-            i = i + 1
         # Plot tokenized curve detrends
         dif = time[1:] - time[:-1]
         jumps = np.where(dif > 3)[0]
