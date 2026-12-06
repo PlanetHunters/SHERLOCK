@@ -20,5 +20,18 @@ RUN python3 -m pip install extension-helpers -U
 RUN python3 -m pip install wheel -U
 RUN python3 -m pip install Cython
 RUN python3 -m pip install numpy==2.1.1
-RUN python3 -m pip install sherlockpipe
+# The image of a release carries exactly that release: python-publish.yml passes the tag as SHERLOCK_VERSION. The build runs seconds
+# after the upload to PyPI and the index of pip can lag behind it, so it retries, and it fails (it never installs the previous
+# version without saying so) if the installed version is not the asked one. Without SHERLOCK_VERSION (docker build -t sherlock .)
+# it installs the latest.
+ARG SHERLOCK_VERSION=
+ARG SHERLOCK_INSTALL_ATTEMPTS=20
+RUN if [ -z "${SHERLOCK_VERSION}" ]; then python3 -m pip install --no-cache-dir sherlockpipe; else \
+      installed=no; \
+      for attempt in $(seq 1 ${SHERLOCK_INSTALL_ATTEMPTS}); do \
+        if python3 -m pip install --no-cache-dir "sherlockpipe==${SHERLOCK_VERSION}"; then installed=yes; break; fi; \
+        echo "sherlockpipe ${SHERLOCK_VERSION} is not on the index yet (attempt ${attempt}), retrying in 30 s"; sleep 30; \
+      done; \
+      [ "${installed}" = yes ] && python3 -c "import importlib.metadata as m, sys; sys.exit(0 if m.version('sherlockpipe') == '${SHERLOCK_VERSION}' else 1)"; \
+    fi
 CMD ["/bin/bash"]

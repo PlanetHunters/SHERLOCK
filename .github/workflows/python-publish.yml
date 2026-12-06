@@ -52,6 +52,8 @@ jobs:
       uses: docker/build-push-action@v3
       with:
         push: true
+        build-args: |
+          SHERLOCK_VERSION=${{ github.ref_name }}
         tags: |
           sherlockpipe/sherlockpipe:${{ github.ref_name }}
           sherlockpipe/sherlockpipe:latest
