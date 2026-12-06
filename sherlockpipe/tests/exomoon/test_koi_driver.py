@@ -12,6 +12,7 @@ import batman
 import numpy as np
 import pandas as pd
 import pytest
+from lcbuilder.lcbuilder_class import LcBuilder
 
 import sherlockpipe.exomoon as exomoon
 from sherlockpipe.exomoon import AU_TO_RSUN, ExoMoonLeastSquares, R_earth_to_R_sun
@@ -19,6 +20,15 @@ from sherlockpipe.tests.exomoon.test_audit_fixes import (CapturePool, LD, PERIOD
                                                          run_to_search, system)
 
 KEPLER_OFFSET = 2454833
+
+
+def real_lcbuilder():
+    """
+    A stand-in for the LcBuilder class that refuses every call the real one would refuse (the arguments of build_object_info,
+    of build). A plain MagicMock accepts anything: the driver went on passing `eleanor_corr_flux` to a build_object_info that
+    had dropped it, every target failed with a TypeError that the driver reports as "no light curve", and no test noticed.
+    """
+    return mock.create_autospec(LcBuilder)
 
 
 def koi_table(**overrides):
@@ -162,7 +172,7 @@ def test_koi_driver_reaches_the_search(tmp_path, monkeypatch):
         star_info=SimpleNamespace(mass=1.0, radius=1.0, ld_coefficients=LD),
         lc=SimpleNamespace(time=SimpleNamespace(value=time), flux=SimpleNamespace(value=flux),
                            flux_err=SimpleNamespace(value=flux_err)))
-    builder = mock.MagicMock()
+    builder = real_lcbuilder()
     builder.return_value.build.return_value = build
     CapturePool.inputs = None
     CaptureSearchPool.emls = None
@@ -277,7 +287,7 @@ def run_driver_on_table(tmp_path, monkeypatch, table, extra_args=(), order=None)
     monkeypatch.setenv('HOME', str(home))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, 'argv', ['exomoon.py', '--catalog', 'kois', *extra_args])
-    builder = mock.MagicMock()
+    builder = real_lcbuilder()
     builder.return_value.build.side_effect = StopAtSearch()
     with mock.patch('lcbuilder.lcbuilder_class.LcBuilder', builder), mock.patch('logging.exception'):
         runpy.run_module('sherlockpipe.exomoon', run_name='__main__')

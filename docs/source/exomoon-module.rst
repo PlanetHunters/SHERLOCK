@@ -108,8 +108,26 @@ Catalog search
 --------------
 
 ``python3 -m sherlockpipe.exomoon --catalog kois`` (or ``tois``) runs the search over the planets of the catalogs that pass
-the dynamical filters (for the KOIs, only those confirmed today), in order of the expected SNR of a 1 Earth radius moon. See
-``python3 -m sherlockpipe.exomoon --help`` for its filters.
+the dynamical filters (for the KOIs, only those confirmed today), in order of the expected SNR of a 1 Earth radius moon. It is a
+long run: it searches every target in turn, with the set-up of the validation runs. ``--help`` answers at once and lists the
+options; an option that does not exist is refused (it used to be ignored).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Option
+     - Meaning
+   * - ``--catalog`` {kois,tois} [tois]
+     - Catalog whose planets are searched. The KOIs are the planets confirmed today.
+   * - ``--refresh_confirmed``
+     - Download again the table of confirmed Kepler planets that decides which KOIs are searched.
+   * - ``--min_teff`` [5000], ``--max_teff`` [6500]
+     - Range of the stellar effective temperature, in K.
+   * - ``--min_period`` [70]
+     - Shortest planet period, in days.
+   * - ``--max_targets``
+     - Stop after this many targets, taken in order of the expected SNR (default: all).
 
 API Reference
 -------------

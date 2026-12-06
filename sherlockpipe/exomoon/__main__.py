@@ -6,6 +6,7 @@ Targets are kept with a stellar Teff within ``--min_teff``/``--max_teff`` (defau
 period above ``--min_period`` (default 70 d), and searched in order of the expected SNR of a 1 R_earth
 moon (`reference_moon_snr`); ``--max_targets`` stops after that many.
 """
+import argparse
 import logging
 import os
 import sys
@@ -28,7 +29,28 @@ NULL_RUNS = 100
 DRIVER_CPUS = 4
 
 
+def parse_arguments(argv=None):
+    """Parse the command line of the catalog driver. ``--help`` answers here, before anything is read or downloaded."""
+    parser = argparse.ArgumentParser(
+        prog="python -m sherlockpipe.exomoon", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--catalog", choices=("kois", "tois"), default="tois",
+                        help="catalog whose planets are searched (default: tois). The KOIs are the planets confirmed today")
+    parser.add_argument("--refresh_confirmed", action="store_true",
+                        help="download again the table of confirmed Kepler planets that decides which KOIs are searched")
+    parser.add_argument("--min_teff", type=float, default=TARGET_TEFF_RANGE[0],
+                        help="lowest stellar effective temperature in K (default: %(default)s)")
+    parser.add_argument("--max_teff", type=float, default=TARGET_TEFF_RANGE[1],
+                        help="highest stellar effective temperature in K (default: %(default)s)")
+    parser.add_argument("--min_period", type=float, default=TARGET_MIN_PERIOD,
+                        help="shortest planet period in days (default: %(default)s)")
+    parser.add_argument("--max_targets", type=int, default=None,
+                        help="stop after this many targets, taken in order of the expected SNR of a 1 R_earth moon "
+                             "(default: all)")
+    return parser.parse_args(argv)
+
+
 if __name__ == '__main__':
+    arguments = parse_arguments()
 
     formatter = logging.Formatter('%(message)s')
     logger = logging.getLogger()
@@ -40,21 +62,10 @@ if __name__ == '__main__':
     handler.setFormatter(formatter)
     logger.addHandler(handler)
 
-    
-    def option(name, default, cast=float):
-        """Value of a ``--name value`` command-line option, or default."""
-        flag = "--" + name
-        if flag in sys.argv and sys.argv.index(flag) + 1 < len(sys.argv):
-            return cast(sys.argv[sys.argv.index(flag) + 1])
-        return default
 
     lc_builder = LcBuilder()
     max_moon_density = 5.5
-    catalog = "tois"
-    if "--catalog" in sys.argv:
-        idx = sys.argv.index("--catalog")
-        if idx + 1 < len(sys.argv):
-            catalog = sys.argv[idx + 1]
+    catalog = arguments.catalog
     csv_path = catalog_csv_path(catalog)
     tois_df = pd.read_csv(csv_path)
     cadence = [120]
@@ -68,15 +79,14 @@ if __name__ == '__main__':
         tois_df = prepare_koi_table(tois_df)
         # Planets confirmed today, not the KOI table's disposition, which keeps "CONFIRMED" for
         # objects refuted later (see apply_confirmed_planets); measured masses and orbits come along.
-        tois_df = apply_confirmed_planets(tois_df, load_confirmed_kepler_planets(refresh="--refresh_confirmed" in sys.argv))
+        tois_df = apply_confirmed_planets(tois_df, load_confirmed_kepler_planets(refresh=arguments.refresh_confirmed))
     known_tois_df = tois_df.loc[(tois_df['Disposition'] == 'CP') | (tois_df['Disposition'] == 'KP') | (tois_df['Disposition'] == 'CONFIRMED') | (tois_df['Disposition'] == 'CANDIDATE')]
     # Every candidate or planet of a system is a companion (masked, and checked for Hill spacing).
     companion_tois_df = known_tois_df
     confirmed_tois_df = known_tois_df.loc[known_tois_df['confirmed_planet']] if catalog == "kois" else known_tois_df
     confirmed_tois_df = confirmed_tois_df.loc[confirmed_tois_df['Planet SNR'] > 15]
     confirmed_tois_df = select_catalog_targets(
-        confirmed_tois_df, (option("min_teff", TARGET_TEFF_RANGE[0]), option("max_teff", TARGET_TEFF_RANGE[1])),
-        option("min_period", TARGET_MIN_PERIOD))
+        confirmed_tois_df, (arguments.min_teff, arguments.max_teff), arguments.min_period)
     # Moon dynamical stability filter
     def hill_roche_stable(row, period, p_radius, p_mass, star_mass):
         """Check that the stable prograde moon region extends beyond the Roche limit.
@@ -186,7 +196,7 @@ if __name__ == '__main__':
                  "Companion=%d removed, %d remain",
                  n_hillroche, TIDAL_SURVIVAL_AGE_GYR, TIDAL_SURVIVAL_K2_Q_FACTOR, n_tidal, n_companion,
                  len(confirmed_tois_df))
-    max_targets = option("max_targets", None, int)
+    max_targets = arguments.max_targets
     if max_targets is not None:
         confirmed_tois_df = confirmed_tois_df.iloc[:max_targets]
     logging.info("Targets in order of the expected SNR of a %.1f R_earth moon: %s", REFERENCE_MOON_RADIUS,
@@ -206,7 +216,7 @@ if __name__ == '__main__':
                 try:
                     object_info = lc_builder.build_object_info(target_name=target_name, author=[author], sectors="all", file=None, cadence=[single_cadence],
                                                   initial_mask=[], initial_transit_mask=None, star_info=None, aperture=None,
-                                                  eleanor_corr_flux="pdcsap_flux", outliers_sigma=3, high_rms_enabled=False,
+                                                  outliers_sigma=3, high_rms_enabled=False,
                                                   high_rms_threshold=1.5, high_rms_bin_hours=4, smooth_enabled=False, binning=0,
                                                   auto_detrend_enabled=False, auto_detrend_method="cosine", auto_detrend_ratio=0.25,
                                                   auto_detrend_period=None, prepare_algorithm=None, reduce_simple_oscillations=False,
