@@ -84,6 +84,9 @@ stored results of a target) instead of a download: then they leave `network` and
   the property (the injected moon is among the aliases that are as likely as the selected period), not the incidental
   (the selected period is the injected one; `..._summary.pdf` exists).
 - Not sleep. Waiting between requests to a service is the job of the `network` marker.
+- Replace a class of another package with `mock.create_autospec(TheClass)`, never with a bare `MagicMock`: the autospec refuses the
+  arguments that the real class refuses, a `MagicMock` accepts anything. For months the EMLS catalog driver passed a parameter that
+  `lcbuilder` 0.27.0 had removed, every target failed, and the tests passed because their `LcBuilder` was a `MagicMock`.
 - Never assert a number of seconds: it is a statement about the machine that runs the test. Compare with the alternative measured in
   the same process at the same moment (a ratio), or check a property that does not depend on the clock: the number of BLAS threads of
   a worker, the number of axes of a figure. `test_threads.py` walks the code and fails for a `Pool` without

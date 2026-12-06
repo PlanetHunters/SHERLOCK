@@ -22,9 +22,7 @@ OPTION = re.compile(r"(?<![\w-])(--[A-Za-z][\w-]*)")
 OPTIONAL_DEPENDENCIES = ("apscheduler",)
 # Commands known to ignore --help: they parse sys.argv by hand and start their work. Running them would do that work, so they are
 # not run, and the test reports the known problem. Remove the entry when the command answers --help.
-KNOWN_WITHOUT_HELP = {
-    "sherlockpipe.exomoon": "the catalog driver ignores --help and starts processing the targets of the catalog",
-}
+KNOWN_WITHOUT_HELP = {}
 
 pytestmark = pytest.mark.smoke
 
