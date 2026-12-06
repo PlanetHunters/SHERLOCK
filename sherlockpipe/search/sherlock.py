@@ -605,7 +605,10 @@ class Sherlock:
                 object_info.oscillation_max_period < object_info.oscillation_min_period:
             logging.info("Stellar oscillation period has been set to empty. Defaulting to 1/3 the minimum search period")
             object_info.oscillation_max_period = sherlock_target.period_min / 3
-        lc_build = self.lcbuilder.build(object_info, object_dir, cpus=sherlock_target.cpu_cores)
+        # Listing everything the archives have for the target costs 10 to 35 s and is only information: it is what
+        # an explore is for, and not worth the wait in a search.
+        lc_build = self.lcbuilder.build(object_info, object_dir, cpus=sherlock_target.cpu_cores,
+                                        log_available_data=self.explore)
         min_transits_count = self.__min_transits_count(lc_build, sherlock_target)
         logging.info('Minimum number of transits: %s', min_transits_count)
         lightcurve_timespan = lc_build.lc.time[len(lc_build.lc.time) - 1] - lc_build.lc.time[0]
