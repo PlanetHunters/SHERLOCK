@@ -19,7 +19,7 @@ confirmed planets: say so in every summary you write.
 |------|---------|--------------|
 | Metadata | `python -m sherlockpipe.update` | Downloads the TOI, KOI and EPIC catalogues SHERLOCK needs. |
 | Search | `python -m sherlockpipe --properties my.yaml` | Downloads the light curve, detrends it and searches for transits iteratively. |
-| Explore | `python -m sherlockpipe --properties my.yaml --explore` | Only the preparation stage: light curve, periodogram and first report, no search. |
+| Explore | `python -m sherlockpipe --properties my.yaml --explore` | Only the preparation stage: light curve, periodogram and first report, no search. The log lists what the archives hold for the target (authors, cadences, sectors): use it to choose `SECTORS` and `AUTHOR`. |
 | Vetting | `python -m sherlockpipe.vet --candidate N` | WATSON vetting plus TRICERATOPS statistical validation of candidate N. |
 | Fit | `python -m sherlockpipe.fit --candidate N` | Bayesian transit fit with allesfitter (nested sampling by default). |
 | Stability | `python -m sherlockpipe.stability --candidate 1,2,3` | N-body stability of the system with REBOUND and SPOCK. |
@@ -147,7 +147,7 @@ Each target gets a directory named `TIC305048087_[2]` (`_all` when all the secto
 | `lc_0.csv`, `lc_1.csv`, ... | The light curve before detrending (`lc_0`) and every detrended version (`time, flux, flux_err`). |
 | `lc_data.csv`, `params_star.csv`, `apertures.yaml`, `properties.yaml` | Raw data, the stellar parameters used, the apertures, and the properties of the run. |
 | `transits_stats.csv` | Depth of every individual transit of every candidate. |
-| `fov/`, `periodicity/`, `rms_mask/`, `detrends/` | Field-of-view plots, periodicity analysis, masked noisy regions and detrending plots. |
+| `fov/`, `periodicity/`, `rms_mask/`, `detrends/` | Field-of-view plots, periodicity analysis, masked noisy regions and detrending plots. In a search the field of view (`fov/`, `tpfs/`, and `*_info.pdf`, which includes it) is made while the signals are searched: if it is not there yet, wait for the run to end before saying it is missing. |
 | `fit_[N]/`, `vet_N/`, `emls_N/` | Created later by the fit, vetting and exomoon commands. |
 
 Columns of `candidates.csv` you will use: `period` (days), `duration` (minutes), `t0` (in the time system of the

@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Performance
+
+- A search of TIC 305048087 (sector 2, 8 cores) goes from 185 s to 118 s, with the same output files:
+  - The figure of the detrends (`detrends/Detrends_<id>.png`) holds every detrend and was drawn and saved once per detrend
+    (six identical files): it is drawn once.
+  - In a search the field-of-view plots and the target info report (`*_info.pdf`) are made in a forked process while the
+    signals are searched, and not before. The sectors still go one after the other (the archives refuse parallel requests).
+    `--explore` makes them in line, as before. Without `fork` everything runs in line.
+  - `lcbuilder` 0.28.0 no longer lists everything the archives hold for the target (10 to 35 s, only written to the log) unless
+    asked, and skips the authors with no data of the mission (`Kepler` is in the default `AUTHOR`; a TESS target searched with it
+    took ~5 s and came back empty). `--explore` asks for the listing, because it is what an explore is for.
+  - Every pool of the package starts its workers with one BLAS thread (`sherlockpipe.threads`), so that the threads of the linear
+    algebra do not wait for one another. A test fails for a `Pool` without it.
+- `dearwatson` 2.3.0: the vetting runs the TRICERATOPS validation next to the rest of it, downloads the TRILEGAL population
+  once and validates the scenarios at the same time (273 s to 191 s with the 5 scenarios of the default, same files).
+  `dearwatson` 2.4.0: the light curve of every pixel in the field-of-view figure is drawn in one axes, 3 to 6 times faster.
+
+### Changed
+
+- Dependencies: `lcbuilder` 0.28.0, `exoml` 1.5.1 and `dearwatson` 2.4.0 (they pin one another exactly).
+- `fov/fov_Flux_pixels[S].png` (`dearwatson` 2.4.0) is the light curve of every pixel without the background that the pixels
+  share and without its own slow trend, every panel in units of the noise of its pixel, with the first and last day of every
+  orbit and the instants when most of the field moves at once in grey and the points below -3 sigma in red. Before, it was the
+  raw flux, dominated in every pixel by the scattered light of the sector.
+
 ### Removed
 
 - The SPOCK stability calculator, which was never used (it was not wired into `run_stability`, `spock` was not
