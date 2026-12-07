@@ -97,6 +97,8 @@ class TtvFitter:
         with open(ttvs_dir + "/settings.csv", 'r+') as f:
             text = f.read()
             text = re.sub('fit_ttvs,False', 'fit_ttvs,True', text)
+            # the analytic transit model of the main fit does not do TTVs: this fit goes back to ellc
+            text = re.sub('only_planets,True', 'only_planets,False', text)
             f.seek(0)
             f.write(text)
             f.truncate()

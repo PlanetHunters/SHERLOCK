@@ -15,6 +15,9 @@ fast_fit,True
 fast_fit_width,${sherlock:fit_width}
 secondary_eclipse,${sherlock:secondary_eclipse}
 phase_curve,False
+# only_planets: the transit is computed with batman instead of ellc (alexfitter >= 1.2.22; 1.2.23 also computes the host density without astropy units): a planet around a sphere does not need ellc,
+# which costs microseconds per point. The TTV fit turns it off (ttvs.py), because the analytic model does not do TTVs,
+only_planets,True
 shift_epoch,True
 #inst_for_${sherlock:name}_epoch,all
 use_stellar_density_prior,True
