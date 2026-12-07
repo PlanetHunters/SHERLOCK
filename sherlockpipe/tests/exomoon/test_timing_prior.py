@@ -343,3 +343,20 @@ def test_the_planet_frame_option_is_checked(tmp_path):
     truth, shifts, data = strong_ttv_fixture()
     with pytest.raises(ValueError):
         emls_for(tmp_path, data, t14(truth), moving_planet_frame="linear")
+
+
+def test_the_quadratic_timing_model_follows_an_arc_of_a_sinusoid():
+    """ttv_quadratic (2026-12-07): 5 epochs over 0.45 of a 400-d, 30-min companion sinusoid. Without the option the
+    model is a line at most and leaves the arc; with it the quadratic is chosen and the residual drops below 3 min.
+    A straight timing trend stays linear (BIC)."""
+    numbers = np.arange(5.0); times = 45.0 * numbers
+    oc = 30 / 1440 * np.sin(2 * np.pi * times / 400 + 0.3); precisions = np.full(5, 0.5 / 1440)
+    line = ExoMoonLeastSquares.fit_timing_model(times, numbers, oc, precisions, times, numbers)
+    quad = ExoMoonLeastSquares.fit_timing_model(times, numbers, oc, precisions, times, numbers, quadratic=True)
+    assert line["name"] in ("none", "linear")
+    assert quad["name"] == "quadratic"
+    assert np.max(np.abs(oc - quad["centres"])) * 1440 < 3 < np.max(np.abs(oc - line["centres"])) * 1440
+    rng = np.random.default_rng(1)
+    trend = 2 / 1440 * numbers + rng.normal(0, 0.5 / 1440, 5)
+    assert ExoMoonLeastSquares.fit_timing_model(times, numbers, trend, precisions, times, numbers,
+                                                quadratic=True)["name"] in ("none", "linear")

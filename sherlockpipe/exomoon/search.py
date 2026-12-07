@@ -94,7 +94,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  moving_exact_periods=300, moving_epoch_planet=True, moving_epoch_t0=False,
                  moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1, -1), moving_timing=True,
                  moving_timing_draws=4000, moving_timing_candidates=1, moving_joint_timing=False,
-                 moving_retro_min_speed=0.05, moving_planet_frame="measured"):
+                 moving_retro_min_speed=0.05, moving_planet_frame="measured",
+                 ttv_quadratic=False):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -359,6 +360,10 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             gain of its barycentre wobble on the measured planet mid-times (`moving_timing_gain`, amplitude bounded by
             the mass its dip allows), and the nulls inject the planet at the measured mid-times, so the statistic is
             calibrated against the real planet timing variations.
+        ttv_quadratic : bool, optional
+            Experimental (default False): the timing model of the planet stage may also be a linear correction plus
+            a curvature (from 5 measured epochs), for a companion's timing variation seen over a fraction of its
+            period (`fit_timing_model`).
         moving_planet_frame : str, optional
             Where the moving search puts the planet of each epoch: "measured" (default), its fitted mid-time, which
             already holds any barycentre wobble of a moon; or "model" (experimental, 2026-12-07), the timing model of
@@ -453,6 +458,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         if moving_planet_frame not in ("measured", "model"):
             raise ValueError(f"moving_planet_frame must be 'measured' or 'model', got {moving_planet_frame!r}")
         self.moving_planet_frame = moving_planet_frame
+        self.ttv_quadratic = bool(ttv_quadratic)
         self.moving_timing = None
         self.fap_combined = None
         self.moving_result = None
