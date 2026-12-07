@@ -165,14 +165,19 @@ class NullDistribution:
         time, flux, flux_err = before_trim.time[order], before_trim.flux[order], before_trim.flux_err[order]
         params = self.null_planet_params()
         pieces, epochs = [], []
-        for t0, valid in zip(self.bary_t0s, valid_offsets):
+        # With the joint planet-timing term the injected planet keeps the measured timing of each epoch, so the nulls
+        # carry the real planet timing variations (from another planet as well as from a moon) and the joint statistic
+        # is calibrated against them.
+        ttvs = list(getattr(self, "ttvs", []) or [])
+        follow = bool(getattr(self, "moving_joint_timing", False)) and len(ttvs) == len(self.bary_t0s)
+        for index, (t0, valid) in enumerate(zip(self.bary_t0s, valid_offsets)):
             if len(valid) == 0:
                 continue
             offset = rng.choice(valid)
             window = np.abs(time - (t0 + offset)) < trim_half_window
             piece_time = time[window] - offset
             piece_exposure = self.exposure_at(time[window])
-            params.t0 = t0
+            params.t0 = t0 + (float(ttvs[index]) if follow else 0.0)
             planet = self.transit_model(params, piece_time, piece_exposure).light_curve(params)
             pieces.append((piece_time, flux[window] * planet, flux_err[window],
                            np.broadcast_to(np.asarray(piece_exposure if piece_exposure is not None else 0.0,

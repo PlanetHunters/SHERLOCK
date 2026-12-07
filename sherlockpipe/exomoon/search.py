@@ -93,7 +93,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  approximate_exact=50, moving_moon=False, moving_phases=16, moving_rank_bin=0.0,
                  moving_exact_periods=300, moving_epoch_planet=True, moving_epoch_t0=False,
                  moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1, -1), moving_timing=True,
-                 moving_timing_draws=4000, moving_timing_candidates=1,
+                 moving_timing_draws=4000, moving_timing_candidates=1, moving_joint_timing=False,
                  moving_retro_min_speed=0.05):
         """Initialize the exomoon least-squares search.
 
@@ -354,6 +354,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             Photometric hypotheses (distinct period peaks, strongest first) the timing check may choose among
             (default 1: the best only). With more, the best keeps half of the weight of the timing probability and
             the others share the rest (`moving_timing_check`).
+        moving_joint_timing : bool, optional
+            Experimental (default False): the moving search scores each hypothesis by its photometric gain plus the
+            gain of its barycentre wobble on the measured planet mid-times (`moving_timing_gain`, amplitude bounded by
+            the mass its dip allows), and the nulls inject the planet at the measured mid-times, so the statistic is
+            calibrated against the real planet timing variations.
         moving_retro_min_speed : float, optional
             With both senses, the retrograde sense is searched only at periods where the moon's own sky velocity
             during the transit, v_m / v_p = 2 pi tau / P, reaches this value (default 0.05; 0 searches it at every
@@ -438,6 +443,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         if int(moving_timing_candidates) < 1:
             raise ValueError(f"moving_timing_candidates must be at least 1, got {moving_timing_candidates}")
         self.moving_timing_candidates = int(moving_timing_candidates)
+        self.moving_joint_timing = bool(moving_joint_timing)
         self.moving_timing = None
         self.fap_combined = None
         self.moving_result = None

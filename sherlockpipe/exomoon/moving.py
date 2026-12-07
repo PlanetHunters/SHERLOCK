@@ -84,11 +84,13 @@ def _coupled_best(m00, m11, m01, v0, v1, a_max, q_max, q_per):
 
 
 def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_of, dt, w, r, shared, local, t0col, inv,
-                 right, speed, impact, u1, u2, i_norm, a_max, q_max, q_per, sense):
+                 right, speed, impact, u1, u2, i_norm, a_max, q_max, q_per, sense, t_on, t_w, t_y, t_n, t_minv, t_xwy,
+                 t_scale):
     """For every period, the best phase: (gain, alpha index, a, q) arrays. Same model as `moving_scan_periods_numpy`.
 
     The planet design is shared columns (n, n_s) plus per-epoch columns (n, n_l): column n_s + n_l e + j of point i is
-    local[i, j] if the point belongs to epoch e, else 0. sense is +1 (prograde) or -1 (retrograde)."""
+    local[i, j] if the point belongs to epoch e, else 0. sense is +1 (prograde) or -1 (retrograde).
+    With t_on, each phase also gets the joint planet-timing gain (see `moving_timing_gain`), times t_scale."""
     n_p, n_a, n = len(periods), len(cos_alpha), len(dt)
     n_e = len(epochs)
     n_s, n_l = shared.shape[1], local.shape[1]
@@ -146,6 +148,21 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
                 v0 -= im_p * right[p1]
                 v1 -= iw_p * right[p1]
             g, amp_a, amp_q = _coupled_best(m00, m11, m01, v0, v1, a_max, q_max, q_per)
+            if t_on:
+                # wobble pattern of the measured planet offsets, -cos(alpha + sense phase_e), after an offset and a
+                # slope (weights t_w); amplitude A = q tau within 0 <= q <= min(q_max, q_per a^1.5)
+                xp0 = 0.0; xp1 = 0.0; pwp = 0.0; pwy = 0.0
+                for e in range(n_e):
+                    ce = np.cos(sense * phase_e[e]); se = np.sin(sense * phase_e[e])
+                    pe = -(ce * cos_alpha[j] - se * sin_alpha[j])
+                    wp = t_w[e] * pe
+                    xp0 += wp; xp1 += wp * t_n[e]; pwp += wp * pe; pwy += wp * t_y[e]
+                m_t = pwp - (xp0 * (t_minv[0, 0] * xp0 + t_minv[0, 1] * xp1) + xp1 * (t_minv[1, 0] * xp0 + t_minv[1, 1] * xp1))
+                v_t = pwy - (xp0 * (t_minv[0, 0] * t_xwy[0] + t_minv[0, 1] * t_xwy[1]) + xp1 * (t_minv[1, 0] * t_xwy[0] + t_minv[1, 1] * t_xwy[1]))
+                if m_t > 0 and v_t > 0:
+                    amp_max = min(q_max, q_per * amp_a ** 1.5) * tau
+                    amp = min(v_t / m_t, amp_max)
+                    g += t_scale * (2 * amp * v_t - amp * amp * m_t)
             if g > best:
                 best = g
                 out_gain[k], out_alpha[k], out_a[k], out_q[k] = g, j, amp_a, amp_q
@@ -270,8 +287,29 @@ class MovingMoonSearch:
                 "speed": 2 * np.pi * params.a / self.planet_period, "impact": params.a * np.cos(inclination),
                 "u": tuple(params.u), "k2_max": k2_max, "q_max": q_max, "q_per_k15": q_per_k15, "max_period": max_period,
                 "chi2_planet": float(np.sum(weights * residual ** 2) - right @ normal_inverse @ right)}
+        prep["timing"] = self.moving_timing_data(epochs) if getattr(self, "moving_joint_timing", False) else None
         prep["binned"] = self.moving_bin(prep)
         return prep
+
+    def moving_timing_data(self, epochs):
+        """Measured planet offsets of the epochs for the joint planet-timing term: dict(y, w, n, minv, xwy) or None.
+        y = ttvs (days), w = 1 / precision^2 (precisions missing or non-positive take the median of the others),
+        n = epoch numbers, X = [1, n]: the offset and slope the term leaves out."""
+        ttvs = np.asarray(getattr(self, "ttvs", []) or [], float)
+        if len(ttvs) != len(epochs) or len(ttvs) < self.MOVING_TIMING_MIN_EPOCHS or not np.all(np.isfinite(ttvs)):
+            return None
+        prec = np.array([np.nan if v is None else float(v) for v in (getattr(self, "ttv_precisions", None) or [None] * len(ttvs))], float)
+        if len(prec) != len(ttvs):
+            prec = np.full(len(ttvs), np.nan)
+        good = np.isfinite(prec) & (prec > 0)
+        if not np.any(good):
+            return None
+        prec[~good] = np.median(prec[good])
+        w = 1.0 / prec ** 2
+        n = np.round((np.asarray(epochs, float) - self.planet_t0) / self.planet_period)
+        X = np.column_stack([np.ones_like(n), n])
+        minv = np.linalg.pinv(X.T @ (X * w[:, None]))
+        return {"y": ttvs, "w": w, "n": n, "minv": minv, "xwy": X.T @ (w * ttvs)}
 
     @staticmethod
     def moving_dense_design(shared, local, epoch_of, n_epochs):
@@ -415,7 +453,38 @@ class MovingMoonSearch:
             np.ascontiguousarray(prep["t0_column"]), prep["normal_inverse"],
             prep["right"], float(prep["speed"]), float(prep["impact"]), float(u1), float(u2),
             float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]),
-            float(sense))
+            float(sense), *self.moving_timing_arrays(prep))
+
+    def moving_timing_arrays(self, prep):
+        """Kernel arguments of the joint planet-timing term: (on, weights, offsets, epoch numbers, (X^T W X)^-1,
+        X^T W y, scale); off (zeros) without moving_joint_timing or measured mid-times."""
+        n_e = len(prep["epochs"]); t = prep.get("timing")
+        if not t:
+            return 0, np.zeros(n_e), np.zeros(n_e), np.zeros(n_e), np.zeros((2, 2)), np.zeros(2), 0.0
+        noise = float(getattr(self, "red_noise_factor", 1.0) or 1.0)
+        return 1, t["w"], t["y"], t["n"], t["minv"], t["xwy"], noise * noise
+
+    def moving_timing_gain(self, prep, period, alphas, sense, amps_a, tau):
+        """Joint planet-timing gain of hypotheses (period, each alpha, sense) with photometric amplitudes amps_a: the
+        chi-squared improvement of the measured planet offsets by the wobble pattern -cos(alpha + sense phase_e), after
+        an offset and a slope, with amplitude q tau, 0 <= q <= min(q_max, q_per a^1.5) (a moon that barely dims the
+        star cannot move its planet much). In photometric gain units (times the red-noise factor squared), so the
+        joint SNR is sqrt(photometric gain + timing gain) / beta. Zeros when the term is off (numpy reference of the
+        kernel)."""
+        on, t_w, t_y, t_n, t_minv, t_xwy, scale = self.moving_timing_arrays(prep)
+        alphas = np.asarray(alphas, float); amps_a = np.asarray(amps_a, float)
+        if not on:
+            return np.zeros(len(alphas))
+        phase = ((np.asarray(prep["epochs"], float) - self.planet_t0) % period) / period * 2 * np.pi
+        pat = -np.cos(alphas[:, None] + sense * phase[None, :])
+        wp = pat * t_w[None, :]
+        xp = np.column_stack([wp.sum(axis=1), (wp * t_n[None, :]).sum(axis=1)])
+        m_t = (wp * pat).sum(axis=1) - np.einsum("ij,jk,ik->i", xp, t_minv, xp)
+        v_t = (wp * t_y[None, :]).sum(axis=1) - xp @ (t_minv @ t_xwy)
+        amp_max = np.minimum(prep["q_max"], prep["q_per_k15"] * np.clip(amps_a, 0, None) ** 1.5) * tau
+        ok = (m_t > 0) & (v_t > 0)
+        amp = np.where(ok, np.minimum(v_t / np.where(m_t > 0, m_t, 1), amp_max), 0.0)
+        return np.where(ok, scale * (2 * amp * v_t - amp * amp * m_t), 0.0)
 
     def moving_scan_periods(self, prep, periods):
         """Best hypothesis over the given periods (all phases): dict or None (compiled kernel, same model as
@@ -479,6 +548,7 @@ class MovingMoonSearch:
             moon = np.where(r2 < 1, -(1 - u1 * (1 - mu) - u2 * (1 - mu) ** 2) / i_norm, 0.0)
             wobble = -prep["t0_column"][None, :] * tau * cosine
             gains, amplitudes = self.moving_gain(prep, moon, wobble)
+            gains = gains + self.moving_timing_gain(prep, period, alphas, sense, amplitudes[:, 0], tau)
             index = int(np.argmax(gains))
             if best is None or gains[index] > best["gain"]:
                 best = {"gain": float(gains[index]), "period": float(period), "alpha": float(alphas[index]),
