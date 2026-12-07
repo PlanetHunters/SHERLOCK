@@ -11,7 +11,9 @@
   variance its wobble pattern explains, ranked against `moving_timing_draws` random hypotheses on the same times, so
   it is calibrated without nulls) and `fap_combined` (the better of the photometric `fap_upper` and Fisher's
   combination with the check, times 2) decides `detected`. A moon the photometry finds alone is never lost. New result
-  keys `fap_combined` and `moving_timing`.
+  keys `fap_combined` and `moving_timing`. Experimental `moving_timing_candidates` (default 1, off): the check may
+  choose among the strongest photometric hypotheses (weighted Bonferroni, the best keeps half of the weight); on 18
+  heavy Kepler moons it recovered 1 at 0.01, with no false alarm on 46 moonless light curves.
 
 ### Removed
 

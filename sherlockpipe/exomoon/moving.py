@@ -542,7 +542,7 @@ class MovingMoonSearch:
 
     MOVING_TIMING_MIN_EPOCHS = 5   # fewest measured mid-times for the planet-timing check
 
-    def moving_timing_check(self, result):
+    def moving_timing_check(self, result, candidates=None):
         """Does the moving-moon hypothesis predict the measured planet timing? dict or None.
 
         The search takes the moon from the photometry alone: each planet sits at its measured mid-time, so the
@@ -556,16 +556,25 @@ class MovingMoonSearch:
         searched senses) on the same times, so a moon unrelated to the timing (noise, another planet) gives p
         uniform whatever the timing: calibrated by construction, without nulls.
 
+        With candidates (the strongest photometric hypotheses, `moving_top_hypotheses`, the best first), the timing
+        may choose among them: each gets its own p, the best keeps half of the weight and the others share the
+        other half, so the weighted p_i / w_i is a valid (weighted Bonferroni) probability; the candidate with the
+        smallest one is `selected`. The photometry still proposes every candidate, so a timing variation from
+        another planet cannot create a moon, only pick among moons the light curve shows.
+
         Parameters
         ----------
         result : dict or None
             The moving-moon result (period, alpha, sense, period_range).
+        candidates : list of dict, optional
+            Photometric hypotheses (period, alpha, sense, snr, ...), the best first.
 
         Returns
         -------
         dict or None
-            {r2, p, epochs, amplitude_minutes, draws}; None without a result or with fewer than
-            MOVING_TIMING_MIN_EPOCHS measured mid-times.
+            {r2, p, epochs, amplitude_minutes, draws} for the best hypothesis, and with candidates
+            selected = {index, period, alpha, sense, snr, k2, q, tau, r2, p, p_weighted, candidates}; None without a
+            result or with fewer than MOVING_TIMING_MIN_EPOCHS measured mid-times.
         """
         if result is None or not np.isfinite(result.get("snr", np.nan)):
             return None
@@ -604,7 +613,63 @@ class MovingMoonSearch:
         random_r2 = explained(patterns(periods, rng.uniform(0, 2 * np.pi, draws), senses))[0]
         p = float((1 + np.sum(random_r2 >= r2)) / (draws + 1)) if r2 > 0 else 1.0
         check = {"r2": r2, "p": p, "epochs": int(len(ttvs)), "amplitude_minutes": amplitude * 1440, "draws": draws}
+        if candidates:
+            hyps = [dict(result)] + [dict(c) for c in candidates
+                                     if abs(c["period"] / result["period"] - 1) > 1e-9 or c["alpha"] != result["alpha"]]
+            c_r2, c_amp = explained(patterns(np.array([h["period"] for h in hyps], float),
+                                             np.array([h["alpha"] for h in hyps], float),
+                                             np.array([h.get("sense", 1) for h in hyps], float)))
+            c_p = np.array([(1 + np.sum(random_r2 >= v)) / (draws + 1) if v > 0 else 1.0 for v in c_r2])
+            n = len(hyps)
+            weights = np.array([1.0] if n == 1 else [0.5] + [0.5 / (n - 1)] * (n - 1))
+            weighted = np.minimum(1.0, c_p / weights)
+            index = int(np.argmin(weighted))
+            chosen = hyps[index]
+            check["selected"] = {"index": index, "period": float(chosen["period"]), "alpha": float(chosen["alpha"]),
+                                 "sense": int(chosen.get("sense", 1)), "snr": float(chosen.get("snr", np.nan)),
+                                 "k2": chosen.get("k2"), "q": chosen.get("q"), "tau": chosen.get("tau"),
+                                 "r2": float(c_r2[index]), "p": float(c_p[index]), "p_weighted": float(weighted[index]),
+                                 "amplitude_minutes": float(c_amp[index] * 1440), "candidates": n}
+            logging.info("Planet-timing check over %d photometric hypotheses: the timing selects number %d (P=%.4f d, "
+                         "SNR %.2f), which explains %.0f %% of the timing variance, weighted p = %.3g", n, index + 1,
+                         chosen["period"], check["selected"]["snr"], 100 * c_r2[index], weighted[index])
         logging.info("Planet-timing check of the moving-moon hypothesis: it explains %.0f %% of the timing variance "
                      "of %d epochs (wobble amplitude %.1f min), p = %.3g against %d random hypotheses",
                      100 * r2, len(ttvs), amplitude * 1440, p, draws)
         return check
+
+    def moving_top_hypotheses(self, prep, count):
+        """The count strongest photometric hypotheses at distinct periods: list of dicts, strongest first.
+
+        Every period of the grid is scored with its best phase (one more pass of the compiled kernel, done once for
+        the observed search, not for the nulls); a hypothesis is kept where its gain is a local maximum along the
+        period grid of its sense, so neighbouring periods of one peak count once.
+        """
+        if prep is None or count < 1 or njit is None:
+            return []
+        periods, _ = self.moving_grid(prep["max_period"], prep.get("tau_widest"))
+        noise = float(getattr(self, "red_noise_factor", 1.0) or 1.0)
+        found = []
+        for sense in self.moving_senses():
+            searched = self.moving_sense_periods(prep, periods, sense)
+            if len(searched) < 3:
+                continue
+            taus = self.moving_taus(prep, searched)
+            counts = self.moving_phase_count(taus)
+            gains = np.zeros(len(searched)); alpha = np.zeros(len(searched)); k2 = np.zeros(len(searched))
+            q = np.zeros(len(searched))
+            for phase_count in np.unique(counts):
+                group = counts == phase_count
+                g, a_index, amps_a, amps_q = self.moving_kernel_arrays(prep, searched[group], sense, phase_count,
+                                                                       taus[group])
+                gains[group] = g
+                alpha[group] = np.linspace(0, 2 * np.pi, int(phase_count), endpoint=False)[a_index]
+                k2[group], q[group] = amps_a, amps_q
+            peak = np.r_[gains[0] > gains[1], (gains[1:-1] >= gains[:-2]) & (gains[1:-1] >= gains[2:]),
+                         gains[-1] > gains[-2]] & (gains > 0)
+            for i in np.flatnonzero(peak):
+                found.append({"period": float(searched[i]), "alpha": float(alpha[i]), "sense": int(sense),
+                              "snr": float(np.sqrt(gains[i])) / noise, "k2": float(k2[i]), "q": float(q[i]),
+                              "tau": float(taus[i])})
+        found.sort(key=lambda h: -h["snr"])
+        return found[:int(count)]

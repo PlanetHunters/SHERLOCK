@@ -78,3 +78,24 @@ def test_the_combination_keeps_a_photometric_detection_and_adds_the_timing_evide
     stub.moving_timing = {"p": 0.002}
     assert stub.combined_false_alarm(0.03) < 0.01                    # timing evidence lifts a marginal moon
     assert stub.combined_false_alarm(None) is None
+
+
+def test_the_timing_selects_the_photometric_candidate_it_matches():
+    """Among photometric candidates, the one whose wobble pattern matches the timing is selected; the best keeps
+    half of the weight, so a match of the best is barely penalised."""
+    rng = np.random.default_rng(11)
+    stub = Stub([0.0] * 12, 12, draws=4000)
+    true = dict(period=3.11, alpha=2.0, sense=1, snr=9.0)
+    stub.ttvs = list(wobble(stub, true["period"], true["alpha"], 1, 25 / 1440) + rng.normal(0, 2 / 1440, 12))
+    best = result(5.3, 0.4, 1); best["snr"] = 10.0
+    others = [dict(period=float(P), alpha=float(a), sense=1, snr=8.0) for P, a in zip(rng.uniform(0.5, 12, 8), rng.uniform(0, 6, 8))]
+    check = stub.moving_timing_check(best, others[:4] + [true] + others[4:])
+    sel = check["selected"]
+    assert sel["period"] == pytest.approx(true["period"])
+    assert sel["candidates"] == 10
+    assert sel["p_weighted"] == pytest.approx(min(1.0, sel["p"] * 2 * 9))   # weight 0.5 / 9 for a non-best candidate
+    assert sel["p_weighted"] < 0.05
+    # the best matching the timing: weight 1/2
+    stub.ttvs = list(wobble(stub, 5.3, 0.4, 1, 25 / 1440) + rng.normal(0, 2 / 1440, 12))
+    check = stub.moving_timing_check(best, others)
+    assert check["selected"]["index"] == 0 and check["selected"]["p_weighted"] == pytest.approx(min(1.0, 2 * check["p"]))

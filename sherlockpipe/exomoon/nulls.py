@@ -506,13 +506,25 @@ class NullDistribution:
 
         With a timing check p (`moving_timing_check`), the better of the photometric fap and Fisher's combination
         of fap and p, times 2 for taking the better of two (Bonferroni): a moon the photometry finds alone is kept
-        (a light moon barely moves its planet), and the wobble of a heavy one adds its evidence. Without a check
-        (no moving search, fewer epochs) it is fap.
+        (a light moon barely moves its planet), and the wobble of a heavy one adds its evidence. When the timing
+        selected one of several photometric candidates, Fisher's combination uses that candidate's photometric
+        value and its weighted timing probability. Without a check (no moving search, fewer epochs) it is fap.
         """
         check = getattr(self, "moving_timing", None)
         if fap is None or not check or check.get("p") is None:
             return fap
-        fisher = float(stats.combine_pvalues([max(float(fap), 1e-300), float(check["p"])], method="fisher").pvalue)
+        selected = check.get("selected")
+        if selected:
+            # The hypothesis the timing selects among the photometric candidates: its own photometric value (its
+            # SNR against the same nulls, never below the best's) and its weighted timing probability.
+            fap_selected = fap
+            if selected["index"] > 0 and np.isfinite(selected.get("snr", np.nan)):
+                upper, _ = self.false_alarm_upper(float(selected["snr"]))
+                fap_selected = max(float(fap), 1.0 if upper is None else float(upper))
+            p_time = float(selected["p_weighted"])
+        else:
+            fap_selected, p_time = float(fap), float(check["p"])
+        fisher = float(stats.combine_pvalues([max(fap_selected, 1e-300), p_time], method="fisher").pvalue)
         return float(min(1.0, 2 * min(float(fap), fisher)))
 
     def run_scrambled_nulls(self, observed_snr):
