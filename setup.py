@@ -29,7 +29,7 @@ setuptools.setup(
     install_requires=[
         "pandoramoon==1.3",
                         'astroplan==0.10.1',
-                        "alexfitter==1.2.21", # Fit
+                        "alexfitter==1.2.23", # Fit
                         'argparse==1.4.0', # All modules
                         "ellc==1.9.0", # Light curve / RV models (Fortran, built with gfortran at install time)
                         'batman-package', # Single-transit models

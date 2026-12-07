@@ -23,6 +23,13 @@
 
 ### Performance
 
+- **The Bayesian fit (`sherlockpipe.fit`) computes the transit with `batman` instead of `ellc`** (`only_planets,True` in the allesfitter
+  template, `alexfitter` 1.2.23). The TTV fit (`ttvs.py`) turns it off, because the analytic model does not do TTVs. On TOI 237.01
+  (TIC 305048087, 2534 points, Gaussian-process baseline, host-density prior, secondary eclipse, 4 cores, tolerance 0.5) the whole fit goes
+  from 1060 s (`alexfitter` 1.2.22 with `only_planets`) to 228 s; the nested sampling alone from ~830 s to 90 s. With `ellc` the same fit
+  had not finished after 32 minutes (stopped there). Per likelihood call, one core: 18.6 ms with `ellc`, 0.19 ms now. The posteriors of the
+  two runs agree: the largest difference of a median is 0.07 sigma. What is left of the 228 s is mostly the noise estimation (~125 s, a
+  Gaussian-process MCMC) and the nested sampling.
 - A search of TIC 305048087 (sector 2, 8 cores) goes from 185 s to 118 s, with the same output files:
   - The figure of the detrends (`detrends/Detrends_<id>.png`) holds every detrend and was drawn and saved once per detrend
     (six identical files): it is drawn once.
