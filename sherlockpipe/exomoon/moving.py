@@ -224,6 +224,12 @@ class MovingMoonSearch:
             # removes that shift and so gives the linear ephemeris whenever a timing model is fitted, leaving the
             # planet timing variations in the residuals (2026-12-05: false moons of SNR 14-38 on companion TTVs).
             ttvs = np.asarray(getattr(self, "ttvs", []), dtype=float)
+            if getattr(self, "moving_planet_frame", "measured") == "model":
+                # 2026-12-07, one timing model: the planet at the fitted timing model (the nuisance part, none,
+                # linear or linear + sinusoid by BIC, `observed_timing_prior`), not at each measured mid-time. The
+                # per-epoch departures from it, where a moon's wobble lives, stay in the data for the wobble column,
+                # tied to the moon phase; a smooth variation from another body goes into the model.
+                ttvs = np.asarray(getattr(self, "ttv_prior_centres", None) or [], dtype=float)
             if len(ttvs) == len(epochs) and np.all(np.isfinite(ttvs)):
                 centres = np.asarray(self.bary_t0s, dtype=float) + ttvs
         planet_mass = float(np.max(self.planet_mass_grid))

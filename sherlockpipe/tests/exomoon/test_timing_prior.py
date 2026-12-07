@@ -316,3 +316,30 @@ def test_planet_timing_variations_do_not_make_a_moving_moon(tmp_path, moving_snr
     best = emls.moving_scan(emls.moving_prepare(*data[1:]))
 
     assert best["snr"] < moving_snr_without_ttv + 1.5
+
+
+def test_the_model_frame_centres_each_planet_on_the_timing_model(tmp_path, moving_snr_without_ttv):
+    """moving_planet_frame="model" (2026-12-07): the planet of each epoch sits on the fitted timing model, not on its
+    own measured mid-time, so the per-epoch departures (where a moon's wobble lives) stay in the data. A smooth
+    sinusoidal TTV from another body is in the model, so it still makes no moon."""
+    truth, shifts, data = strong_ttv_fixture()
+    emls = emls_for(tmp_path, data, t14(truth), skip_fold_fit=True, ttv_prior_width=TINY_MOON_TTV,
+                    moving_moon=True, moving_planet_frame="model")
+    emls.subtract_planet_transit(*data[1:])
+    assert emls.ttv_model["name"] == "sinusoid"
+
+    prep = emls.moving_prepare(*data[1:])
+    best = emls.moving_scan(prep)
+
+    centres = np.asarray(emls.bary_t0s) + np.asarray(emls.ttv_prior_centres)
+    assert not np.allclose(emls.ttv_prior_centres, emls.ttvs)     # model and measured times differ
+    time = np.asarray(data[1], float)
+    kept = np.isin(np.round(time, 9), np.round(centres[prep["epoch_of"]] + prep["dt"], 9))
+    assert kept.sum() == len(prep["dt"])                            # dt is measured from the model centres
+    assert best["snr"] < moving_snr_without_ttv + 1.5
+
+
+def test_the_planet_frame_option_is_checked(tmp_path):
+    truth, shifts, data = strong_ttv_fixture()
+    with pytest.raises(ValueError):
+        emls_for(tmp_path, data, t14(truth), moving_planet_frame="linear")
