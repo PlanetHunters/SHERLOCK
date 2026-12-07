@@ -25,6 +25,7 @@ confirmed planets: say so in every summary you write.
 | Stability | `python -m sherlockpipe.stability --candidate 1,2,3` | N-body stability of the system with REBOUND and SPOCK. |
 | Plan | `python -m sherlockpipe.plan --candidate N --observatories obs.csv` | Observable transits from ground-based observatories. |
 | Exomoons | `python -m sherlockpipe.emls --candidate N` | EMLS exomoon search around candidate N. |
+| Single transits | `python -m sherlockpipe.moriarty --mask_candidate 1,2` | Calibrated MORIARTY search of transits seen once, with WATSON cards and one sheet per event. |
 
 There is no `console_scripts` entry: everything is launched with `python -m`. `sherlockpipe.validate` no longer
 exists; the TRICERATOPS validation is part of `sherlockpipe.vet`. Every command accepts `--help`.
@@ -169,6 +170,7 @@ python -m sherlockpipe.vet  --candidate N          # WATSON + TRICERATOPS; resul
 python -m sherlockpipe.stability --candidate 1,2,3 # stability of the system formed by those candidates
 python -m sherlockpipe.plan --candidate N --observatories observatories.csv
 python -m sherlockpipe.emls --candidate N          # exomoon search; results in emls_N/
+python -m sherlockpipe.moriarty --mask_candidate 1 # single transits; results in moriarty_1/ (moriarty/ without masks)
 ```
 
 - **Fit.** Several candidates at once with `--candidate 1,2`. `--cpus` sets the processes, `--mcmc` uses MCMC instead
@@ -188,6 +190,15 @@ python -m sherlockpipe.emls --candidate N          # exomoon search; results in 
   overrides the forecast mass, `--min_moon_radius` and `--max_moon_radius` set the radii in Earth radii. The results
   are in `emls_N/emls.log` and `emls_N/emls_results.json`. An EMLS detection is a screening result: read the
   log for its false-alarm probability and its checks before calling anything a moon candidate.
+- **Single transits (MORIARTY).** `--mask_candidate 1,2` masks the transits of candidates already found. Every event
+  with network score >= 0.5 (`--min_score`) is reported in `moriarty/events.csv`, `moriarty/cards.csv` and
+  `moriarty/<object id>_moriarty.pdf`: a table of cards and one sheet per event, the most worrying first. A red card
+  means that a mandatory filter of the calibrated search fails (rules, S/N corrected for red noise, transit shape,
+  distance to a gap, background veto); amber, that an optional check warns (centroids, pointing, neighbours,
+  asteroids...) or that the network score is below its calibrated threshold. Only events without red cards and
+  without amber network cards pass every calibrated filter (`candidate` in `events.csv`). The vetoes of the catalogue
+  search that compare many stars at the same time are not applied: check other stars of the sector before trusting an
+  event. The model (47 MB) is downloaded the first time; `--offline` skips the online checks of the cards.
 
 ## Using SHERLOCK from Python
 

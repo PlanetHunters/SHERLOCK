@@ -3,9 +3,15 @@ Single transits (MORIARTY)
 =============================================
 
 The ``moriarty`` module looks for transit events that happen only once in the light curve, or too few times for the
-periodic search to accept them. It runs on the results directory of a SHERLOCK search. MORIARTY uses the SANTO neural network
-of ``exoml`` to predict, along the light curve, the probability of a transit, groups the positive regions into events, fits a
-box-shaped transit to each one and estimates the orbital periods that the event and the data allow.
+periodic search to accept them. It runs on the results directory of a SHERLOCK search.
+
+MORIARTY scores every cadence of the light curve with the fine-tuned SANTO network of ``exoml`` and runs the chain of
+the calibrated single-transit catalogue search (``exoml.santo.single_transits.search_star``): the light curve is cut
+into segments, the network regions become events, the a priori rules (known transits, gaps, momentum dumps, the
+window) select them, each event is characterized (box fit with a polynomial baseline, S/N corrected for red noise,
+transit shape against a step, a sinusoid and a polynomial, periods allowed by the duration, the star and the other
+epochs, planet radius, centroid, pointing and background checks from ``lc_data.csv``) and the calibrated decision is
+applied. Then the WATSON single-transit cards (``dearwatson``) are computed for every event and the report is written.
 
 Usage
 -----
@@ -17,7 +23,12 @@ Run it from the results directory of the target, or give it with ``--object_dir`
    # Search single transits, masking the transits of candidates 1 and 2 that SHERLOCK already found
    python3 -m sherlockpipe.moriarty --mask_candidate 1,2
 
-The first time it runs, the SANTO model is downloaded to ``~/.sherlockpipe/moriarty``. This needs an internet connection.
+   # Without the online checks of the cards, with 4 processes for the characterization
+   python3 -m sherlockpipe.moriarty --offline --cpus 4
+
+The first time it runs, the model (47 MB, the asset of the ``exoml`` release ``moriarty-model-1``) is downloaded to
+``~/.exoml/models`` and its SHA256 is checked. This needs an internet connection. ``--model`` or the environment
+variable ``EXOML_MORIARTY_MODEL`` use a copy that is already on disk.
 
 .. list-table::
    :header-rows: 1
@@ -28,21 +39,73 @@ The first time it runs, the SANTO model is downloaded to ``~/.sherlockpipe/moria
    * - ``--object_dir``
      - Absolute path of the results directory, when it is not the current one.
    * - ``--mask_candidate`` [none]
-     - Candidates of the search, as a comma separated list (1-based), whose transits are masked as already known.
+     - Candidates of the search, as a comma separated list (1-based), whose transits are masked as already known: one
+       transit duration at each side of every mid-transit is left out of the baselines and an event close to one of
+       them is rejected by the rules. The ephemeris of the fit (``fit_[N]``) is used when it exists.
    * - ``--lc_file`` [``lc_predetrends.csv``]
-     - Light curve of the results directory to analyse.
-   * - ``--batch_size`` [256]
-     - Batch size of the neural network predictions.
-   * - ``--threshold`` [0.5]
-     - Probability above which a region of the light curve is classified as a single transit.
+     - Light curve of the results directory to analyse. The calibration used the light curve before any detrend.
+   * - ``--min_score`` [0.5]
+     - Events whose network score is below it are not reported. ``--threshold`` is a deprecated alias.
+   * - ``--cpus`` [1]
+     - Processes for the characterization of the events.
+   * - ``--offline``
+     - Do not query the TIC, TESScut, SkyBoT and ExoFOP for the cards (those cards are then grey).
+   * - ``--model`` [none]
+     - Path of the fine-tuned SANTO model.
+   * - ``--batch_size`` [1024]
+     - Batch size of the network predictions (speed and memory only: the scores do not depend on it).
    * - ``--disable_snr_projected``
-     - Disables the check of the projected SNR that filters the periods whose phase-folded transits would be detectable.
+     - Deprecated and ignored: the calibrated search has no projected S/N filter.
+
+What is reported and what the colours mean
+------------------------------------------
+
+**Every event whose network score reaches** ``--min_score`` (0.5) **is reported**, with one card per check:
+
+* **Red**: a mandatory filter of the calibrated search fails: the a priori rules or the characterization (``Rules``),
+  the S/N corrected for red noise (at least 5), the transit shape (delta BIC at least 25.64), the distance to a gap of
+  0.5 d or more, or to a segment edge (at least 0.5 d), and the background veto (the background rises between 0.5 and
+  1.5 times the depth during the event, with p < 0.01).
+* **Amber**: an optional check warns (centroids, pointing, known asteroids, neighbours, the photometry and the location
+  of the dip in the full-frame images, the other epochs...), even strongly (its note then says ``strong``), or the
+  network score is below its calibrated threshold (0.90 for cadences below 1200 s, 0.55 from 1200 s).
+* Green: nothing to report. Grey: not measured (e.g. offline). Blue: information (a TOI, or other dips that a period
+  would explain).
+
+An event passes every calibrated filter (``candidate`` in ``events.csv``) when it has no red card and its network
+card is not amber. The two shared-time vetoes of the catalogue search (events at the same time on many stars, made by
+the spacecraft) need many stars observed at the same time and are **not applied** to one star: before trusting an
+event, check whether other stars of the same sector show a dip at the same time.
+
+The background card adds the background of ``lc_data.csv`` back to the flux that lcbuilder keeps, which is the PDCSAP
+flux (there is no SAP flux in the results directory), so in a crowded aperture that check is approximate. The
+background veto of the search is the calibrated one.
 
 Results
 -------
 
-The results are written to a ``moriarty`` directory inside the results directory: a csv with the fit of every single transit
-(``<object id>_fit.csv``) and a PDF report.
+The results are written to a ``moriarty`` directory inside the results directory, or ``moriarty_1,2`` when candidates
+1 and 2 are masked. The previous results of the same directory are replaced only when the new search has finished.
+
+* ``events.csv``: every event of the search (``exoml`` ``EVENT_COLUMNS``): ``t0``, ``duration_h``, ``depth_ppt``,
+  ``snr_red``, ``shape_dbic``, ``max_score``, ``gap_distance_d``, the background, centroid and pointing statistics, the
+  periods and the planet radius, ``selection`` and ``status``, one ``pass_*`` column per filter and ``candidate``.
+* ``scores.csv``: the network score of every cadence (``time``, ``score``).
+* ``cards.csv``: one row per event, from the most to the least worrying (a red card counts 3, an amber card 1), with
+  the ``page`` of its sheet in the report, its ``verdict`` (red, amber, green, grey) and, per card,
+  ``<card>_colour``, ``<card>_value`` and ``<card>_note``. It is not written when the cards cannot be computed.
+* ``<object id>_moriarty.pdf``: the report, A4 landscape with the SHERLOCK header. The first page has the star, the
+  settings of the run (the calibrated thresholds, the masked candidates, the model, the versions) and the counts of
+  events by verdict; the second page the whole light curve and the network score with every event shaded in the colour
+  of its verdict and numbered; then the table of cards of all the events, with links to the sheets; then **one page per
+  event, red events included**, in the order of the table: the WATSON single-transit sheet (the segment, the event with
+  the box fit and the alternative models, the background added back, the centroids, the pointing, the network score,
+  the full-frame-image cutout and the location of the dip when online, and the periods allowed by the other epochs).
+* ``moriarty.log`` in the results directory: the log of the run, with one line per event and the filters it fails.
+
+The report never stops the search: every section is built on its own and a section that fails is replaced by a line
+that says why; if the cards cannot be computed, the table shows the filters of the search instead and there are no
+sheets. The PDF is written aside and renamed at the end.
 
 API Reference
 -------------

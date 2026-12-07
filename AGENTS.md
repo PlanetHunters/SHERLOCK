@@ -88,7 +88,7 @@ sherlockpipe/
 ├── vetting/                 # Vetting (dearwatson)
 ├── system_stability/        # Rebound (MEGNO) stability checks
 ├── observation_plan/        # Ground-based observation planning
-├── single_transits/         # Single transit search tools
+├── single_transits/         # MORIARTY: calibrated single-transit search (exoml search_star) and its report (WATSON cards)
 ├── search_zones/            # Habitable zone definitions
 ├── plot/                    # Plotting utilities
 ├── catalog/                 # Catalog helpers (MAST)
@@ -143,6 +143,7 @@ No `console_scripts` in `setup.py`. Entry is via `python -m` module execution or
 | `python3 -m sherlockpipe.fit --candidate N` | Simplified fit from results directory. |
 | `python3 -m sherlockpipe.stability --candidate 1,2,4` | System stability with Rebound and SPOCK. `--candidate` is a comma-separated list. |
 | `python3 -m sherlockpipe.emls --candidate N` | EMLS exomoon search around a candidate (`emls_N/`). |
+| `python3 -m sherlockpipe.moriarty --mask_candidate 1,2` | Calibrated MORIARTY single-transit search (`moriarty/`, `moriarty_1,2/` with masks): `events.csv`, `scores.csv`, `cards.csv`, `<id>_moriarty.pdf`. |
 | `python3 -m sherlockpipe.plan --candidate N --observatories obs.csv` | Observation planning. |
 
 ### Library Entrypoint
@@ -204,7 +205,8 @@ the scientific stack reaches SHERLOCK **through `dearwatson`**, with exact pins 
 foldedleastsquares ──► lcbuilder ──► exoml ──► dearwatson ──► sherlockpipe
 ```
 
-`setup.py` pins `dearwatson` (and `alexfitter`, `rebound`, `astroplan`, ...; `triceratops` comes through `dearwatson`), `dearwatson` pins `exoml==`, `exoml` pins
+`setup.py` pins `dearwatson`, `exoml` (MORIARTY imports `exoml.santo.single_transits` directly: keep this pin equal to the one of
+`dearwatson`), `alexfitter`, `rebound`, `astroplan`, ... (`triceratops` comes through `dearwatson`); `dearwatson` pins `exoml==`, `exoml` pins
 `lcbuilder==` and `lcbuilder` pins `foldedleastsquares==`. **Taking a new `foldedleastsquares` therefore needs a release of
 `lcbuilder`, `exoml` and `dearwatson` first**, and then a pin change here. `setup.py` pins neither `lcbuilder` nor
 `foldedleastsquares`; do not add a pin that conflicts with the one of the package that brings them.
@@ -397,6 +399,9 @@ verify the tag and PyPI). What matters here:
 
 ## Known issues
 
+- On this branch `setup.py` pins `exoml==1.6.0` and `dearwatson==2.5.0`, which are not on PyPI yet (the calibrated MORIARTY
+  search and its cards). Release `exoml` 1.6.0, then `dearwatson` 2.5.0, before releasing SHERLOCK; until then install them
+  from their repositories.
 - `python -m sherlockpipe.haunter` is a standalone script: nothing else in SHERLOCK imports it and the documentation does not
   mention it. It downloads the 10-fold models of the old Haunter (`HAUNTER_MODEL_ZIP_URL`, 6 raw inputs) and runs them with
   `exoml`'s `Haunter.predict_cv`. `exoml` 1.5.0 replaced that implementation (7 inputs, log10 outputs, residual network), whose
