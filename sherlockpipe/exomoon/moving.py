@@ -25,6 +25,12 @@ from the planet's, which changes the length of its dip. The amplitudes stay with
 chi-squared gain over the planet freedoms alone, divided by the red-noise factor, as the template SNR. Mutual
 planet-moon events are not modelled.
 
+Planet-timing check (`moving_timing_check`): the moon is chosen by the photometry alone, so its barycentre wobble,
+absorbed by the measured planet mid-times, adds no evidence; afterwards the hypothesis found predicts the per-epoch
+planet offsets, and their match with the measured mid-times, ranked against random hypotheses on the same times, is
+joined with the photometric false-alarm probability (`combined_false_alarm`). A timing variation from another planet
+cannot choose the moon, and a heavy moon's wobble still counts.
+
 The period grid keeps the moon phase at the last epoch within pi / moving_phases of every hypothesis:
 P_{k+1} = P_k (1 + P_k / (moving_phases T)), T the epoch baseline, with moving_phases phases per period.
 """
@@ -525,6 +531,7 @@ class MovingMoonSearch:
                        int(max(np.max(c) for c in counts.values() if len(c))))
         best["retrograde_periods"] = int(len(self.moving_sense_periods(prep, periods, -1))) if -1 in self.moving_senses() else 0
         best["periods"] = int(len(periods))
+        best["period_range"] = [float(periods[0]), float(periods[-1])]
         best["exact_periods"] = int(len(periods) if ranked is None else ranked)
         logging.info("Moving-moon search: %d periods x %d-%d phases x %d senses (%d hypotheses), best SNR %.2f at "
                      "P=%.4f d, alpha=%.3f rad, %s ((R_m/R_*)^2 %.2e, q %.3g)", len(periods), phase_range[0],
@@ -532,3 +539,72 @@ class MovingMoonSearch:
                      best["snr"], best["period"], best["alpha"],
                      "retrograde" if best.get("sense", 1) < 0 else "prograde", best["k2"], best["q"])
         return best
+
+    MOVING_TIMING_MIN_EPOCHS = 5   # fewest measured mid-times for the planet-timing check
+
+    def moving_timing_check(self, result):
+        """Does the moving-moon hypothesis predict the measured planet timing? dict or None.
+
+        The search takes the moon from the photometry alone: each planet sits at its measured mid-time, so the
+        barycentre wobble of a heavy moon is absorbed by the timing (sampled once per planet orbit it looks like a
+        smooth variation, which a timing model also absorbs), and a timing variation from another planet cannot
+        choose the moon. This check then asks whether the moon found predicts that timing: the planet offset of
+        the wobble column, -q tau cos(alpha + sense phase_e), phase_e = 2 pi ((T_e - t0) mod P) / P, gives the
+        per-epoch pattern p_e = -cos(alpha + sense phase_e); r2 is the share of the measured offsets' variance,
+        after an offset and a slope, that p_e explains with a positive amplitude (0 otherwise). p is the rank of r2
+        among moving_timing_draws random hypotheses (P log-uniform over the searched range, alpha uniform, the
+        searched senses) on the same times, so a moon unrelated to the timing (noise, another planet) gives p
+        uniform whatever the timing: calibrated by construction, without nulls.
+
+        Parameters
+        ----------
+        result : dict or None
+            The moving-moon result (period, alpha, sense, period_range).
+
+        Returns
+        -------
+        dict or None
+            {r2, p, epochs, amplitude_minutes, draws}; None without a result or with fewer than
+            MOVING_TIMING_MIN_EPOCHS measured mid-times.
+        """
+        if result is None or not np.isfinite(result.get("snr", np.nan)):
+            return None
+        ttvs = np.asarray(getattr(self, "ttvs", []) or [], dtype=float)
+        epochs = self.moving_epochs()
+        if len(ttvs) != len(epochs) or len(ttvs) < self.MOVING_TIMING_MIN_EPOCHS or not np.all(np.isfinite(ttvs)):
+            return None
+        numbers = np.round((epochs - self.planet_t0) / self.planet_period)
+        base = np.column_stack([np.ones_like(numbers), numbers])
+        residual0 = ttvs - base @ np.linalg.lstsq(base, ttvs, rcond=None)[0]
+        total = float(np.sum(residual0 ** 2))
+        if total <= 0:
+            return None
+        projector = np.eye(len(ttvs)) - base @ np.linalg.pinv(base)
+
+        def explained(patterns):
+            """r2 and amplitude of each pattern (rows) after the offset and slope; 0 for a negative amplitude."""
+            q = patterns @ projector                      # patterns orthogonal to offset and slope
+            norm = np.sum(q * q, axis=1)
+            amplitude = np.where(norm > 0, (q @ residual0) / np.where(norm > 0, norm, 1), 0.0)
+            r2 = np.where(amplitude > 0, amplitude ** 2 * norm / total, 0.0)
+            return r2, amplitude
+
+        def patterns(periods, alphas, senses):
+            phase = ((epochs[None, :] - self.planet_t0) % periods[:, None]) / periods[:, None] * 2 * np.pi
+            return -np.cos(alphas[:, None] + senses[:, None] * phase)
+
+        r2, amplitude = explained(patterns(np.array([result["period"]]), np.array([result["alpha"]]),
+                                           np.array([result.get("sense", 1)], dtype=float)))
+        r2, amplitude = float(r2[0]), float(amplitude[0])
+        low, high = result.get("period_range") or (result["period"], result["period"])
+        draws = int(getattr(self, "moving_timing_draws", 4000))
+        rng = np.random.default_rng(0 if self.null_seed is None else self.null_seed)
+        periods = np.exp(rng.uniform(np.log(low), np.log(max(high, low * (1 + 1e-9))), draws))
+        senses = rng.choice(np.asarray(self.moving_senses(), dtype=float), draws)
+        random_r2 = explained(patterns(periods, rng.uniform(0, 2 * np.pi, draws), senses))[0]
+        p = float((1 + np.sum(random_r2 >= r2)) / (draws + 1)) if r2 > 0 else 1.0
+        check = {"r2": r2, "p": p, "epochs": int(len(ttvs)), "amplitude_minutes": amplitude * 1440, "draws": draws}
+        logging.info("Planet-timing check of the moving-moon hypothesis: it explains %.0f %% of the timing variance "
+                     "of %d epochs (wobble amplitude %.1f min), p = %.3g against %d random hypotheses",
+                     100 * r2, len(ttvs), amplitude * 1440, p, draws)
+        return check

@@ -92,7 +92,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  follow_large_ttv=True, exclude_epochs=None, approximate_nulls=True, approximate_search=False,
                  approximate_exact=50, moving_moon=False, moving_phases=16, moving_rank_bin=0.0,
                  moving_exact_periods=300, moving_epoch_planet=True, moving_epoch_t0=False,
-                 moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1, -1),
+                 moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1, -1), moving_timing=True,
+                 moving_timing_draws=4000,
                  moving_retro_min_speed=0.05):
         """Initialize the exomoon least-squares search.
 
@@ -318,9 +319,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             exactly scored cells. Default False (every hypothesis scored exactly).
         moving_moon : bool, optional
             Also run the moving-moon search (`MovingMoonSearch`: the moon followed through each transit with the
-            planet wobble, on the curve before the planet subtraction); the detection statistic is then the larger
-            of the template SNR and the moving-moon SNR, in the observed search and in every null search, so the
-            false-alarm probability covers both. Default False (experimental).
+            planet wobble, on the curve before the planet subtraction); the detection statistic is then the
+            moving-moon SNR, in the observed search and in every null search. Default False (experimental).
         moving_phases : int, optional
             Phases per period of the moving-moon grid, which also sets its period step. Default 16.
         moving_rank_bin : float, optional
@@ -343,6 +343,13 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             Largest phase count of the adaptive grid (default 128).
         moving_sense : tuple of int, optional
             Orbital senses of the moving-moon grid, +1 prograde and -1 retrograde (default both).
+        moving_timing : bool, optional
+            With moving_moon, check whether the moon found predicts the measured planet timing
+            (`moving_timing_check`) and join that check with the photometric false-alarm probability
+            (`combined_false_alarm`: the better of the two, times 2), which decides the detection (default True).
+            The photometry alone chooses the moon, so a timing variation from another planet cannot make one.
+        moving_timing_draws : int, optional
+            Random hypotheses that calibrate the planet-timing check (default 4000).
         moving_retro_min_speed : float, optional
             With both senses, the retrograde sense is searched only at periods where the moon's own sky velocity
             during the transit, v_m / v_p = 2 pi tau / P, reaches this value (default 0.05; 0 searches it at every
@@ -420,6 +427,12 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.moving_retro_min_speed = float(moving_retro_min_speed or 0.0)
         if not self.moving_sense or any(sense not in (1, -1) for sense in self.moving_sense):
             raise ValueError(f"moving_sense must hold +1 and/or -1, got {moving_sense}")
+        self.moving_timing_enabled = bool(moving_timing)
+        if int(moving_timing_draws) < 100:
+            raise ValueError(f"moving_timing_draws must be at least 100, got {moving_timing_draws}")
+        self.moving_timing_draws = int(moving_timing_draws)
+        self.moving_timing = None
+        self.fap_combined = None
         self.moving_result = None
         self.detection_statistic = None
         self.null_parts = None
@@ -1275,12 +1288,14 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.check_model_validity()
         self.set_red_noise_factor(before_trim)
         self.moving_result = None
+        self.moving_timing = None
         if self.moving_moon:
             # On the detrended curve before the planet subtraction, with the fitted planet (see `MovingMoonSearch`).
             # Kept for the scrambled-phase nulls, which rerun this search with the moon phases permuted.
             self.moving_prep = self.moving_prepare(before_planet_fit.time, before_planet_fit.flux,
                                                    before_planet_fit.flux_err)
             self.moving_result = self.moving_scan(self.moving_prep)
+            self.moving_timing = self.moving_timing_check(self.moving_result) if self.moving_timing_enabled else None
         if self.planet_shape_check_inputs is not None:
             self.planet_shape_check = self.check_planet_shape(*self.planet_shape_check_inputs,
                                                               noise_factor=self.red_noise_factor)
@@ -1573,6 +1588,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                          "detected" if self.detected else "not detected", self.fap_threshold,
                          "; below 1/(N+1), so extrapolated past the largest null: confirm with more null runs "
                          "(--null_runs 1000 measures 0.01 directly)" if self.fap_extrapolated else "")
+            if self.fap_combined is not None and self.fap_combined != self.fap_upper:
+                logging.info("With the planet-timing check (p = %.3g): combined false-alarm probability %.2g (the "
+                             "better of the photometric value and Fisher's combination, times 2), %s",
+                             self.moving_timing["p"], self.fap_combined,
+                             "detected" if self.detected else "not detected")
             if self.null_fit_rejected:
                 logging.warning("An Anderson-Darling test rejects the Gumbel fit to the %d null SNRs at 5 %%, so "
                                 "the extrapolated false-alarm probability is less reliable", len(self.null_snrs))

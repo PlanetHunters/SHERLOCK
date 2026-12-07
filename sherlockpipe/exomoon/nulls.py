@@ -482,21 +482,38 @@ class NullDistribution:
         return upper, rejected
 
     def assess_false_alarm(self, snr):
-        """Set fap, fap_empirical, fap_upper, fap_extrapolated, null_fit_rejected and detected for an SNR.
+        """Set fap, fap_empirical, fap_upper, fap_extrapolated, null_fit_rejected, fap_combined and detected.
 
-        detected is fap_upper < fap_threshold, so it holds whichever nulls the bootstrap draws; all are
-        None without enough null runs.
+        fap_combined is fap_upper joined with the planet-timing check of the moving-moon hypothesis
+        (`combined_false_alarm`; fap_upper without one). detected is fap_combined < fap_threshold, so it holds
+        whichever nulls the bootstrap draws; all are None without enough null runs.
         """
         self.fap, self.fap_empirical = self.false_alarm(snr)
         if self.fap is None:
             self.fap_upper = self.fap_extrapolated = self.null_fit_rejected = self.detected = None
+            self.fap_combined = None
             return
         self.fap_upper, self.null_fit_rejected = self.false_alarm_upper(snr)
         if self.fap_upper is None:
             self.fap_upper = self.fap
         completed = int(np.sum(np.isfinite(np.asarray(self.null_snrs, dtype=float))))
         self.fap_extrapolated = bool(self.fap < 1 / (completed + 1))
-        self.detected = bool(self.fap_upper < self.fap_threshold)
+        self.fap_combined = self.combined_false_alarm(self.fap_upper)
+        self.detected = bool(self.fap_combined < self.fap_threshold)
+
+    def combined_false_alarm(self, fap):
+        """The false-alarm probability with the planet-timing check of the moving-moon hypothesis, or fap.
+
+        With a timing check p (`moving_timing_check`), the better of the photometric fap and Fisher's combination
+        of fap and p, times 2 for taking the better of two (Bonferroni): a moon the photometry finds alone is kept
+        (a light moon barely moves its planet), and the wobble of a heavy one adds its evidence. Without a check
+        (no moving search, fewer epochs) it is fap.
+        """
+        check = getattr(self, "moving_timing", None)
+        if fap is None or not check or check.get("p") is None:
+            return fap
+        fisher = float(stats.combine_pvalues([max(float(fap), 1e-300), float(check["p"])], method="fisher").pvalue)
+        return float(min(1.0, 2 * min(float(fap), fisher)))
 
     def run_scrambled_nulls(self, observed_snr):
         """Return the SNR of searches with the moon phases of the epochs scrambled (referee comment M1).

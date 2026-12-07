@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- EMLS moving-moon search: a planet-timing check of the moon found (`moving_timing`, default on with
+  `moving_moon`). The search takes the moon from the photometry alone, with each planet at its measured mid-time, so a
+  timing variation from another planet cannot make a moon; but then the barycentre wobble of a heavy moon is absorbed
+  by the timing. The check asks whether the moon found predicts the measured planet timing (share of the timing
+  variance its wobble pattern explains, ranked against `moving_timing_draws` random hypotheses on the same times, so
+  it is calibrated without nulls) and `fap_combined` (the better of the photometric `fap_upper` and Fisher's
+  combination with the check, times 2) decides `detected`. A moon the photometry finds alone is never lost. New result
+  keys `fap_combined` and `moving_timing`.
+
 ### Removed
 
 - The SPOCK stability calculator, which was never used (it was not wired into `run_stability`, `spock` was not
