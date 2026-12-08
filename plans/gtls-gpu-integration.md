@@ -1,5 +1,8 @@
 # GTLS GPU Integration Plan
 
+> Historical plan. Since December 2026 SHERLOCK pins `gputls==2.2.7`, uses it only to scan the periods and computes the
+> statistics with `foldedleastsquares` (see `sherlockpipe/search/GtlsSearcher.py`).
+
 > Historical design notes for the SHERLOCK 1.6.0 GPU integration. Issue
 > [#118](https://github.com/franpoz/SHERLOCK/issues/118) supersedes its
 > vendoring recommendation: SHERLOCK uses the published `gputls==0.6.1`

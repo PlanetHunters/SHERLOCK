@@ -80,7 +80,8 @@ matplotlib may try to open a window and the run can die with an X server error.
 
 **GPU search (optional).** Needs an NVIDIA GPU with a CUDA 13 driver. Install `cupy-cuda13x==14.1.1`,
 `nvidia-cuda-nvrtc==13.0.88` and `nvidia-cuda-runtime==13.0.96` and set `SEARCH_ENGINE: 'gpu'` and `GPU_DEVICE_ID: 0`
-in your YAML. The default is the CPU search.
+in your YAML. The default is the CPU search. GPU candidates found with SHERLOCK 1.8.1 or earlier had wrong per-transit depths,
+transit count, odd/even mismatch, depth error and FAP: search them again.
 
 ## Your first search
 

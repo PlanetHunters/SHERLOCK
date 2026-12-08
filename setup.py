@@ -44,7 +44,7 @@ setuptools.setup(
                         'numba', # ExoMoon analysis and gputls
                         'numpy', # Core numerics and gputls
                         'pytz', # Observation plan: Not using version because it gets the DB updated with each release
-                        'gputls==0.6.1', # GPU TLS backend; CuPy is CUDA-specific and optional
+                        'gputls==2.2.7', # GPU TLS backend; CuPy is CUDA-specific and optional
                         "requests==2.32.3", # OIs management
                         "rebound==4.4.1", # Stability
                         "reproject==0.13.0",

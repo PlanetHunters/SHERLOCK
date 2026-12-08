@@ -67,7 +67,7 @@ packages one by one (``lcbuilder``, ``exoml``, ``keras``...): upgrade ``sherlock
 `requirements.txt <https://github.com/PlanetHunters/SHERLOCK/blob/master/requirements.txt>`_ of the repository is a
 freeze of a tested environment, useful to reproduce it, but it also lists the optional GPU packages.
 
-GPU searches are optional. SHERLOCK installs ``gputls==0.6.1``, but does not
+GPU searches are optional. SHERLOCK installs ``gputls==2.2.7``, but does not
 install CuPy or CUDA runtime packages as base dependencies. To use
 ``SEARCH_ENGINE: gpu``, install the CuPy distribution and any CUDA runtime
 libraries compatible with the NVIDIA driver and CUDA environment on the host.
@@ -78,9 +78,10 @@ For example, on a CUDA 13 environment::
 For other CUDA versions, select the matching CuPy build instead. CPU searches
 do not import the GPU backend or require CuPy.
 
-GTLS 0.6.1 includes search-refinement changes relative to the previously bundled
-0.5.1. Numerical search results are not expected to be identical across those
-versions; revalidate candidates when comparing historical results.
+GPU searches use the GPU only to scan the periods; the best period is refitted and all its statistics are computed by
+the same code as the CPU search. ``gputls`` 2.2.7 and SHERLOCK 1.8.1 or earlier do not give the same numbers: in those
+versions the per-transit depths, transit count, odd/even mismatch, depth error and FAP of a GPU search were wrong, so
+revalidate GPU candidates found with them.
 
 -------------
 Docker usage

@@ -1,19 +1,26 @@
-from types import SimpleNamespace
-
 import numpy as np
+import foldedleastsquares as tls
+from foldedleastsquares.core import search_period
+from foldedleastsquares.stats import spectra
+from foldedleastsquares.validate import validate_args
 
 from lcbuilder.star.starinfo import StarInfo
 
-from sherlockpipe.scoring.helper import compute_border_score, harmonic_spectrum
-from sherlockpipe.search.Searcher import Searcher
+from sherlockpipe.search.TlsSearcher import TlsSearcher
 from sherlockpipe.search.transitresult import TransitResult
 
 
-class GtlsSearcher(Searcher):
-    """GPU TLS searcher backed by the pinned PyPI gputls distribution."""
+class GtlsSearcher(TlsSearcher):
+    """
+    TLS search with the period scan on the GPU (the pinned PyPI ``gputls`` distribution).
+
+    The GPU only computes the chi2 of every trial period, which is the expensive part. The winning period is then
+    refitted with ``foldedleastsquares`` and every statistic (SDE, FAP, transit times, depths, odd/even mismatch,
+    model curves) is computed by the same code as the CPU search.
+    """
 
     def search(self, sherlock_target, time, lc, star_info: StarInfo, transits_min_count: int,
-               run_results, report, cadence, period_grid, detrend_source_period):
+               run_results, report, cadence, period_grid, detrend_source_period) -> TransitResult:
         if sherlock_target.search_engine != "gpu":
             raise ValueError("GTLS is only available for SEARCH_ENGINE='gpu'.")
         if sherlock_target.custom_transit_template is not None:
@@ -24,8 +31,8 @@ class GtlsSearcher(Searcher):
         except ModuleNotFoundError as error:
             if error.name == "gputls":
                 raise ImportError(
-                    "SEARCH_ENGINE='gpu' requires gputls==0.6.1. "
-                    "Install it with 'python -m pip install gputls==0.6.1'."
+                    "SEARCH_ENGINE='gpu' requires gputls==2.2.7. "
+                    "Install it with 'python -m pip install gputls==2.2.7'."
                 ) from error
             if error.name == "cupy":
                 raise ImportError(
@@ -35,14 +42,12 @@ class GtlsSearcher(Searcher):
             raise
 
         template = self._template(sherlock_target.fit_method)
-        periods = np.asarray(period_grid, dtype=float)
+        periods = np.sort(np.asarray(period_grid, dtype=float))
         if periods.size == 0:
             raise ValueError("GTLS requires a non-empty period grid.")
-        search_periods = self._gtls_period_grid(periods)
 
-        model = gtls(t=np.asarray(time, dtype=float), y=np.asarray(lc, dtype=float), verbose=False)
-        power_args = {
-            "periods": search_periods,
+        # Options with the same name and meaning in gputls and foldedleastsquares
+        search_args = {
             "period_min": sherlock_target.period_min,
             "period_max": sherlock_target.period_max,
             "n_transits_min": transits_min_count,
@@ -56,108 +61,66 @@ class GtlsSearcher(Searcher):
             "M_star": star_info.mass,
             "M_star_min": star_info.mass_min,
             "M_star_max": star_info.mass_max,
-            "GPUDeviceID": sherlock_target.gpu_device_id,
-            "bar_location": 0,
         }
         if star_info.ld_coefficients is not None:
-            power_args["u"] = star_info.ld_coefficients
+            search_args["u"] = star_info.ld_coefficients
 
-        gtls_results = model.power(**power_args)
-        results = self._normalize_results(gtls_results, time, lc, star_info)
-        in_transit = self._transit_mask(time, results.period, results.duration, results.T0)
-        border_score = compute_border_score(time, results, in_transit, cadence)
-        harmonic = None
-        if run_results is not None:
-            harmonic = self._is_harmonic(results, run_results, report, detrend_source_period)
-        harmonic_power = harmonic_spectrum(results.periods, results.power)
-        return TransitResult(
-            power_args, results, results.period, results.period_uncertainty,
-            results.duration, results.T0, results.transit_times,
-            results.transit_depths, results.transit_depths_uncertainties,
-            (1 - np.nanmean(results.transit_depths)) * 1000,
-            self._depth_error_ppt(results.transit_depths_uncertainties),
-            results.odd_even_mismatch,
-            (1 - results.depth_mean_even[0]) * 1000,
-            (1 - results.depth_mean_odd[0]) * 1000,
-            results.distinct_transit_count, results.snr, results.SDE,
-            results.FAP, border_score, in_transit, harmonic, harmonic_power,
-            mode="tls"
-        )
+        # foldedleastsquares cleans the data and resolves the template parameters; the GPU searches the same points
+        model = tls.transitleastsquares(time, lc)
+        model, _ = validate_args(model, {**search_args, "period_grid": periods, "show_progress_bar": False})
+
+        power_args = {**search_args, "periods": periods, "GPUDeviceID": sherlock_target.gpu_device_id,
+                      "bar_location": 0}
+        # No dy: both libraries rescale a given one to mean 1, which changes the chi2 scale the SDE depends on
+        gpu_results = gtls(t=model.t, y=model.y, verbose=False).power(**power_args)
+        # As in foldedleastsquares, no period can be worse than a flat line, whose chi2 is the number of points. The SDE
+        # counts the periods below that level, so without this limit it differs from the CPU one
+        chi2 = np.minimum(np.asarray(np.ma.getdata(gpu_results.chi2), dtype=float), len(model.y))
+
+        results = self._tls_results(model, periods, chi2)
+        return self._build_transit_result(power_args, results, time, cadence, run_results, report,
+                                          detrend_source_period)
 
     @staticmethod
-    def _depth_error_ppt(depth_errors):
-        """Combine per-transit flux errors and convert normalized flux to ppt."""
-        return np.sqrt(np.nansum(np.asarray(depth_errors, dtype=float) ** 2)) * 1000 / max(len(depth_errors), 1)
+    def _tls_results(model, periods, chi2):
+        """
+        Builds the ``foldedleastsquares`` results object from a chi2 spectrum computed elsewhere.
+
+        Parameters
+        ----------
+        model : foldedleastsquares.transitleastsquares
+            The search object, with its arguments already validated.
+        periods : numpy.ndarray
+            Trial periods in ascending order.
+        chi2 : numpy.ndarray
+            Lowest chi2 of every trial period.
+        """
+        generator = model.transit_template_generators[model.transit_template]
+        durations = generator.duration_grid(periods, shortest=1 / len(model.t), log_step=model.duration_grid_step)
+        maxwidth_in_samples = int(np.max(durations) * np.size(model.y))
+        maxwidth_in_samples += maxwidth_in_samples % 2
+        lc_cache_overview, lc_arr = generator.get_cache(
+            period_grid=periods, durations=durations, maxwidth_in_samples=maxwidth_in_samples, per=model.per,
+            rp=model.rp, a=model.a, inc=model.inc, ecc=model.ecc, w=model.w, u=model.u, limb_dark=model.limb_dark)
+        chi2_baseline = len(model.y)
+        no_transits_were_fit = len(chi2) > 1 and np.max(chi2) == np.min(chi2)
+        best_period = periods[0] if no_transits_were_fit else \
+            periods[np.argmax(spectra(chi2, model.oversampling_factor, chi2_baseline)[2])]
+        # Duration and depth of the winning period. (foldedleastsquares.power takes the duration from the period with the
+        # lowest chi2, which is not always the winning one when no signal stands out)
+        _, _, best_row, depth = search_period(
+            generator, best_period, t=model.t, y=model.y, dy=model.dy, transit_depth_min=model.transit_depth_min,
+            R_star_min=model.R_star_min, R_star_max=model.R_star_max, M_star_min=model.M_star_min,
+            M_star_max=model.M_star_max, lc_arr=lc_arr, lc_cache_overview=lc_cache_overview,
+            T0_fit_margin=model.T0_fit_margin)
+        chi2red = chi2 / (len(model.t) - 4)
+        return generator.calculate_results(
+            no_transits_were_fit, chi2, chi2red, np.min(chi2), np.min(chi2red), periods,
+            np.full(len(periods), depth), model, lc_arr, best_row, periods, durations,
+            lc_cache_overview["duration"][best_row], maxwidth_in_samples, chi2_baseline)
 
     @staticmethod
     def _template(fit_method):
         if fit_method in ("default", "box", "grazing"):
             return fit_method
         raise ValueError("GTLS supports only the default, box, and grazing templates.")
-
-    @staticmethod
-    def _gtls_period_grid(periods):
-        """Avoid GTLS's zero batch-size bug for small period grids."""
-        if len(periods) >= 100:
-            return periods
-        lower = float(np.min(periods))
-        upper = float(np.max(periods))
-        if lower == upper:
-            upper = lower + max(abs(lower) * 1e-6, 1e-6)
-        return np.linspace(lower, upper, 100)
-
-    @staticmethod
-    def _transit_mask(time, period, duration, t0):
-        return np.abs((time - t0 + 0.5 * period) % period - 0.5 * period) < 0.5 * duration
-
-    def _normalize_results(self, source, time, lc, star_info):
-        periods = np.asarray(source.periods, dtype=float)
-        power = np.asarray(source.power, dtype=float)
-        period = float(np.asarray(source.period).item())
-        duration = float(np.asarray(source.duration).item())
-        t0 = float(np.asarray(source.T0).item())
-        transit_times = np.asarray(source.transitTimes, dtype=float)
-        transit_depths, depth_errors = self._transit_depths(time, lc, transit_times, period, duration)
-        depth_even = np.nanmean(transit_depths[::2]) if len(transit_depths[::2]) else np.nan
-        depth_odd = np.nanmean(transit_depths[1::2]) if len(transit_depths[1::2]) else np.nan
-        mismatch = 0.0 if np.isnan(depth_even) or np.isnan(depth_odd) else abs(depth_even - depth_odd)
-        model = np.ones(len(time))
-        model[self._transit_mask(time, period, duration, t0)] -= float(source.depth)
-        phase = ((time - (t0 + period / 2)) / period) % 1
-        order = np.argsort(phase)
-        model_phase = np.linspace(0, 1, max(len(time), 2))
-        model_folded = np.ones(len(model_phase))
-        model_folded[np.abs(model_phase - 0.5) < duration / (2 * period)] -= float(source.depth)
-        return SimpleNamespace(
-            periods=periods, power=power, chi2=np.asarray(source.chi2), period=period,
-            period_uncertainty=self._period_uncertainty(periods, power), T0=t0,
-            duration=duration, transit_times=transit_times,
-            transit_depths=transit_depths, transit_depths_uncertainties=depth_errors,
-            depth_mean_even=np.asarray([depth_even]), depth_mean_odd=np.asarray([depth_odd]),
-            odd_even_mismatch=mismatch, distinct_transit_count=len(transit_times),
-            snr=float(source.snr), SDE=float(source.SDE), FAP=np.nan,
-            rp_rs=np.sqrt(max(float(source.depth), 0)),
-            model_lightcurve_time=np.asarray(time), model_lightcurve_model=model,
-            model_folded_phase=model_phase, model_folded_model=model_folded,
-            folded_phase=phase[order], folded_y=np.asarray(lc)[order]
-        )
-
-    @staticmethod
-    def _period_uncertainty(periods, power):
-        index = int(np.nanargmax(power))
-        neighbors = []
-        if index:
-            neighbors.append(abs(periods[index] - periods[index - 1]))
-        if index + 1 < len(periods):
-            neighbors.append(abs(periods[index + 1] - periods[index]))
-        return min(neighbors) if neighbors else np.nan
-
-    def _transit_depths(self, time, lc, transit_times, period, duration):
-        depths = []
-        errors = []
-        for transit_time in transit_times:
-            mask = self._transit_mask(time, period, duration, transit_time)
-            values = np.asarray(lc)[mask]
-            depths.append(np.nanmean(values) if len(values) else np.nan)
-            errors.append(np.nanstd(values) / np.sqrt(len(values)) if len(values) else np.nan)
-        return np.asarray(depths), np.asarray(errors)

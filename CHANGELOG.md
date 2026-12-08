@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- **GPU searches (`SEARCH_ENGINE: 'gpu'`) reported wrong statistics.** Every per-transit depth was the mean of all the
+  transits (a periodic mask), epochs without data counted as transits, the odd/even mismatch was always about 0, the
+  per-transit depths were flux levels instead of ppt, the depth error was too small by about the square root of the number
+  of transits and the FAP was NaN. The GPU now only scans the periods; the best one is refitted with
+  `foldedleastsquares` and the statistics are computed by the same code as in the CPU search. `gputls` goes from 0.6.1,
+  which ignored the stellar radius and mass for the durations, lost precision on long light curves and gave more false
+  alarms than the CPU search, to 2.2.7.
 - **`INITIAL_OIS_MASK` did not mask the CTOIs** (their epoch is in `Transit Epoch (BJD)`, read as missing) and passed objects
   without a period, epoch or duration on to the mask. `Sherlock.ois_transit_masks` reads either epoch column, skips those
   objects and epochs that are not a time of the mission, and logs them. The KOIs and K2 objects were masked 2167 d off by
