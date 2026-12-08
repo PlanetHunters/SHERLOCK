@@ -22,7 +22,17 @@ them is rejected with the reason *known transit*. Those events are not new: the 
 the known transits with how many of their transits fall on the light curve and how many the network found, without
 cards or pages (``events.csv`` keeps them). The a priori gap rule of the calibrated search counts the cadences of
 a known transit as missing data, whether they were removed or not, so a star with a short-period planet keeps only part
-of its light curve open to new single transits. The first page of the report gives that **rules coverage**: the
+of its light curve open to new single transits.
+
+Signals of the run. The other signals of the SHERLOCK search (every row of ``candidates.csv`` not given with
+``--candidates``) are **not masked**: the search runs on the whole light curve, without the gaps that masking leaves, and
+an event that falls on a transit of one of them (by the same known-transit rule, with the ephemeris of its fit when
+``fit_[N]`` exists) gets that signal number in the column ``sherlock_signal`` of ``events.csv`` and is listed apart with
+the known transits, as "SHERLOCK signal N (not masked)". So a run without ``--candidates`` already tells which events
+are transits of signals SHERLOCK found and which are not; ``--candidates`` is only needed to take a signal out of the
+search, for example when its transits are so frequent that their events crowd the report.
+
+Rules coverage. The first page of the report gives the **rules coverage**: the
 fraction of the observed time (the stretches of data between gaps of 0.5 d or more) where the rules would accept a new
 transit of 1, 2 and 4 h. On TOI-2079, whose planet b has a period of 1.49 d, it is 95, 91 and 85 % without known
 transits and 69, 50 and 20 % with planets b and c masked.
@@ -61,7 +71,8 @@ variable ``EXOML_MORIARTY_MODEL`` use a copy that is already on disk.
      - Signals of the SHERLOCK search (rows of ``candidates.csv``, 1-based, comma separated, e.g. ``1,2,3``) whose
        transits are known, so that MORIARTY looks for single transits on the light curve without them: one transit
        duration at each side of every mid-transit is left out of the baselines and an event close to one of them is
-       rejected by the rules and listed apart. The ephemeris of the fit (``fit_[N]``) is used when it exists.
+       rejected by the rules and listed apart. The ephemeris of the fit (``fit_[N]``) is used when it exists. The
+       signals not given here are not masked: they only name the events on their transits (``sherlock_signal``).
        ``--mask_candidate`` is the old name and still works.
    * - ``--no_catalog_mask``
      - Do not take the objects of interest of the target in SHERLOCK's TOI, CTOI, KOI and K2 catalogues as known
@@ -113,7 +124,9 @@ The results are written to a ``moriarty`` directory inside the results directory
 
 * ``events.csv``: every event of the search (``exoml`` ``EVENT_COLUMNS``): ``t0``, ``duration_h``, ``depth_ppt``,
   ``snr_red``, ``shape_dbic``, ``max_score``, ``gap_distance_d``, the background, centroid and pointing statistics, the
-  periods and the planet radius, ``selection`` and ``status``, one ``pass_*`` column per filter and ``candidate``.
+  periods and the planet radius, ``selection`` and ``status``, one ``pass_*`` column per filter and ``candidate``, and
+  ``sherlock_signal``: the number of the SHERLOCK signal (row of ``candidates.csv``) whose transit the event falls on,
+  empty when it falls on none (signals given with ``--candidates`` are masked instead, see above).
 * ``scores.csv``: the network score of every cadence (``time``, ``score``).
 * ``cards.csv``: one row per event, from the most to the least worrying (a red card counts 3, an amber card 1), with
   the ``page`` of its sheet in the report, its ``verdict`` (red, amber, green, grey) and, per card,

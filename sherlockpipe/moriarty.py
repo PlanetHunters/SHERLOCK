@@ -17,8 +17,9 @@ def build_parser():
                                          "ABSOLUTE path", required=False)
     ap.add_argument('--candidates', '--mask_candidate', dest='mask_candidate', type=str, default='',
                     help="Signals of the SHERLOCK search (rows of candidates.csv, 1-based, comma separated, e.g. 1,2,3) "
-                         "whose transits are known: MORIARTY looks for single transits on the light curve without "
-                         "them. --mask_candidate is the old name.", required=False)
+                         "whose transits are masked: MORIARTY looks for single transits on the light curve without "
+                         "them. The other signals are not masked: they only name the events on their transits "
+                         "(sherlock_signal in events.csv). --mask_candidate is the old name.", required=False)
     ap.add_argument('--no_catalog_mask', action='store_true', default=False,
                     help="Do not take the objects of interest of the target in SHERLOCK's TOI, CTOI, KOI and K2 "
                          "catalogues (~/.sherlockpipe) as known transits.", required=False)

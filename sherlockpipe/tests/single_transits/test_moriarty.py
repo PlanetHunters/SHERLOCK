@@ -17,7 +17,8 @@ from sherlockpipe.single_transits import report as report_module
 from sherlockpipe.single_transits.run import run_moriarty
 from sherlockpipe.single_transits.search import CARDS_FILE, EVENTS_FILE, SCORES_FILE, TRANSIT_MASKS_FILE, \
     MoriartySearch, known_transits_from_candidates, known_transits_from_masks, mandatory_verdict, report_file_name, \
-    catalog_known_transits, known_event_mask, rules_coverage, run_transit_masks, star_parameters, watson_frame
+    catalog_known_transits, known_event_mask, rules_coverage, run_transit_masks, signal_of_events, star_parameters, \
+    watson_frame
 
 OBJECT_ID = "TIC 1234"
 EVENT_T0S = (1005.3, 1019.7)
@@ -276,6 +277,43 @@ def test_events_at_known_transits_are_listed_apart(tmp_path, fake_network):
         run_moriarty(str(directory), [], online=False, catalog_mask=False)
     assert fake_network["known"] == []
     assert not known_event_mask(pd.DataFrame({"t0": [1.0]}), []).any()
+
+
+def test_the_signals_of_the_run_name_their_events_without_being_masked(tmp_path, fake_network):
+    directory = _object_dir(tmp_path)
+    candidates = pd.read_csv(directory / "candidates.csv")
+    candidates.loc[1, "t0"] = EVENT_T0S[0] - 2 * 7.7          # signal 2 has a transit at the first event
+    candidates.to_csv(directory / "candidates.csv", index=False)
+    with mock.patch.object(report_module, "write_moriarty_report", return_value=None) as write:
+        events = run_moriarty(str(directory), [], online=False, catalog_mask=False)
+    # nothing is masked: the search gets no known transit, so the light curve keeps the transits of the signals
+    assert fake_network["known"] == []
+    assert events["sherlock_signal"].iloc[0] == 2 and np.isnan(events["sherlock_signal"].iloc[1])
+    saved = pd.read_csv(directory / "moriarty" / EVENTS_FILE)
+    assert saved["sherlock_signal"].iloc[0] == 2
+    kwargs = write.call_args.kwargs
+    assert list(kwargs["known_events"]["t0"]) == [EVENT_T0S[0]]
+    assert list(write.call_args.args[2]["t0"]) == [EVENT_T0S[1]]
+    assert [t.name for t in kwargs["known_transits"]] == ["SHERLOCK signal 1 (not masked)",
+                                                          "SHERLOCK signal 2 (not masked)"]
+
+
+def test_a_masked_signal_is_not_named_twice(tmp_path, fake_network):
+    directory = _object_dir(tmp_path)
+    with mock.patch.object(report_module, "write_moriarty_report", return_value=None) as write:
+        run_moriarty(str(directory), [0], online=False, catalog_mask=False)
+    assert [t.name for t in fake_network["known"]] == ["SHERLOCK candidate 1"]
+    assert [t.name for t in write.call_args.kwargs["known_transits"]] == ["SHERLOCK candidate 1",
+                                                                         "SHERLOCK signal 2 (not masked)"]
+
+
+def test_signal_of_events_without_signals_or_events():
+    from exoml.santo.single_transits import KnownTransit
+    assert len(signal_of_events(pd.DataFrame({"t0": []}), [], [])) == 0
+    assert np.isnan(signal_of_events(pd.DataFrame({"t0": [1.0]}), [], [])).all()
+    signal = KnownTransit(epoch=10.0, period=5.0, duration=0.1, name="SHERLOCK signal 3 (not masked)")
+    assert list(signal_of_events(pd.DataFrame({"t0": [20.02, 22.5]}), [signal], [3]))[0] == 3
+    assert np.isnan(signal_of_events(pd.DataFrame({"t0": [22.5]}), [signal], [3])).all()
 
 
 def test_the_report_lists_the_known_transits_and_their_events(tmp_path):

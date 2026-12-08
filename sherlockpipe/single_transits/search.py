@@ -86,11 +86,12 @@ def star_parameters(star_df):
     return star if star.is_valid() else None
 
 
-def known_transits_from_candidates(candidates):
+def known_transits_from_candidates(candidates, name="SHERLOCK candidate {number}"):
     """
     ``exoml`` ``KnownTransit`` objects from rows of SHERLOCK's ``candidates.csv`` (``period`` and ``t0`` in days,
-    ``duration`` in minutes, optional ``per_err``). The search masks one duration at each side of every mid-transit,
-    leaves those cadences out of the baselines and rejects an event close to one of them (``known_transit``).
+    ``duration`` in minutes, optional ``per_err`` and ``number``, the 1-based row). Given to the search, it masks one
+    duration at each side of every mid-transit, leaves those cadences out of the baselines and rejects an event close to
+    one of them (``known_transit``). ``name`` is formatted with ``number``.
     """
     from exoml.santo.single_transits import KnownTransit
     if candidates is None:
@@ -103,7 +104,7 @@ def known_transits_from_candidates(candidates):
         number = pd.to_numeric(row.get('number', index + 1), errors='coerce')
         number = int(number) if np.isfinite(number) else index + 1
         transits.append(KnownTransit(epoch=t0, period=period, duration=duration_days,
-                                     name=f"SHERLOCK candidate {number}",
+                                     name=name.format(number=number),
                                      period_err=float(period_err) if np.isfinite(period_err) else 0.0))
     return transits
 
@@ -243,6 +244,24 @@ def known_event_mask(events, known_transits):
                      for t0 in events['t0']], dtype=bool)
 
 
+def signal_of_events(events, signals, numbers):
+    """
+    For every row of ``events``, the 1-based number of the SHERLOCK signal (row of ``candidates.csv``) whose transit
+    the event falls on, by the known-transit rule of the calibrated search, or NaN. ``signals`` are ``KnownTransit``
+    objects (:func:`known_transits_from_candidates`) and ``numbers`` their signal numbers, in the same order; they only
+    name the events: they are not masked.
+    """
+    if events is None or len(events) == 0 or not signals:
+        return np.full(0 if events is None else len(events), np.nan)
+    from exoml.santo.single_transits import close_to_known_transit
+    from exoml.santo.single_transits.search import TOLERANCE_DAYS
+    out = []
+    for t0 in events['t0']:
+        match = close_to_known_transit(float(t0), signals, TOLERANCE_DAYS)
+        out.append(next((n for s, n in zip(signals, numbers) if s is match), np.nan) if match is not None else np.nan)
+    return np.array(out, dtype=float)
+
+
 def rules_coverage(time, known_transits=(), cadence_s=None, durations_h=COVERAGE_DURATIONS_H, samples=2000,
                    min_gap_days=0.5):
     """
@@ -346,13 +365,19 @@ class MoriartySearch:
         transits too (:func:`catalog_known_transits`).
     catalog_dir : str, optional
         Directory of those catalogues (``~/.sherlockpipe`` by default).
+    signals_df : pandas.DataFrame, optional
+        The other signals of the SHERLOCK run (rows of ``candidates.csv`` with their 1-based ``number``), not masked:
+        the search runs on the whole light curve and an event on one of their transits gets its number in the column
+        ``sherlock_signal`` of ``events.csv`` and is listed with the known transits in the report.
     """
 
     def __init__(self, object_dir, object_id, candidates_df=None, min_score=0.5, lc_file='lc_predetrends.csv',
-                 workers=1, online=True, model_path=None, batch_size=1024, catalog_mask=True, catalog_dir=None):
+                 workers=1, online=True, model_path=None, batch_size=1024, catalog_mask=True, catalog_dir=None,
+                 signals_df=None):
         self.object_dir = os.getcwd() if object_dir is None else object_dir
         self.object_id = object_id
         self.candidates_df = candidates_df if candidates_df is not None and len(candidates_df) > 0 else None
+        self.signals_df = signals_df if signals_df is not None and len(signals_df) > 0 else None
         self.min_score = min_score
         self.lc_file_name = lc_file
         self.workers = max(1, int(workers))
@@ -436,10 +461,16 @@ class MoriartySearch:
         for transit in known:
             logging.info(f"Masking {transit.name}: P={transit.period:.5f} d, T0={transit.epoch:.5f}, "
                          f"duration={transit.duration * 24:.2f} h")
+        signals = known_transits_from_candidates(self.signals_df, name="SHERLOCK signal {number} (not masked)")
+        signal_numbers = [int(n) for n in self.signals_df['number']] if self.signals_df is not None else []
+        for transit in signals:
+            logging.info(f"Naming the events at {transit.name}: P={transit.period:.5f} d, T0={transit.epoch:.5f}, "
+                         f"duration={transit.duration * 24:.2f} h")
         logging.info(f"Scoring {len(time)} cadences of {self.lc_file_name} with the MORIARTY network")
         score_times, scores, model = self.score(time, flux)
         logging.info(f"Model {model}; {len(scores)} segments")
         events = self.search(time, flux, star, known, lc_data, scores)
+        events['sherlock_signal'] = signal_of_events(events, signals, signal_numbers)
         if os.path.exists(moriarty_dir):
             shutil.rmtree(moriarty_dir)
         os.makedirs(moriarty_dir)
@@ -463,15 +494,19 @@ class MoriartySearch:
                          ", ".join(f"{d:g} h {100 * f:.0f}%" for d, f in coverage.items()))
         settings = {'lc_file': self.lc_file_name, 'min_score': self.min_score, 'model': model,
                     'online': self.online, 'workers': self.workers,
-                    'known_transits': [t.name for t in known], 'coverage': coverage}
-        at_known = known_event_mask(events, known)
+                    'known_transits': [t.name for t in known + signals], 'coverage': coverage}
+        at_signal = events['sherlock_signal'].notna().to_numpy() if len(events) else np.zeros(0, dtype=bool)
+        at_known = known_event_mask(events, known) | at_signal
+        for _, row in events.loc[at_signal].iterrows():
+            logging.info(f"Event t0={row['t0']:.4f} is a transit of SHERLOCK signal {int(row['sherlock_signal'])}")
         if at_known.any():
-            logging.info(f"{int(at_known.sum())} events are at known transits: listed apart in the report")
+            logging.info(f"{int(at_known.sum())} events are at known transits or at transits of the SHERLOCK signals: "
+                         f"listed apart in the report")
         tpfs_dir = os.path.join(self.object_dir, 'tpfs')
         pixels = {self.object_id: [tpfs_dir]} if os.path.isdir(tpfs_dir) else None
         from sherlockpipe.single_transits.report import write_moriarty_report
         write_moriarty_report(moriarty_dir, self.object_id, events[~at_known].reset_index(drop=True),
                               watson_frame(lc_df, lc_data, lc_sectors), star_df=star_df, score_table=score_table,
-                              known_transits=known, settings=settings, online=self.online, pixels=pixels,
+                              known_transits=known + signals, settings=settings, online=self.online, pixels=pixels,
                               known_events=events[at_known].reset_index(drop=True))
         return events

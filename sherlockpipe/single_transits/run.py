@@ -71,7 +71,8 @@ def run_moriarty(object_dir, mask_candidates=None, min_score=0.5, lc_file='lc_pr
         Results directory of the target. Defaults to the current directory.
     mask_candidates : list of int, optional
         0-based rows of ``candidates.csv`` whose transits are masked as known (with the ephemeris of their fit,
-        ``fit_[N]``, when it exists).
+        ``fit_[N]``, when it exists). The other rows are not masked: an event on one of their transits gets its signal
+        number in the column ``sherlock_signal`` of ``events.csv`` and is listed with the known transits.
     min_score : float, optional
         Events whose network score is below it are not reported. Default 0.5.
     lc_file : str, optional
@@ -105,6 +106,15 @@ def run_moriarty(object_dir, mask_candidates=None, min_score=0.5, lc_file='lc_pr
         masked['number'] = [index + 1 for index in mask_candidates]
         masked = refine_from_fit(object_dir, masked, masked['number'].tolist())
         masked.reset_index(drop=True, inplace=True)
+    # the other signals of the run are not masked: they only name the events that fall on their transits
+    others = [index for index in range(len(candidates)) if index not in set(mask_candidates or [])]
+    signals = None
+    if others and {'period', 't0', 'duration'} <= set(candidates.columns):
+        signals = candidates.iloc[others].copy()
+        signals['number'] = [index + 1 for index in others]
+        signals = refine_from_fit(object_dir, signals, signals['number'].tolist())
+        signals.reset_index(drop=True, inplace=True)
     moriarty = MoriartySearch(object_dir, object_id, masked, min_score=min_score, lc_file=lc_file, workers=workers,
-                              online=online, model_path=model_path, batch_size=batch_size, catalog_mask=catalog_mask)
+                              online=online, model_path=model_path, batch_size=batch_size, catalog_mask=catalog_mask,
+                              signals_df=signals)
     return moriarty.run()
