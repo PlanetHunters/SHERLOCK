@@ -521,12 +521,20 @@ class MovingMoonSearch:
         if self.moving_use_gpu(prep):
             from sherlockpipe.exomoon import moving_gpu
             schur = self.moving_schur(prep)
-            return moving_gpu.scan_kernel_gpu(
-                np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas), np.asarray(prep["epochs"], float),
-                float(self.planet_t0), prep["epoch_of"], prep["dt"], prep["weights"], prep["residual"], prep["shared"],
-                prep["local"], prep["t0_column"], float(prep["speed"]), float(prep["impact"]), float(u1), float(u2),
-                float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]),
-                float(sense), schur[1], schur[2], schur[3], schur[4])
+            try:
+                return moving_gpu.scan_kernel_gpu(
+                    np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas),
+                    np.asarray(prep["epochs"], float), float(self.planet_t0), prep["epoch_of"], prep["dt"],
+                    prep["weights"], prep["residual"], prep["shared"], prep["local"], prep["t0_column"],
+                    float(prep["speed"]), float(prep["impact"]), float(u1), float(u2), float(1 - u1 / 3 - u2 / 6),
+                    float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]), float(sense), schur[1],
+                    schur[2], schur[3], schur[4])
+            except Exception as error:
+                # A GPU error (for example a CUDA context that cannot be created while other processes start theirs,
+                # seen under WSL with 8 searches at once) must not lose the search: this process continues on the
+                # CPU kernel, which gives the same results.
+                moving_gpu.disable(f"{type(error).__name__}: {error}")
+                logging.warning("Moving scan on the GPU failed (%s); this process continues on the CPU", error)
         return _scan_kernel(
             np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas), np.asarray(prep["epochs"], float),
             float(self.planet_t0), np.asarray(prep["epoch_of"], np.int64), np.ascontiguousarray(prep["dt"]),

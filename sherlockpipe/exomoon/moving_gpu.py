@@ -50,6 +50,11 @@ def available():
     return _STATE["ok"]
 
 
+def disable(reason):
+    """Stop using the GPU in this process (after an error), so later scans run on the CPU."""
+    _STATE["checked"], _STATE["ok"], _STATE["reason"] = True, False, reason
+
+
 def unavailable_reason():
     available()
     return _STATE["reason"]
