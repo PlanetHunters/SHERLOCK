@@ -7,8 +7,8 @@
 - **`INITIAL_OIS_MASK` did not mask the CTOIs** (their epoch is in `Transit Epoch (BJD)`, read as missing) and passed objects
   without a period, epoch or duration on to the mask. `Sherlock.ois_transit_masks` reads either epoch column, skips those
   objects and epochs that are not a time of the mission, and logs them. The KOIs and K2 objects were masked 2167 d off by
-  `LcbuilderHelper.correct_epoch` (BTJD instead of BKJD); that is fixed in `lcbuilder` (branch
-  `fix/mission-epoch-conversion`) and needs its release and a pin here.
+  `LcbuilderHelper.correct_epoch` (BTJD instead of BKJD); that is fixed in `lcbuilder` 0.28.1, which SHERLOCK gets through
+  `exoml==1.6.2`.
 - **The EMLS catalog driver (`python -m sherlockpipe.exomoon`) failed on every target since `lcbuilder` 0.27.0** (August 2026). It
   passed `eleanor_corr_flux` to `LcBuilder.build_object_info`, which dropped it when Eleanor support was removed; the `TypeError`
   was caught per cadence and reported as "No light curve for ...", so a whole catalog run ended without a single search and
@@ -66,6 +66,8 @@
   `--disable_snr_projected` is ignored with a warning. The model is the asset of the `exoml` release `moriarty-model-1`,
   downloaded to `~/.exoml/models` the first time (it was a Dropbox zip in `~/.sherlockpipe/moriarty`), or
   `EXOML_MORIARTY_MODEL`.
+- Pins: `exoml==1.6.2` and `dearwatson==2.5.2`, which bring `lcbuilder==0.28.1` (Kepler and K2 epochs of the objects of interest
+  converted to BKJD; it used BTJD, 2167 d off) and pin one another exactly.
 - Pins: `dearwatson==2.5.1` (local pixel files for the cards) and, now that MORIARTY imports it directly, `exoml==1.6.1` (a
   known transit is named before a missing S/N; `clean_light_curve` and `predict_scores` exported) in `setup.py`.
 
