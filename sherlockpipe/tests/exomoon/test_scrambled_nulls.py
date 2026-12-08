@@ -132,13 +132,14 @@ def test_scrambled_nulls_rerun_the_moving_search(moving_scrambled):
     assert emls.moving_result is not None
     assert len(emls.scramble_parts) == len(emls.scramble_snrs) == 8
     for statistic, template, moving in emls.scramble_parts:
-        assert np.isfinite(moving) and np.isfinite(template) and statistic == pytest.approx(moving)
+        # the template search is not rerun inside the scrambled searches by default (null_templates False)
+        assert np.isfinite(moving) and np.isnan(template) and statistic == pytest.approx(moving)
     assert emls.scramble_snrs == pytest.approx([part[0] for part in emls.scramble_parts])
     assert emls.moving_prep is None  # released after the scrambled searches
 
 
 def test_an_identity_scramble_is_the_real_moving_search(moving_scrambled, tmp_path):
-    emls = scrambled_run(tmp_path, moon_radius=3.0, exposure_time='auto', moving_moon=True)
+    emls = scrambled_run(tmp_path, moon_radius=3.0, exposure_time='auto', moving_moon=True, null_templates=True)
     identity = list(range(len(emls.bary_t0s)))
     phase_map = {float(t0): float(t0) for t0 in emls.bary_t0s}
     statistic, template, moving = emls.scrambled_statistic(phase_map, identity)
