@@ -13,10 +13,14 @@ transit shape against a step, a sinusoid and a polynomial, periods allowed by th
 epochs, planet radius, centroid, pointing and background checks from ``lc_data.csv``) and the calibrated decision is
 applied. Then the WATSON single-transit cards (``dearwatson``) are computed for every event and the report is written.
 
-Known transits. The candidates given with ``--mask_candidate`` and the transits that the SHERLOCK run removed from the
+Known transits. The signals of the SHERLOCK search given with ``--candidates``, the objects of interest of the target in
+the TOI, CTOI, KOI and K2 catalogues that SHERLOCK keeps in ``~/.sherlockpipe`` (unless ``--no_catalog_mask``; with their
+ephemeris uncertainties, CTOI epochs included) and the transits that the SHERLOCK run removed from the
 light curve (``INITIAL_TRANSIT_MASK`` and ``INITIAL_OIS_MASK``, which lcbuilder deletes before ``lc_predetrends.csv`` is
 written; the search lists them in ``transit_masks.csv``) are passed to the search as known transits: an event at one of
-them is rejected with the reason *known transit*. The a priori gap rule of the calibrated search counts the cadences of
+them is rejected with the reason *known transit*. Those events are not new: the report lists them apart, in a table of
+the known transits with how many of their transits fall on the light curve and how many the network found, without
+cards or pages (``events.csv`` keeps them). The a priori gap rule of the calibrated search counts the cadences of
 a known transit as missing data, whether they were removed or not, so a star with a short-period planet keeps only part
 of its light curve open to new single transits. The first page of the report gives that **rules coverage**: the
 fraction of the observed time (the stretches of data between gaps of 0.5 d or more) where the rules would accept a new
@@ -36,7 +40,7 @@ Run it from the results directory of the target, or give it with ``--object_dir`
 .. code-block:: bash
 
    # Search single transits, masking the transits of candidates 1 and 2 that SHERLOCK already found
-   python3 -m sherlockpipe.moriarty --mask_candidate 1,2
+   python3 -m sherlockpipe.moriarty --candidates 1,2,3
 
    # Without the online checks of the cards, with 4 processes for the characterization
    python3 -m sherlockpipe.moriarty --offline --cpus 4
@@ -53,10 +57,15 @@ variable ``EXOML_MORIARTY_MODEL`` use a copy that is already on disk.
      - Meaning
    * - ``--object_dir``
      - Absolute path of the results directory, when it is not the current one.
-   * - ``--mask_candidate`` [none]
-     - Candidates of the search, as a comma separated list (1-based), whose transits are masked as already known: one
-       transit duration at each side of every mid-transit is left out of the baselines and an event close to one of
-       them is rejected by the rules. The ephemeris of the fit (``fit_[N]``) is used when it exists.
+   * - ``--candidates`` [none]
+     - Signals of the SHERLOCK search (rows of ``candidates.csv``, 1-based, comma separated, e.g. ``1,2,3``) whose
+       transits are known, so that MORIARTY looks for single transits on the light curve without them: one transit
+       duration at each side of every mid-transit is left out of the baselines and an event close to one of them is
+       rejected by the rules and listed apart. The ephemeris of the fit (``fit_[N]``) is used when it exists.
+       ``--mask_candidate`` is the old name and still works.
+   * - ``--no_catalog_mask``
+     - Do not take the objects of interest of the target in SHERLOCK's TOI, CTOI, KOI and K2 catalogues as known
+       transits (they are by default; a catalogue that is not downloaded is skipped).
    * - ``--lc_file`` [``lc_predetrends.csv``]
      - Light curve of the results directory to analyse. The calibration used the light curve before any detrend.
    * - ``--min_score`` [0.5]

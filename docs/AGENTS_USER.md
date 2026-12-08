@@ -25,7 +25,7 @@ confirmed planets: say so in every summary you write.
 | Stability | `python -m sherlockpipe.stability --candidate 1,2,3` | N-body stability of the system with REBOUND and SPOCK. |
 | Plan | `python -m sherlockpipe.plan --candidate N --observatories obs.csv` | Observable transits from ground-based observatories. |
 | Exomoons | `python -m sherlockpipe.emls --candidate N` | EMLS exomoon search around candidate N. |
-| Single transits | `python -m sherlockpipe.moriarty --mask_candidate 1,2` | Calibrated MORIARTY search of transits seen once, with WATSON cards and one sheet per event. |
+| Single transits | `python -m sherlockpipe.moriarty --candidates 1,2` | Calibrated MORIARTY search of transits seen once, with WATSON cards and one sheet per event. |
 
 There is no `console_scripts` entry: everything is launched with `python -m`. `sherlockpipe.validate` no longer
 exists; the TRICERATOPS validation is part of `sherlockpipe.vet`. Every command accepts `--help`.
@@ -170,7 +170,7 @@ python -m sherlockpipe.vet  --candidate N          # WATSON + TRICERATOPS; resul
 python -m sherlockpipe.stability --candidate 1,2,3 # stability of the system formed by those candidates
 python -m sherlockpipe.plan --candidate N --observatories observatories.csv
 python -m sherlockpipe.emls --candidate N          # exomoon search; results in emls_N/
-python -m sherlockpipe.moriarty --mask_candidate 1 # single transits; results in moriarty_1/ (moriarty/ without masks)
+python -m sherlockpipe.moriarty --candidates 1  # single transits; results in moriarty_1/ (moriarty/ without masks)
 ```
 
 - **Fit.** Several candidates at once with `--candidate 1,2`. `--cpus` sets the processes, `--mcmc` uses MCMC instead
@@ -190,7 +190,8 @@ python -m sherlockpipe.moriarty --mask_candidate 1 # single transits; results in
   overrides the forecast mass, `--min_moon_radius` and `--max_moon_radius` set the radii in Earth radii. The results
   are in `emls_N/emls.log` and `emls_N/emls_results.json`. An EMLS detection is a screening result: read the
   log for its false-alarm probability and its checks before calling anything a moon candidate.
-- **Single transits (MORIARTY).** `--mask_candidate 1,2` masks the transits of candidates already found; the transits
+- **Single transits (MORIARTY).** `--candidates 1,2` masks the transits of signals already found; the target's TOIs,
+  CTOIs, KOIs and K2 objects of `~/.sherlockpipe` are masked too (`--no_catalog_mask` to skip), and the transits
   masked by the run itself (`INITIAL_TRANSIT_MASK`, `INITIAL_OIS_MASK`, listed in `transit_masks.csv`) are always known
   transits. The first page gives the rules coverage: how much of the light curve stays open to new 1, 2 and 4 h transits
   (known transits close part of it). The pixel cards use the run's `tpfs/`. Every event

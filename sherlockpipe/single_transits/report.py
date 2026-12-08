@@ -221,10 +221,13 @@ class MoriartyReport:
     pixels : dict, optional
         {object_id: target pixel files or directories} for the pixel cards (SHERLOCK's ``tpfs/``); TESScut is
         queried only for the events no local file covers.
+    known_events : pandas.DataFrame, optional
+        The events of the search at a known transit: listed on the first page with the known transits, without cards
+        or pages (``events`` holds the others).
     """
 
     def __init__(self, moriarty_dir, object_id, events, frame, star_df=None, score_table=None, known_transits=(),
-                 settings=None, online=True, pixels=None):
+                 settings=None, online=True, pixels=None, known_events=None):
         self.moriarty_dir = moriarty_dir
         self.object_id = object_id
         self.events = events.reset_index(drop=True) if events is not None else pd.DataFrame()
@@ -235,6 +238,7 @@ class MoriartyReport:
         self.settings = dict(settings or {})
         self.online = online
         self.pixels = pixels
+        self.known_events = known_events.reset_index(drop=True) if known_events is not None else pd.DataFrame()
         self.rows = None            # [(event, inputs, chips)] of WATSON, most worrying first
         self.order = list(range(len(self.events)))   # rows of self.events in the order of the table and the pages
         self.verdicts = [mandatory_verdict(row) for _, row in self.events.iterrows()]
@@ -286,6 +290,8 @@ class MoriartyReport:
             return None
         from watson.single_transit_vetting import cards_table
         table = cards_table(self.rows)
+        if len(table.columns) == 0:   # no event: the header only
+            table = pd.DataFrame(columns=["rank", "object_id", "t0", "verdict"])
         if pages is not None:
             table.insert(1, "page", [pages.get(f"event{rank}") for rank in range(1, len(table) + 1)])
         path = os.path.join(self.moriarty_dir, CARDS_FILE)
@@ -357,7 +363,7 @@ class MoriartyReport:
         model = str(self.settings.get("model", "?"))
         return [["Run", ""], ["Light curve", str(self.settings.get("lc_file", "?"))],
                 ["Cadence of the events (s)", ", ".join(str(c) for c in cadences) or "–"],
-                ["Masked as known", ", ".join(known) if known else "none"],
+                ["Known transits", f"{len(known)} (table below)" if known else "none"],
                 ["Rules coverage", self._coverage_text()],
                 ["Events reported", f"network score >= {self.settings.get('min_score', 0.5):g}"],
                 ["Network threshold (amber)", thresholds], ["S/N red (red)", snr], ["Shape dBIC (red)", shape],
@@ -365,6 +371,35 @@ class MoriartyReport:
                 ["Online checks", "yes" if self.online else "no (--offline)"],
                 ["Model", _short(os.path.basename(model), 40)],
                 ["Versions", f"exoml {_version('exoml', 'exoml')}, dearwatson {_version('dearwatson', 'watson')}"]]
+
+    def _known_rows(self):
+        """One row per known transit: its period, how many of its transits fall on the light curve, and the events of
+        the search at it (the known transits that the network recovers)."""
+        from exoml.santo.single_transits import close_to_known_transit
+        time = np.sort(self.frame["time"].to_numpy(dtype=float)) if self.frame is not None and len(self.frame) else \
+            np.array([])
+        rows = [["Known transit", "Period (d)", "Transits on the light curve", "Events of the network",
+                 "Highest score"]]
+        for transit in self.known_transits:
+            if len(time) and np.isfinite(transit.period) and transit.period > 0:
+                first = np.floor((time[0] - transit.epoch) / transit.period)
+                last = np.ceil((time[-1] - transit.epoch) / transit.period)
+                centres = transit.epoch + transit.period * np.arange(first, last + 1)
+            else:
+                centres = np.array([transit.epoch])
+            on_curve = 0
+            if len(time) > 1:
+                index = np.clip(np.searchsorted(time, centres), 1, len(time) - 1)
+                nearest = np.minimum(np.abs(time[index] - centres), np.abs(time[index - 1] - centres))
+                on_curve = int(np.sum(nearest < transit.duration / 2))
+            on_text = "removed by the run" if on_curve == 0 and "masked by the run" in transit.name else str(on_curve)
+            found = [row for _, row in self.known_events.iterrows()
+                     if close_to_known_transit(float(row["t0"]), [transit]) is not None] \
+                if len(self.known_events) else []
+            best = max((float(row["max_score"]) for row in found), default=np.nan)
+            rows.append([_short(transit.name, 48), _fmt(transit.period, ".5f"), on_text, str(len(found)),
+                         _fmt(best, ".2f")])
+        return rows
 
     def _coverage_text(self):
         coverage = self.settings.get("coverage")
@@ -391,8 +426,14 @@ class MoriartyReport:
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]
         story = [Table([[Table([[f] for f in left], colWidths=[10 * cm], style=cell),
                          Table([[f] for f in right], colWidths=[right_width], style=cell)]],
-                       colWidths=[10.4 * cm, right_width], style=[("VALIGN", (0, 0), (-1, -1), "TOP")] + cell),
-                 Spacer(1, 10), Paragraph("How to read this report", self.styles["h2"])]
+                       colWidths=[10.4 * cm, right_width], style=[("VALIGN", (0, 0), (-1, -1), "TOP")] + cell)]
+        if self.known_transits:
+            try:
+                story += [Spacer(1, 8), self._table(self._known_rows(), [8.0 * cm, 2.6 * cm, 4.4 * cm, 3.8 * cm,
+                                                                         2.6 * cm])]
+            except Exception as error:
+                story += self._failed("known transits", error)
+        story += [Spacer(1, 10), Paragraph("How to read this report", self.styles["h2"])]
         legend = " · ".join(f'<font color="{VERDICT_COLOURS[k]}"><b>{k}</b></font>' for k in VERDICT_COLOURS)
         texts = [
             f"MORIARTY scores every cadence of the light curve with the fine-tuned SANTO network and runs the chain of the "
@@ -414,9 +455,12 @@ class MoriartyReport:
             "whether other stars of the same sector show a dip at the same time before trusting an event.",
             "<b>Rules coverage</b>: the fraction of the observed time where the a priori rules of the calibrated search "
             "would accept a new transit of 1, 2 or 4 h. The rest is lost to data gaps and to the known transits: the "
-            "gap rule counts the cadences of a known transit (masked by the run or with --mask_candidate) as missing "
+            "gap rule counts the cadences of a known transit (the candidates of --candidates, the masks of the run, the catalogue objects) as missing "
             "data, so a star with a short-period planet keeps only part of its light curve open to new single transits. "
-            "An event on a known transit is red with the reason <i>known transit</i>.",
+            "The events at a known transit (the masked candidates, the masks of the run and the objects of interest of "
+            "the target in the TOI, CTOI, KOI and K2 catalogues of SHERLOCK) are not new: they are counted in the table "
+            "of known transits, which shows how many of them the network recovers, and have neither cards nor pages; "
+            "events.csv keeps them.",
             "The background card adds the background of lc_data.csv back to the flux of lcbuilder, which is the "
             "PDCSAP flux (no SAP flux is kept): a crowded aperture makes that check approximate. The calibrated "
             "background veto itself is the one of the search.",
@@ -643,7 +687,7 @@ class _PageMap(dict):
 
 
 def write_moriarty_report(moriarty_dir, object_id, events, frame, star_df=None, score_table=None, known_transits=(),
-                          settings=None, online=True, pixels=None):
+                          settings=None, online=True, pixels=None, known_events=None):
     """
     Writes ``cards.csv`` and ``<object_id>_moriarty.pdf`` into ``moriarty_dir`` and never raises: a problem in the
     report must not stop a SHERLOCK run.
@@ -656,7 +700,7 @@ def write_moriarty_report(moriarty_dir, object_id, events, frame, star_df=None, 
     try:
         return MoriartyReport(moriarty_dir, object_id, events, frame, star_df=star_df, score_table=score_table,
                               known_transits=known_transits, settings=settings, online=online,
-                              pixels=pixels).create()
+                              pixels=pixels, known_events=known_events).create()
     except (Exception, SystemExit):  # some libraries exit instead of raising; KeyboardInterrupt still goes through
         logging.exception("The MORIARTY report could not be written")
         return None

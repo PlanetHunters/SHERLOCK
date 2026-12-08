@@ -17,7 +17,7 @@ from sherlockpipe.single_transits import report as report_module
 from sherlockpipe.single_transits.run import run_moriarty
 from sherlockpipe.single_transits.search import CARDS_FILE, EVENTS_FILE, SCORES_FILE, TRANSIT_MASKS_FILE, \
     MoriartySearch, known_transits_from_candidates, known_transits_from_masks, mandatory_verdict, report_file_name, \
-    rules_coverage, run_transit_masks, star_parameters, watson_frame
+    catalog_known_transits, known_event_mask, rules_coverage, run_transit_masks, star_parameters, watson_frame
 
 OBJECT_ID = "TIC 1234"
 EVENT_T0S = (1005.3, 1019.7)
@@ -227,6 +227,70 @@ def test_the_report_takes_the_target_pixel_files_of_the_run(tmp_path, fake_netwo
     assert set(write.call_args.kwargs["settings"]["coverage"]) == {1.0, 2.0, 4.0}
 
 
+def _catalogues(directory):
+    """Small TOI, CTOI and KOI tables with the columns of SHERLOCK's OisManager files."""
+    pd.DataFrame([{"Object Id": "TIC 1234", "OI": "TOI 9.01", "Epoch (BJD)": 2458001.5, "Epoch (BJD) err": 0.001,
+                   "Period (days)": 3.0, "Period (days) err": 1e-4, "Duration (hours)": 2.0, "Disposition": "PC"},
+                  {"Object Id": "TIC 1234", "OI": "TOI 9.02", "Epoch (BJD)": 2458005.25, "Period (days)": np.nan,
+                   "Duration (hours)": 3.0, "Disposition": "PC"},
+                  {"Object Id": "TIC 1234", "OI": "TOI 9.03", "Epoch (BJD)": np.nan, "Period (days)": 2.0,
+                   "Duration (hours)": 1.0},
+                  {"Object Id": "TIC 999", "OI": "TOI 1.01", "Epoch (BJD)": 2458001.0, "Period (days)": 1.0,
+                   "Duration (hours)": 1.0}]).to_csv(directory / "tois.csv", index=False)
+    pd.DataFrame([{"Object Id": "TIC 1234", "OI": "CTOI 1234.01", "Transit Epoch (BJD)": 2458002.0,
+                   "Period (days)": 5.0, "Duration (hours)": 2.5},
+                  {"Object Id": "TIC 1234", "OI": "CTOI 1234.02", "Transit Epoch (BJD)": 24580020.0,
+                   "Period (days)": 5.0, "Duration (hours)": 2.5}]).to_csv(directory / "ctois.csv", index=False)
+    pd.DataFrame([{"Object Id": "KIC 77", "OI": "K00077.01", "Epoch (BJD)": 2454953.5, "Period (days)": 10.0,
+                   "Duration (hours)": 4.0, "Disposition": "CONFIRMED"}]).to_csv(directory / "kois.csv", index=False)
+    return directory
+
+
+def test_the_catalogues_give_the_known_transits_of_the_target_in_mission_time(tmp_path):
+    directory = _catalogues(tmp_path)
+    known = catalog_known_transits("TIC 1234", str(directory))
+    assert [t.name for t in known] == ["TOI 9.01 (PC, catalogue)", "TOI 9.02 (PC, catalogue)",
+                                       "CTOI 1234.01 (catalogue)"]
+    assert known[0].epoch == pytest.approx(1001.5) and known[0].period_err == pytest.approx(1e-4)
+    assert np.isnan(known[1].period) and known[2].epoch == pytest.approx(1002.0)
+    kepler = catalog_known_transits("KIC 77", str(directory))
+    assert kepler[0].epoch == pytest.approx(2454953.5 - 2454833.0)          # BKJD, not BTJD
+    assert catalog_known_transits("TIC 1234", str(tmp_path / "missing")) == []
+    assert catalog_known_transits("Gaia 1", str(directory)) == []
+
+
+def test_events_at_known_transits_are_listed_apart(tmp_path, fake_network):
+    directory = _object_dir(tmp_path)
+    (tmp_path / "catalogues").mkdir()
+    catalogues = _catalogues(tmp_path / "catalogues")
+    # TOI 9.02 (single, 1005.25 BTJD, 3 h) sits 0.05 d from the first event: the event is at a known transit
+    with mock.patch.object(report_module, "write_moriarty_report", return_value=None) as write, \
+            mock.patch("sherlockpipe.single_transits.search.catalog_known_transits",
+                       side_effect=lambda object_id, directory=None: catalog_known_transits(object_id, str(catalogues))):
+        events = run_moriarty(str(directory), [], online=False)
+    assert len(events) == 2 and "TOI 9.02 (PC, catalogue)" in [t.name for t in fake_network["known"]]
+    kwargs = write.call_args.kwargs
+    assert list(kwargs["known_events"]["t0"]) == [EVENT_T0S[0]]
+    assert list(write.call_args.args[2]["t0"]) == [EVENT_T0S[1]]
+    with mock.patch.object(report_module, "write_moriarty_report", return_value=None):
+        run_moriarty(str(directory), [], online=False, catalog_mask=False)
+    assert fake_network["known"] == []
+    assert not known_event_mask(pd.DataFrame({"t0": [1.0]}), []).any()
+
+
+def test_the_report_lists_the_known_transits_and_their_events(tmp_path):
+    from exoml.santo.single_transits import KnownTransit
+    events = _events()
+    known = [KnownTransit(epoch=1005.3, period=np.nan, duration=0.2, name="TOI 9.02 (PC, catalogue)"),
+             KnownTransit(epoch=1001.1, period=3.3, duration=0.08, name="user mask 1 (masked by the run)")]
+    frame = watson_frame(pd.read_csv(_object_dir(tmp_path) / "lc_predetrends.csv"))
+    report = report_module.MoriartyReport(str(tmp_path), OBJECT_ID, events.iloc[[1]], frame, known_transits=known,
+                                          known_events=events.iloc[[0]], online=False)
+    rows = report._known_rows()
+    assert rows[1][0].startswith("TOI 9.02") and rows[1][2:4] == ["1", "1"]
+    assert rows[2][3] == "0"
+
+
 def test_a_failed_search_keeps_the_previous_results(tmp_path):
     directory = _object_dir(tmp_path)
     (directory / "moriarty").mkdir()
@@ -252,7 +316,13 @@ def test_the_command_passes_its_options_to_the_run():
         moriarty_cli.main(["--object_dir", "/data/x", "--mask_candidate", "2", "--min_score", "0.6", "--cpus", "3",
                            "--offline", "--model", "/m.keras", "--disable_snr_projected"])
     run.assert_called_once_with("/data/x", [1], min_score=0.6, lc_file="lc_predetrends.csv", workers=3,
-                                online=False, model_path="/m.keras", batch_size=1024)
+                                online=False, model_path="/m.keras", batch_size=1024, catalog_mask=True)
+
+
+def test_the_candidates_option_and_the_catalogue_switch():
+    with mock.patch("sherlockpipe.single_transits.run.run_moriarty", autospec=True) as run:
+        moriarty_cli.main(["--candidates", "1,2,3", "--no_catalog_mask"])
+    assert run.call_args.args[1] == [0, 1, 2] and run.call_args.kwargs["catalog_mask"] is False
 
 
 # ---------------------------------------------------------------------------------------------- the real chain
@@ -278,7 +348,8 @@ def test_the_real_chain_on_a_stored_light_curve(tmp_path):
     directory.mkdir()
     for name in ("lc_0.csv", "lc.csv", "lc_data.csv", "params_star.csv", "candidates.csv"):
         shutil.copy(os.path.join(ENDPOINTS_DATA, name), directory / name)
-    events = run_moriarty(str(directory), [0], lc_file="lc_0.csv", online=False)
+    # the catalogue of this machine is not part of the test: TOI-2015.01 would take every event of this light curve
+    events = run_moriarty(str(directory), [0], lc_file="lc_0.csv", online=False, catalog_mask=False)
     output = directory / "moriarty_1"
     names = set(os.listdir(output))
     assert {EVENTS_FILE, SCORES_FILE, CARDS_FILE, report_file_name("TIC 368287008")} <= names

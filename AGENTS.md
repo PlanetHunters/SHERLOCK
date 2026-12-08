@@ -143,7 +143,7 @@ No `console_scripts` in `setup.py`. Entry is via `python -m` module execution or
 | `python3 -m sherlockpipe.fit --candidate N` | Simplified fit from results directory. |
 | `python3 -m sherlockpipe.stability --candidate 1,2,4` | System stability with Rebound and SPOCK. `--candidate` is a comma-separated list. |
 | `python3 -m sherlockpipe.emls --candidate N` | EMLS exomoon search around a candidate (`emls_N/`). |
-| `python3 -m sherlockpipe.moriarty --mask_candidate 1,2` | Calibrated MORIARTY single-transit search (`moriarty/`, `moriarty_1,2/` with masks): `events.csv`, `scores.csv`, `cards.csv`, `<id>_moriarty.pdf`. |
+| `python3 -m sherlockpipe.moriarty --candidates 1,2` | Calibrated MORIARTY single-transit search (`moriarty/`, `moriarty_1,2/` with masks): `events.csv`, `scores.csv`, `cards.csv`, `<id>_moriarty.pdf`. |
 | `python3 -m sherlockpipe.plan --candidate N --observatories obs.csv` | Observation planning. |
 
 ### Library Entrypoint

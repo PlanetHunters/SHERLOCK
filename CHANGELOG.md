@@ -34,8 +34,16 @@
 - **Transits masked by the run are known transits for MORIARTY.** lcbuilder deletes the cadences of the
   `INITIAL_TRANSIT_MASK` and `INITIAL_OIS_MASK` transits before `lc_predetrends.csv` is written; the search now writes
   them to `transit_masks.csv` in the results directory (`source`, `name`, `P`, `T0`, `D` in minutes) and MORIARTY passes
-  them to the search as known transits, as it does with `--mask_candidate` (older runs: the `INITIAL_TRANSIT_MASK` of
+  them to the search as known transits, as it does with `--candidates` (older runs: the `INITIAL_TRANSIT_MASK` of
   `properties.yaml`). An event at one of them is named a known transit instead of failing the gap rule.
+- `--candidates 1,2,3` is the new name of `--mask_candidate` (still accepted): the signals of the SHERLOCK search whose
+  transits are known. **The objects of interest of the target in SHERLOCK's TOI, CTOI, KOI and K2 catalogues
+  (`~/.sherlockpipe`) are known transits too by default** (`--no_catalog_mask` to skip), with their ephemeris
+  uncertainties, the epochs in the mission time of the identifier (BKJD for Kepler and K2) and the CTOI epochs read
+  from their own column. The events at a known transit stay in `events.csv` but the report lists them apart, in a table
+  of the known transits (transits on the light curve, events of the network at them, highest score), without cards or
+  pages: on TOI-2079, the 8 events are transits of TOI-2079.01 and .02 and the report has no new event.
+- `cards.csv` is written with its header only when there is no new event (it failed before).
 - The report gives the **rules coverage**: the fraction of the observed time (stretches of data between gaps of 0.5 d
   or more) where the a priori rules would accept a new transit of 1, 2 and 4 h. The calibrated gap rule counts the
   cadences of a known transit as missing data, so a star with a short-period planet keeps only part of its light curve

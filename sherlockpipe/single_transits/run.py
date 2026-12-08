@@ -61,7 +61,7 @@ def configure_logging(log_file):
 
 
 def run_moriarty(object_dir, mask_candidates=None, min_score=0.5, lc_file='lc_predetrends.csv', workers=1,
-                 online=True, model_path=None, batch_size=1024):
+                 online=True, model_path=None, batch_size=1024, catalog_mask=True):
     """
     Runs the calibrated MORIARTY single-transit search on a SHERLOCK results directory.
 
@@ -84,6 +84,9 @@ def run_moriarty(object_dir, mask_candidates=None, min_score=0.5, lc_file='lc_pr
         Fine-tuned SANTO model; by default ``EXOML_MORIARTY_MODEL`` or the copy downloaded to ``~/.exoml/models``.
     batch_size : int, optional
         Batch size of the network predictions. Default 1024.
+    catalog_mask : bool, optional
+        Whether the objects of interest of the target in SHERLOCK's TOI, CTOI, KOI and K2 catalogues are known
+        transits too. Default True.
 
     Returns
     -------
@@ -103,5 +106,5 @@ def run_moriarty(object_dir, mask_candidates=None, min_score=0.5, lc_file='lc_pr
         masked = refine_from_fit(object_dir, masked, masked['number'].tolist())
         masked.reset_index(drop=True, inplace=True)
     moriarty = MoriartySearch(object_dir, object_id, masked, min_score=min_score, lc_file=lc_file, workers=workers,
-                              online=online, model_path=model_path, batch_size=batch_size)
+                              online=online, model_path=model_path, batch_size=batch_size, catalog_mask=catalog_mask)
     return moriarty.run()
