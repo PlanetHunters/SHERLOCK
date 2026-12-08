@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- **`INITIAL_OIS_MASK` did not mask the CTOIs** (their epoch is in `Transit Epoch (BJD)`, read as missing) and passed objects
+  without a period, epoch or duration on to the mask. `Sherlock.ois_transit_masks` reads either epoch column, skips those
+  objects and epochs that are not a time of the mission, and logs them. The KOIs and K2 objects were masked 2167 d off by
+  `LcbuilderHelper.correct_epoch` (BTJD instead of BKJD); that is fixed in `lcbuilder` (branch
+  `fix/mission-epoch-conversion`) and needs its release and a pin here.
 - **The EMLS catalog driver (`python -m sherlockpipe.exomoon`) failed on every target since `lcbuilder` 0.27.0** (August 2026). It
   passed `eleanor_corr_flux` to `LcBuilder.build_object_info`, which dropped it when Eleanor support was removed; the `TypeError`
   was caught per cadence and reported as "No light curve for ...", so a whole catalog run ended without a single search and
