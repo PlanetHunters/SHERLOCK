@@ -691,8 +691,7 @@ class Sherlock:
             target_ois = target_ois[target_ois["OI"].notnull()]
             transits_dict = Sherlock.ois_transit_masks(target_ois, mission)
             lc_build.lc = LcbuilderHelper.mask_transits_dict(lc_build.lc, transits_dict)
-            lc_build.ois_transit_masks = [dict(mask, name=f"OI {oi_row['OI']}") for mask, (_, oi_row)
-                                          in zip(transits_dict, target_ois.iterrows())]
+            lc_build.ois_transit_masks = transits_dict
         return lc_build
 
     @staticmethod
@@ -925,7 +924,7 @@ class Sherlock:
 
         :param pandas.DataFrame target_ois: rows of the objects of interest of the target
         :param str mission: the lcbuilder mission of the target
-        :return list: one dict per masked object
+        :return list: one dict per masked object, with its ``name`` (the ``OI`` column)
         """
         def first_finite(row, columns):
             for column in columns:
@@ -946,7 +945,7 @@ class Sherlock:
             if not -1e4 < epoch < 1e5:
                 logging.warning("OI %s not masked: its epoch is not a time of the mission", oi_row.get('OI'))
                 continue
-            masks.append({'P': period, 'T0': epoch, 'D': duration * 60 * 2})
+            masks.append({'P': period, 'T0': epoch, 'D': duration * 60 * 2, 'name': str(oi_row.get('OI'))})
         return masks
 
     def __find_matching_oi(self, object_info, period, epoch):

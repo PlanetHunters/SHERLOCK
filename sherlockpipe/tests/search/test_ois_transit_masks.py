@@ -16,6 +16,7 @@ def test_tois_and_ctois_are_masked_with_their_own_epoch_columns():
     masks = Sherlock.ois_transit_masks(ois, constants.MISSION_TESS)
     assert [m["T0"] for m in masks] == pytest.approx([1355.25, 1400.5])
     assert [m["D"] for m in masks] == pytest.approx([180.0, 120.0])          # twice the duration, in minutes
+    assert [m["name"] for m in masks] == ["TOI 237.01", "CTOI 1.01"]
 
 
 def test_objects_without_ephemeris_or_with_impossible_epochs_are_skipped():
@@ -25,3 +26,7 @@ def test_objects_without_ephemeris_or_with_impossible_epochs_are_skipped():
         {"OI": "typo", "Transit Epoch (BJD)": 24588985.7, "Period (days)": 2.0, "Duration (hours)": 1.0},
         {"OI": "no duration", "Epoch (BJD)": 2458400.5, "Period (days)": 2.0, "Duration (hours)": np.nan}])
     assert Sherlock.ois_transit_masks(ois, constants.MISSION_TESS) == []
+    # a skipped object does not shift the names of the others
+    kept = pd.concat([ois, pd.DataFrame([{"OI": "TOI 9.01", "Epoch (BJD)": 2458400.5, "Period (days)": 3.0,
+                                         "Duration (hours)": 2.0}])])
+    assert [m["name"] for m in Sherlock.ois_transit_masks(kept, constants.MISSION_TESS)] == ["TOI 9.01"]
