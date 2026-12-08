@@ -105,15 +105,16 @@ You can run SHERLOCK PIPEline as a standalone package by using:
 
 ### GPU setup
 
-SHERLOCK installs the pinned `gputls==0.6.1` PyPI distribution. CPU searches do
+SHERLOCK installs the pinned `gputls==2.2.7` PyPI distribution. CPU searches do
 not require CuPy or a CUDA driver; GPU searches require an NVIDIA GPU, a
 compatible CUDA runtime/driver, and a CuPy build matching that CUDA version.
 CuPy is not installed by SHERLOCK's base dependencies. Select and install the
 appropriate CuPy distribution for your system before enabling
 `SEARCH_ENGINE: 'gpu'`.
-GTLS 0.6.1 has search-refinement changes relative to the previously bundled
-0.5.1. Numerical search results are not claimed to be identical across the
-upgrade; revalidate candidates when comparing results from those versions.
+GPU searches use the GPU only to scan the periods; the best period is refitted and all its statistics are computed by
+the same code as the CPU search. `gputls` 2.2.7 and SHERLOCK 1.8.1 or earlier do not give the same numbers: in those
+versions the per-transit depths, transit count, odd/even mismatch, depth error and FAP of a GPU search were wrong, so
+revalidate GPU candidates found with them.
 
 ```bash
 conda activate sherlock311

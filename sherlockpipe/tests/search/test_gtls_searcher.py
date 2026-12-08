@@ -2,42 +2,132 @@ import builtins
 import sys
 from types import ModuleType, SimpleNamespace
 
+import foldedleastsquares as tls
 import numpy as np
 import pytest
 
 from sherlockpipe.search.GtlsSearcher import GtlsSearcher
+from sherlockpipe.search.TlsSearcher import TlsSearcher
+
+PERIOD = 4.0
+EPOCH = 1.3
+DURATION = 0.16
+ODD_DEPTH = 0.006
+EVEN_DEPTH = 0.012
+PERIODS = np.linspace(3.5, 4.5, 400)
 
 
-def _source_result():
+def _curve():
+    """Transits of alternating depth and a gap of several periods without data."""
+    time = np.arange(0.0, 54.0, 0.02)
+    time = time[(time < 15.0) | (time > 36.0)]
+    flux = 1 + np.random.default_rng(118).normal(0.0, 0.0005, len(time))
+    epoch = np.round((time - EPOCH) / PERIOD).astype(int)
+    in_transit = np.abs(time - EPOCH - epoch * PERIOD) < DURATION / 2
+    flux[in_transit] -= np.where(epoch[in_transit] % 2, ODD_DEPTH, EVEN_DEPTH)
+    return time, flux
+
+
+def _target(engine="gpu", device=0):
     return SimpleNamespace(
-        periods=np.array([1.0, 2.0, 3.0]),
-        power=np.array([1.0, 2.0, 1.5]),
-        chi2=np.array([3.0, 2.0, 2.5]),
-        period=2.0,
-        duration=0.2,
-        T0=0.5,
-        transitTimes=np.array([0.5, 2.5, 4.5]),
-        depth=0.01,
-        snr=10.0,
-        SDE=8.0,
+        search_engine=engine, custom_transit_template=None, fit_method="default",
+        period_min=3.5, period_max=4.5, t0_fit_margin=0.05, oversampling=3,
+        duration_grid_step=1.1, gpu_device_id=device, cpu_cores=1,
     )
 
 
-def test_normalize_gtls_result_builds_sherlock_contract():
-    time = np.arange(0.0, 6.0, 0.05)
-    flux = np.ones_like(time)
-    flux[np.abs((time - 0.5 + 1) % 2 - 1) < 0.1] -= 0.01
+def _star():
+    return SimpleNamespace(
+        radius=1.0, radius_min=0.9, radius_max=1.1, mass=1.0,
+        mass_min=0.9, mass_max=1.1, ld_coefficients=[0.48, 0.19],
+    )
 
-    results = GtlsSearcher()._normalize_results(_source_result(), time, flux, None)
 
-    assert results.period == 2.0
-    assert results.duration == 0.2
-    assert results.transit_times.shape == (3,)
-    assert results.transit_depths.shape == (3,)
-    assert results.model_lightcurve_model.shape == time.shape
-    assert results.folded_phase.shape == time.shape
-    assert results.model_folded_phase.shape == results.model_folded_model.shape
-    assert results.rp_rs == pytest.approx(0.1)
+def _fake_gputls(monkeypatch, calls):
+    """A gputls whose chi2 spectrum is the CPU one, so both searches start from the same numbers."""
+
+    class FakeModel:
+        def __init__(self, t, y, verbose, dy=None):
+            self.t, self.y, self.dy = t, y, dy
+
+        def power(self, **kwargs):
+            calls.update(kwargs)
+            options = {key: value for key, value in kwargs.items()
+                       if key not in ("periods", "GPUDeviceID", "bar_location")}
+            results = tls.transitleastsquares(self.t, self.y, self.dy).power(
+                period_grid=kwargs["periods"], use_threads=1, show_progress_bar=False, **options)
+            return SimpleNamespace(chi2=np.ma.array(results.chi2))
+
+    module = ModuleType("gputls")
+    module.gtls = FakeModel
+    monkeypatch.setitem(sys.modules, "gputls", module)
+
+
+def _search(searcher, engine, periods=PERIODS, device=0):
+    time, flux = _curve()
+    return searcher.search(_target(engine, device), time, flux, _star(), 2, None, None, 1728, periods, None)
+
+
+def test_gpu_search_reports_the_same_statistics_as_the_cpu_search(monkeypatch):
+    calls = {}
+    _fake_gputls(monkeypatch, calls)
+
+    gpu = _search(GtlsSearcher(), "gpu", device=2)
+    cpu = _search(TlsSearcher(), "cpu")
+
+    for name in ("period", "per_err", "duration", "t0", "depth", "depth_err", "odd_even_mismatch",
+                 "depth_mean_even", "depth_mean_odd", "count", "snr", "sde", "fap", "t0s", "depths", "depths_err",
+                 "in_transit"):
+        np.testing.assert_allclose(getattr(gpu, name), getattr(cpu, name), rtol=1e-6, err_msg=name)
+    assert calls["GPUDeviceID"] == 2
+    assert np.array_equal(calls["periods"], PERIODS)
+
+
+def test_gpu_search_measures_each_transit_on_its_own(monkeypatch):
+    _fake_gputls(monkeypatch, {})
+
+    result = _search(GtlsSearcher(), "gpu")
+
+    assert result.period == pytest.approx(PERIOD, abs=0.01)
+    empty = (result.t0s > 15.5) & (result.t0s < 35.5)
+    assert empty.any()
+    assert np.all(np.isnan(result.depths[empty]))
+    assert result.count == len(result.t0s) - empty.sum()
+    # Depths are in ppt and keep the difference between alternate transits
+    epochs = np.round((result.t0s - EPOCH) / PERIOD).astype(int)
+    truth = np.where(epochs % 2, ODD_DEPTH, EVEN_DEPTH) * 1000
+    np.testing.assert_allclose(result.depths[~empty], truth[~empty], rtol=0.2)
+    assert result.odd_even_mismatch > 3
+    assert np.isfinite(result.fap)
+
+
+def test_period_grid_is_searched_as_given(monkeypatch):
+    calls = {}
+    _fake_gputls(monkeypatch, calls)
+
+    _search(GtlsSearcher(), "gpu", periods=[4.2, 3.9, 4.0])
+
+    assert list(calls["periods"]) == [3.9, 4.0, 4.2]
+
+
+def test_gpu_spectrum_is_limited_by_the_flat_line_like_the_cpu_one(monkeypatch):
+    class FakeModel:
+        def __init__(self, t, y, verbose, dy=None):
+            self.points = len(y)
+
+        def power(self, **kwargs):
+            chi2 = np.full(len(kwargs["periods"]), 2.0 * self.points)
+            chi2[len(chi2) // 2] = 0.5 * self.points
+            return SimpleNamespace(chi2=np.ma.array(chi2))
+
+    module = ModuleType("gputls")
+    module.gtls = FakeModel
+    monkeypatch.setitem(sys.modules, "gputls", module)
+
+    result = _search(GtlsSearcher(), "gpu")
+
+    time, _ = _curve()
+    assert np.max(result.results.chi2) <= len(time)
 
 
 @pytest.mark.parametrize("fit_method, expected", [("default", "default"), ("box", "box"), ("grazing", "grazing")])
@@ -50,48 +140,12 @@ def test_unsupported_template_is_explicit():
         GtlsSearcher._template("tailed")
 
 
-def test_search_translates_period_grid_and_gpu_options(monkeypatch):
-    calls = {}
-
-    class FakeModel:
-        def __init__(self, **kwargs):
-            calls["constructor"] = kwargs
-
-        def power(self, **kwargs):
-            calls["power"] = kwargs
-            return _source_result()
-
-    fake_module = ModuleType("gputls")
-    fake_module.gtls = FakeModel
-    monkeypatch.setitem(sys.modules, "gputls", fake_module)
-
-    target = SimpleNamespace(
-        search_engine="gpu", custom_transit_template=None, fit_method="default",
-        period_min=1, period_max=3, t0_fit_margin=0.05, oversampling=3,
-        duration_grid_step=1.1, gpu_device_id=2,
-    )
-    star = SimpleNamespace(
-        radius=1.0, radius_min=0.9, radius_max=1.1, mass=1.0,
-        mass_min=0.9, mass_max=1.1, ld_coefficients=None,
-    )
-    time = np.arange(0.0, 6.0, 0.05)
-    flux = np.ones_like(time)
-    result = GtlsSearcher().search(target, time, flux, star, 2, None, None, 120, [1, 2, 3], None)
-
-    assert len(calls["power"]["periods"]) == 100
-    assert calls["power"]["periods"][0] == 1
-    assert calls["power"]["periods"][-1] == 3
-    assert calls["power"]["GPUDeviceID"] == 2
-    assert calls["power"]["transit_template"] == "default"
-    assert result.mode == "tls"
-
-
 @pytest.mark.parametrize(
     ("missing_module", "expected_message"),
     [
         (
             "gputls",
-            "gputls==0.6.1.*pip install gputls==0.6.1",
+            "gputls==2.2.7.*pip install gputls==2.2.7",
         ),
         (
             "cupy",

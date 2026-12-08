@@ -137,7 +137,8 @@ of the kind of transit shape to be searched for into the folded light curve:
 * **custom**: You can even implement your own transit model by extending our custom ``foldedleastsquares`` (fork from ``transitleastsquares``) `TransitTemplateGenerator <https://github.com/martindevora/tls/blob/master/foldedleastsquares/template_generator/transit_template_generator.py>`_ class and injecting it with ``CUSTOM_TRANSIT_TEMPLATE``.
 
 The search runs on the CPU by default and uses ``CPU_CORES`` processes, which spread the periods of the search. If you have an
-NVIDIA GPU, ``SEARCH_ENGINE: 'gpu'`` (and ``GPU_DEVICE_ID``) runs the TLS search on it with GTLS; see :doc:`installation`.
+NVIDIA GPU, ``SEARCH_ENGINE: 'gpu'`` (and ``GPU_DEVICE_ID``) scans the periods of the TLS search on it with GTLS (the best period is then refitted
+and its statistics computed as in a CPU search); see :doc:`installation`.
 
 The injected *Selection Algorithms* is the selection of the user of the way to decide which signal is the best one for each run
 (``BEST_SIGNAL_ALGORITHM``). The default is ``quorum``:

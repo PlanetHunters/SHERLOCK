@@ -69,6 +69,14 @@ class TlsSearcher(Searcher):
         if sherlock_target.custom_transit_template is not None:
             power_args["transit_template_generator"] = sherlock_target.custom_transit_template
         results = model.power(**power_args)
+        return self._build_transit_result(power_args, results, time, cadence, run_results, report,
+                                          detrend_source_period)
+
+    def _build_transit_result(self, power_args, results, time, cadence, run_results, report, detrend_source_period):
+        """
+        Converts a ``foldedleastsquares`` results object into SHERLOCK's :class:`TransitResult`. Shared by the CPU and
+        the GPU searches, so both report depths, transit counts and checks with the same definitions.
+        """
         depths = (1 - results.transit_depths) * 1000
         depths_err = results.transit_depths_uncertainties * 1000
         if results.T0 != 0:
