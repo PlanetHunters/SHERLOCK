@@ -166,10 +166,11 @@ def test_a_failed_pdf_never_leaves_a_partial_file(tmp_path, monkeypatch):
 NULLS = list(np.linspace(2.0, 5.0, 40))
 
 
-def small_run(output_dir, **run_kwargs):
+def small_run(output_dir, figures_off=False, **run_kwargs):
     t0s, time, flux, flux_err, duration = continuous_curve(3, epochs=4, moon_radius=3.0)
     # exposure_time explicit: the autouse fixture of conftest.py does not reach the module-scoped fixture.
-    emls = guard.build(flux, time, flux_err, str(output_dir), t0s, duration, exposure_time=None)
+    emls = guard.build(flux, time, flux_err, str(output_dir), t0s, duration, exposure_time=None,
+                       **({"figures": False} if figures_off else {}))
     emls.run(null_snrs=NULLS, **run_kwargs)
     return emls
 
@@ -196,6 +197,17 @@ def test_the_report_does_not_change_the_search(reported_run, tmp_path):
                  "loo_snr_min", "absorbed_fraction", "planet_depth_correction", "red_noise_factor"):
         assert getattr(plain, name) == getattr(reported_run, name), name
     assert plain.recovered_t0s == reported_run.recovered_t0s
+
+
+def test_fast_mode_draws_nothing_and_finds_the_same(reported_run, tmp_path):
+    """figures=False: no figure or report file at all, whatever plot and report say, and the same results."""
+    plain = small_run(tmp_path, plot=True, report=True, figures_off=True)
+    written = [name for _, _, names in os.walk(str(tmp_path)) for name in names]
+    assert not [name for name in written if name.endswith((".png", ".pdf"))]
+    assert plain.report_path is None
+    for name in ("max_snr", "fap", "fap_upper", "recovered_period", "recovered_alpha", "best_snr_radius",
+                 "loo_snr_min", "absorbed_fraction", "planet_depth_correction", "red_noise_factor"):
+        assert getattr(plain, name) == getattr(reported_run, name), name
 
 
 def test_a_failing_section_inside_a_run(tmp_path, monkeypatch):

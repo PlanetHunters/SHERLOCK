@@ -94,7 +94,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  moving_exact_periods=300, moving_epoch_planet=True, moving_epoch_t0=False,
                  moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1,), moving_timing=True,
                  moving_timing_draws=4000, moving_timing_candidates=1, moving_joint_timing=False,
-                 moving_retro_min_speed=0.05, moving_planet_frame="measured", null_templates=False, moving_device="cpu",
+                 moving_retro_min_speed=0.05, moving_planet_frame="measured", null_templates=False, moving_device="cpu", figures=True,
                  ttv_quadratic=False):
         """Initialize the exomoon least-squares search.
 
@@ -374,6 +374,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             the planet stage (none, linear or linear + sinusoid by BIC), so a smooth variation from another body is
             followed while the per-epoch departures, where a moon's wobble lives, are left to the wobble column tied
             to the moon phase. The nulls are not adapted to "model" yet: calibrate it with moonless curves.
+        figures : bool, optional
+            Draw the figures and write the vetting report (default True). False is the fast mode for campaigns
+            (injection-recovery, many targets): `run` then draws no figure (search overview, SNR map, hypotheses,
+            null distribution, the per-epoch planet figures, ttvs and its periodogram) and writes no report,
+            whatever its plot and report arguments; every computed value stays the same.
         moving_device : str, optional
             Where the moving-moon scan runs: 'cpu' (default, the compiled kernel), 'gpu' (numba-cuda on a CUDA GPU,
             `moving_gpu`; the CPU kernel when none is usable, with a warning) or 'auto' (the GPU when usable). The
@@ -460,6 +465,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.moving_sense = tuple(int(sense) for sense in moving_sense)
         self.moving_retro_min_speed = float(moving_retro_min_speed or 0.0)
         self.null_templates = bool(null_templates)
+        self.figures = bool(figures)
+        self.stage_plots = self.figures  # the planet-stage figures (ttvs, periodogram); nulls set it False too
         if moving_device not in ("cpu", "gpu", "auto"):
             raise ValueError(f"moving_device must be 'cpu', 'gpu' or 'auto', got {moving_device!r}")
         self.moving_device = moving_device
@@ -1224,6 +1231,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             The report is an output only: the stages keep references to the data of their figures, no
             computed value changes, and a failure inside the report is logged and never stops the run.
         """
+        if not getattr(self, "figures", True):
+            plot, report = False, False  # fast mode: no figure, no report (see figures)
         report = bool(plot) if report is None else bool(report)
         for name in ExoMoonLeastSquares.REPORT_ATTRIBUTES:
             setattr(self, name, None)
@@ -1680,9 +1689,10 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                              half_moon_dur, period_match, alias_match, self.injection_alias_k, self.recovered)
 
         try:
-            self.write_figures(period_grid, alpha_grid, snr_matrix, snr_spectrum, best_residuals_spectra, power,
-                               snr_sde_spectrum, best_snr_period, best_snr_alpha, selected_snr, best_input, rec_t0s,
-                               inj_t0s if has_injected else None, inject_params)
+            if getattr(self, "figures", True):
+                self.write_figures(period_grid, alpha_grid, snr_matrix, snr_spectrum, best_residuals_spectra, power,
+                                   snr_sde_spectrum, best_snr_period, best_snr_alpha, selected_snr, best_input,
+                                   rec_t0s, inj_t0s if has_injected else None, inject_params)
         except Exception as e:
             logging.warning("Could not write the EMLS figures: %s", e)
         if self.keep_report_data:

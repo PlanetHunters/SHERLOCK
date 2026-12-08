@@ -102,6 +102,8 @@ def parse_args(argv=None):
                          "hypothesis of the real search scored exactly.")
     ap.add_argument('--approximate_exact', type=int, default=50,
                     help="Best ranked hypotheses the approximate grid scores exactly, default 50.")
+    ap.add_argument('--no_figures', action='store_true',
+                    help="Fast mode: draw no figure and write no report (same results and emls_results.json).")
     ap.add_argument('--exclude_epochs', type=float, nargs='+', default=None,
                     help="Mid-times (days, light-curve time) of planet transits to leave out, for example one cut by "
                          "a data edge; each epoch and the points nearest to it are removed before the search.")
@@ -118,4 +120,5 @@ if __name__ == '__main__':
              args.scramble_trigger_fap or None, adaptive_grid=False if args.fixed_grid else None,
              grid_tolerance=args.grid_tolerance, exclude_epochs=args.exclude_epochs,
              null_clear_fap=args.null_clear_fap or None, approximate_nulls=not args.exact_nulls,
-             approximate_search=args.approximate_search, approximate_exact=args.approximate_exact)
+             approximate_search=args.approximate_search, approximate_exact=args.approximate_exact,
+             figures=not args.no_figures)

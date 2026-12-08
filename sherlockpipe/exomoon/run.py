@@ -539,7 +539,7 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
              detrend_mask='auto', impact_param=None, fix_impact_param=False, null_stop_fap=0.1,
              scramble_runs=100, scramble_trigger_fap=0.1, adaptive_grid=None, grid_tolerance=0.25,
              exclude_epochs=None, null_clear_fap=1e-3, approximate_nulls=True, approximate_search=False,
-             approximate_exact=50):
+             approximate_exact=50, figures=True):
     """Run EMLS for one candidate of a SHERLOCK results directory.
 
     Outputs go to ``<object_dir>/emls_<candidate>``: the EMLS plots, ``emls.log`` and
@@ -573,6 +573,9 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
         Use the approximate grid in the real search too, default False.
     approximate_exact : int, optional
         Best ranked hypotheses the approximate grid scores exactly, default 50.
+    figures : bool, optional
+        Draw the EMLS figures and write the vetting report, default True; False is the fast mode (same results,
+        see `ExoMoonLeastSquares` figures).
     cpus : int, optional
         Processes for the search. Defaults to all CPUs but one.
     max_moon_density : float, optional
@@ -638,7 +641,7 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
                        subtract_mode, exposure_time, ttv_prior_minutes, null_runs, fap_threshold, detrend_window,
                        detrend_mask, impact_param, fix_impact_param, null_stop_fap, scramble_runs,
                        scramble_trigger_fap, adaptive_grid, grid_tolerance, exclude_epochs, null_clear_fap,
-                       approximate_nulls, approximate_search, approximate_exact)
+                       approximate_nulls, approximate_search, approximate_exact, figures)
     except Exception:
         logging.exception("EMLS failed for candidate %d; previous results, if any, are kept in %s", candidate,
                           final_dir)
@@ -657,7 +660,7 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
          ttv_prior_minutes=None, null_runs=0, fap_threshold=0.01, detrend_window=None, detrend_mask='auto',
          impact_param=None, fix_impact_param=False, null_stop_fap=0.1, scramble_runs=0, scramble_trigger_fap=0.1,
          adaptive_grid=None, grid_tolerance=0.25, exclude_epochs=None, null_clear_fap=1e-3, approximate_nulls=True,
-         approximate_search=False, approximate_exact=50):
+         approximate_search=False, approximate_exact=50, figures=True):
     inputs = build_inputs(object_dir, candidate, mask, planet_mass, min_moon_radius, max_moon_radius, curve, lc_file,
                           use_fit, exposure_time)
     star, planet, moon = inputs["star"], inputs["planet"], inputs["moon"]
@@ -690,7 +693,7 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
         null_stop_fap=null_stop_fap, scramble_runs=scramble_runs, scramble_trigger_fap=scramble_trigger_fap,
         grid_tolerance=grid_tolerance, exclude_epochs=exclude_epochs, null_clear_fap=null_clear_fap,
         approximate_nulls=approximate_nulls, approximate_search=approximate_search,
-        approximate_exact=approximate_exact,
+        approximate_exact=approximate_exact, figures=figures,
         **({} if adaptive_grid is None else {"adaptive_grid": adaptive_grid}))
     # EMLS keeps an epoch only with at least min_cadences_per_t0 points within two durations.
     kept = list(emls.bary_t0s)
