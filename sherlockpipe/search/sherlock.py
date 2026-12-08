@@ -689,12 +689,7 @@ class Sherlock:
             logging.info("Masking OIS")
             target_ois = self.ois[self.ois["Object Id"] == object_info.mission_id()]
             target_ois = target_ois[target_ois["OI"].notnull()]
-            transits_dict = []
-            for index, oi_row in target_ois.iterrows():
-                epoch = oi_row['Epoch (BJD)']
-                epoch = LcbuilderHelper.correct_epoch(mission, epoch)
-                transits_dict.append({'P': oi_row["Period (days)"], 'T0': epoch,
-                                      'D': oi_row['Duration (hours)'] * 60 * 2})
+            transits_dict = Sherlock.ois_transit_masks(target_ois, mission)
             lc_build.lc = LcbuilderHelper.mask_transits_dict(lc_build.lc, transits_dict)
             lc_build.ois_transit_masks = [dict(mask, name=f"OI {oi_row['OI']}") for mask, (_, oi_row)
                                           in zip(transits_dict, target_ois.iterrows())]
@@ -918,6 +913,41 @@ class Sherlock:
             self.__save_run_sheet(star_info.object_id, plot_dir, file, id_run, time, lcs[i], flux_err, transit_result,
                                   cadence, label, sherlock_target)
         return transit_results
+
+    @staticmethod
+    def ois_transit_masks(target_ois, mission):
+        """
+        Transit masks (``P`` in days, ``T0`` in the mission time, ``D`` in minutes: twice the transit duration) of the
+        objects of interest of a target for ``INITIAL_OIS_MASK``. The epoch is read from ``Epoch (BJD)`` (TOIs, KOIs,
+        K2) or ``Transit Epoch (BJD)`` (CTOIs) and moved to the time of the mission (BTJD for TESS, BKJD for Kepler and
+        K2). Objects without a finite period, epoch or duration, or whose epoch is not a time of the mission (a typo in
+        the catalogue), are skipped and logged.
+
+        :param pandas.DataFrame target_ois: rows of the objects of interest of the target
+        :param str mission: the lcbuilder mission of the target
+        :return list: one dict per masked object
+        """
+        def first_finite(row, columns):
+            for column in columns:
+                value = pandas.to_numeric(row.get(column, np.nan), errors='coerce')
+                if np.isfinite(value):
+                    return float(value)
+            return np.nan
+        masks = []
+        for _, oi_row in target_ois.iterrows():
+            epoch = first_finite(oi_row, ('Epoch (BJD)', 'Transit Epoch (BJD)'))
+            period = first_finite(oi_row, ('Period (days)',))
+            duration = first_finite(oi_row, ('Duration (hours)',))
+            if not (np.isfinite(epoch) and np.isfinite(period) and period > 0 and np.isfinite(duration)
+                    and duration > 0):
+                logging.info("OI %s not masked: no finite epoch, period and duration", oi_row.get('OI'))
+                continue
+            epoch = LcbuilderHelper.correct_epoch(mission, epoch)
+            if not -1e4 < epoch < 1e5:
+                logging.warning("OI %s not masked: its epoch is not a time of the mission", oi_row.get('OI'))
+                continue
+            masks.append({'P': period, 'T0': epoch, 'D': duration * 60 * 2})
+        return masks
 
     def __find_matching_oi(self, object_info, period, epoch):
         oi = ""
