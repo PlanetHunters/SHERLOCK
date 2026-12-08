@@ -1,873 +1,477 @@
-import glob
-import io
+"""
+The calibrated MORIARTY single-transit search of a SHERLOCK results directory.
+
+MORIARTY scores every cadence of the light curve with the fine-tuned SANTO network of ``exoml`` and runs, through
+:func:`exoml.santo.single_transits.search_star`, the chain of the calibrated catalogue search: segments, network
+regions, a priori selection rules, characterization (box fit, red-noise S/N, transit shape, periods, radius, centroid,
+pointing and background checks) and the calibrated decision. Every event whose network score reaches ``min_score``
+(0.5 by default) is reported, with one ``pass_*`` column per filter:
+
+* mandatory filters: ``pass_rules`` (a priori rules and characterization), ``pass_snr_red`` (S/N corrected for red
+  noise >= 5), ``pass_shape`` (transit shape against a step, a sinusoid and a polynomial, delta BIC >= 25.64),
+  ``pass_gap`` (at least 0.5 d from a gap of 0.5 d or more, or from a segment edge) and ``pass_background`` (the
+  background veto);
+* ``pass_network``: the network score reaches its calibrated threshold (0.90 below 1200 s cadence, 0.55 from 1200 s).
+
+The two shared-time vetoes of the catalogue search need many stars observed at the same time and are not applied to
+one star.
+
+The light curve of the results directory may come without the transits that the SHERLOCK run masked
+(``INITIAL_TRANSIT_MASK``, ``INITIAL_OIS_MASK``): lcbuilder deletes those cadences. They are read from
+``transit_masks.csv`` (written by the run; ``properties.yaml`` for older runs) and passed to the search as known
+transits, as the SHERLOCK candidates given with ``--candidates`` are and, unless ``--no_catalog_mask``, the objects of
+interest of the target in SHERLOCK's TOI, CTOI, KOI and K2 catalogues. The events at a known transit stay in
+``events.csv`` but the report lists them apart (the known transits that the network recovers), without cards or pages. The a priori gap rule of the calibrated search counts the cadences of a known transit as missing data
+(removed or not), which leaves part of the light curve of a star with short-period planets blind: the report gives the
+fraction of the observed time where the rules would accept a new transit (:func:`rules_coverage`).
+
+Outputs of :meth:`MoriartySearch.run`, in ``moriarty/`` (``moriarty_<runs>/`` when candidates are masked):
+``events.csv`` (every event of the search), ``scores.csv`` (network score per cadence), ``cards.csv`` (the WATSON
+cards of every event) and ``<object_id>_moriarty.pdf`` (the report). The report is never allowed to stop the search.
+"""
 import logging
 import os
 import shutil
-import zipfile
 
-from scipy.stats import binned_statistic
-from uncertainties import ufloat
-import batman
-import matplotlib.pyplot as plt
-import requests
-import wotan
-from astropy.timeseries import BoxLeastSquares
-from exoml.santo.SANTO import SANTO
 import numpy as np
 import pandas as pd
-from lcbuilder.helper import LcbuilderHelper
-from matplotlib.gridspec import GridSpec
-from watson.watson import Watson, SingleTransitProcessInput
-import astropy.units as u
-from sherlockpipe.constants import MOMENTUM_DUMP_QUALITY_FLAG
-from sherlockpipe.loading.common import load_from_yaml
-from sherlockpipe.loading.tool_with_candidate import ToolWithCandidate
-from sherlockpipe.single_transits.report import MoriartyReport
+
+#: Mandatory filters of the calibrated search (a failure is a red card) and the optional network threshold (amber).
+MANDATORY_PASS_COLUMNS = ('pass_rules', 'pass_snr_red', 'pass_shape', 'pass_gap', 'pass_background')
+#: Transit masks applied by the SHERLOCK run to the light curve (written by the search, read here).
+TRANSIT_MASKS_FILE = 'transit_masks.csv'
+#: Object-of-interest catalogues that SHERLOCK keeps in ``~/.sherlockpipe`` (``OisManager``).
+CATALOG_FILES = ('tois.csv', 'ctois.csv', 'kois.csv', 'epic_ois.csv')
+#: Origin of the mission time of each identifier prefix (BTJD for TESS, BKJD for Kepler and K2).
+MISSION_EPOCH_OFFSETS = {'TIC': 2457000.0, 'KIC': 2454833.0, 'EPIC': 2454833.0}
+#: Durations (hours) of the coverage of the a priori rules shown in the report.
+COVERAGE_DURATIONS_H = (1.0, 2.0, 4.0)
+#: Columns of ``lc_data.csv`` (lcbuilder) renamed for the WATSON single-transit sheets.
+LC_DATA_TO_FRAME = {'background_flux': 'sap_bkg', 'centroids_x': 'centroid_x', 'centroids_y': 'centroid_y',
+                    'motion_x': 'motion_x', 'motion_y': 'motion_y'}
+EVENTS_FILE = 'events.csv'
+SCORES_FILE = 'scores.csv'
+CARDS_FILE = 'cards.csv'
 
 
-class MoriartySearch(ToolWithCandidate):
+def report_file_name(object_id):
+    """Name of the PDF report of a MORIARTY run of ``object_id``."""
+    return f"{object_id}_moriarty.pdf"
+
+
+def star_parameters(star_df):
     """
-    Searches for single transit events using the SANTO neural network model.
+    ``exoml`` ``StarParameters`` from the first row of SHERLOCK's ``params_star.csv`` (``R_star`` and ``M_star`` with
+    the largest of their lower and upper errors; ``radius`` and ``mass`` when those are missing), or None when the
+    radius or the mass is unknown: the search then computes no periods nor planet radius.
+    """
+    from exoml.santo.single_transits import StarParameters
+    if star_df is None or len(star_df) == 0:
+        return None
+    row = star_df.iloc[0]
 
-    Extends ToolWithCandidate to perform single transit detection: loads a pre-trained
-    SANTO model, predicts transit probabilities over the light curve, identifies
-    positive regions, fits box-shaped transit models, and estimates orbital periods.
+    def value(*names):
+        for name in names:
+            number = pd.to_numeric(row.get(name, np.nan), errors='coerce')
+            if np.isfinite(number):
+                return float(number)
+        return np.nan
+
+    def error(*names):
+        values = [abs(float(v)) for v in (pd.to_numeric(row.get(n, np.nan), errors='coerce') for n in names)
+                  if np.isfinite(v)]
+        return max(values) if values else 0.0
+    star = StarParameters(radius=value('R_star', 'radius'), mass=value('M_star', 'mass'),
+                          radius_err=error('R_star_lerr', 'R_star_uerr'), mass_err=error('M_star_lerr', 'M_star_uerr'))
+    return star if star.is_valid() else None
+
+
+def known_transits_from_candidates(candidates):
+    """
+    ``exoml`` ``KnownTransit`` objects from rows of SHERLOCK's ``candidates.csv`` (``period`` and ``t0`` in days,
+    ``duration`` in minutes, optional ``per_err``). The search masks one duration at each side of every mid-transit,
+    leaves those cadences out of the baselines and rejects an event close to one of them (``known_transit``).
+    """
+    from exoml.santo.single_transits import KnownTransit
+    if candidates is None:
+        return []
+    transits = []
+    for index, row in candidates.reset_index(drop=True).iterrows():
+        period, t0 = float(row['period']), float(row['t0'])
+        duration_days = float(row['duration']) / 60 / 24
+        period_err = pd.to_numeric(row.get('per_err', 0.0), errors='coerce')
+        number = pd.to_numeric(row.get('number', index + 1), errors='coerce')
+        number = int(number) if np.isfinite(number) else index + 1
+        transits.append(KnownTransit(epoch=t0, period=period, duration=duration_days,
+                                     name=f"SHERLOCK candidate {number}",
+                                     period_err=float(period_err) if np.isfinite(period_err) else 0.0))
+    return transits
+
+
+def known_transits_from_masks(masks, source='masked by the run'):
+    """``KnownTransit`` objects from transit masks of SHERLOCK (``P`` and ``T0`` in days, ``D`` in minutes, optional
+    ``name``). Masks without a finite period and epoch are skipped."""
+    from exoml.santo.single_transits import KnownTransit
+    transits = []
+    for number, mask in enumerate(masks or [], start=1):
+        try:
+            period, t0, duration = float(mask['P']), float(mask['T0']), float(mask['D']) / 60 / 24
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (np.isfinite(period) and np.isfinite(t0) and np.isfinite(duration)):
+            continue
+        name = str(mask.get('name') or f"mask {number}")
+        transits.append(KnownTransit(epoch=t0, period=period, duration=duration, name=f"{name} ({source})"))
+    return transits
+
+
+def _properties_masks(object_dir, object_id):
+    """``INITIAL_TRANSIT_MASK`` of ``properties.yaml`` in the results directory (the target entry overrides the global
+    one), or an empty list."""
+    path = os.path.join(object_dir, 'properties.yaml')
+    if not os.path.exists(path):
+        return []
+    import yaml
+    with open(path) as file:
+        properties = yaml.safe_load(file) or {}
+    masks = properties.get('INITIAL_TRANSIT_MASK')
+    wanted = str(object_id).replace(' ', '').upper()
+    for target, config in (properties.get('TARGETS') or {}).items():
+        if str(target).replace(' ', '').upper() == wanted and isinstance(config, dict) \
+                and config.get('INITIAL_TRANSIT_MASK') is not None:
+            masks = config['INITIAL_TRANSIT_MASK']
+    return list(masks or [])
+
+
+def run_transit_masks(object_dir, object_id):
+    """
+    The transits that the SHERLOCK run masked in the light curve, as ``KnownTransit``: ``transit_masks.csv`` of the run
+    (user masks and the masked objects of interest), or, for runs older than that file, the ``INITIAL_TRANSIT_MASK`` of
+    ``properties.yaml``. Never raises: a mask that cannot be read is logged and left out.
+    """
+    try:
+        path = os.path.join(object_dir, TRANSIT_MASKS_FILE)
+        if os.path.exists(path):
+            table = pd.read_csv(path)
+            return known_transits_from_masks(table.to_dict('records'))
+        masks = _properties_masks(object_dir, object_id)
+        report_logs = [n for n in os.listdir(object_dir) if n.endswith('_report.log')]
+        for name in report_logs:
+            with open(os.path.join(object_dir, name), errors='replace') as file:
+                if 'Masking OIS' in file.read():
+                    logging.warning("The run masked the objects of interest (INITIAL_OIS_MASK) but has no "
+                                    f"{TRANSIT_MASKS_FILE}: their ephemerides are unknown here, events at them will be "
+                                    "named by the gap rule instead of as known transits")
+                    break
+        return known_transits_from_masks(masks)
+    except Exception:
+        logging.exception("The transit masks of the SHERLOCK run could not be read")
+        return []
+
+
+def _first_finite(row, names):
+    for name in names:
+        value = pd.to_numeric(row.get(name, np.nan), errors='coerce')
+        if np.isfinite(value):
+            return float(value)
+    return np.nan
+
+
+def catalog_known_transits(object_id, catalog_dir=None):
+    """
+    The objects of interest of the target in the catalogues that SHERLOCK keeps (``tois.csv``, ``ctois.csv``,
+    ``kois.csv``, ``epic_ois.csv`` in ``catalog_dir``, ``~/.sherlockpipe`` by default), as ``KnownTransit`` with their
+    epoch and period uncertainties, so that the known-transit rule widens as the ephemeris drifts. The epochs (BJD) are
+    moved to the mission time of the identifier (BTJD for TIC, BKJD for KIC and EPIC); the CTOI epochs are read from
+    their own column. Objects without an epoch or a duration, or with an epoch that is not a time of the mission, are
+    skipped; objects without a period are single transits (only their epoch is known). Every disposition is used: a
+    false positive is still a dip in the light curve. The catalogues are not downloaded here (a SHERLOCK search does
+    it); a missing catalogue is skipped. Never raises.
+    """
+    from exoml.santo.single_transits import KnownTransit
+    try:
+        object_id = str(object_id).strip()
+        prefix = object_id.split(' ')[0].upper()
+        offset = MISSION_EPOCH_OFFSETS.get(prefix)
+        if offset is None:
+            return []
+        directory = os.path.expanduser(catalog_dir or os.path.join('~', '.sherlockpipe'))
+        wanted = object_id.replace(' ', '').upper()
+        transits, names = [], set()
+        for file_name in CATALOG_FILES:
+            path = os.path.join(directory, file_name)
+            if not os.path.exists(path):
+                continue
+            table = pd.read_csv(path, low_memory=False)
+            if 'Object Id' not in table:
+                continue
+            rows = table[table['Object Id'].astype(str).str.replace(' ', '').str.upper() == wanted]
+            for _, row in rows.iterrows():
+                name = str(row.get('OI', '') or '').strip() or f"{object_id} {file_name}"
+                epoch = _first_finite(row, ('Epoch (BJD)', 'Transit Epoch (BJD)'))
+                duration_h = _first_finite(row, ('Duration (hours)',))
+                if name in names or not np.isfinite(epoch) or not (np.isfinite(duration_h) and duration_h > 0):
+                    continue
+                epoch = epoch - offset if epoch > offset else epoch
+                if not -1e4 < epoch < 1e5:
+                    continue
+                period = _first_finite(row, ('Period (days)',))
+                period = period if np.isfinite(period) and period > 0 else np.nan
+                epoch_err = abs(_first_finite(row, ('Epoch (BJD) err', 'Transit Epoch (BJD) err')))
+                period_err = abs(_first_finite(row, ('Period (days) err', 'Period (days) Error')))
+                disposition = next((str(row[c]) for c in ('Disposition', 'TESS Disposition', 'koi_pdisposition')
+                                    if c in row and isinstance(row[c], str) and row[c].strip()), '')
+                label = f"{name} ({disposition}, catalogue)" if disposition else f"{name} (catalogue)"
+                transits.append(KnownTransit(epoch=epoch, period=period, duration=duration_h / 24, name=label,
+                                             epoch_err=epoch_err if np.isfinite(epoch_err) else 0.0,
+                                             period_err=period_err if np.isfinite(period_err) else 0.0))
+                names.add(name)
+        return transits
+    except Exception:
+        logging.exception("The catalogues of objects of interest could not be read")
+        return []
+
+
+def known_event_mask(events, known_transits):
+    """Rows of ``events`` at a known transit, by the known-transit rule of the calibrated search (with the ephemeris
+    uncertainty), whatever reason the selection gave."""
+    if events is None or len(events) == 0 or not known_transits:
+        return np.zeros(0 if events is None else len(events), dtype=bool)
+    from exoml.santo.single_transits import close_to_known_transit
+    from exoml.santo.single_transits.search import TOLERANCE_DAYS
+    return np.array([close_to_known_transit(float(t0), known_transits, TOLERANCE_DAYS) is not None
+                     for t0 in events['t0']], dtype=bool)
+
+
+def rules_coverage(time, known_transits=(), cadence_s=None, durations_h=COVERAGE_DURATIONS_H, samples=2000,
+                   min_gap_days=0.5):
+    """
+    Fraction of the observed time where the a priori rules of the calibrated search would accept a new transit of each
+    duration: ``{duration_h: fraction}``. The candidate mid-times are spread evenly over the stretches of data
+    separated by gaps of ``min_gap_days`` or more (the gaps of the gap veto: orbit and sector gaps are not observed
+    time, while a removed transit or a shorter gap counts as time where nothing can be accepted). The known transits are
+    left out of the time as the search does; momentum dumps are ignored. ``None`` when it cannot be computed.
+    """
+    try:
+        from exoml.santo.single_transits import calibrated_select_event
+        from exoml.santo.single_transits.ephemerides import known_transits_mask
+        time = np.sort(np.asarray(time, dtype=float)[np.isfinite(time)])
+        if len(time) < 10:
+            return None
+        cadence = float(np.median(np.diff(time)) * 86400) if cadence_s is None else float(cadence_s)
+        known = list(known_transits or [])
+        selection_time = time[~known_transits_mask(time, known)] if known else time
+        edges = np.r_[0, np.flatnonzero(np.diff(time) >= min_gap_days) + 1, len(time)]
+        spans = [(time[a], time[b - 1]) for a, b in zip(edges[:-1], edges[1:]) if b - a > 1]
+        total = sum(stop - start for start, stop in spans)
+        if total <= 0:
+            return None
+        t0s = np.concatenate([np.linspace(start, stop, max(2, int(round(samples * (stop - start) / total))))
+                              for start, stop in spans])
+        coverage = {}
+        for duration_h in durations_h:
+            points = max(int(round(duration_h * 3600 / cadence)), 1)
+            kept = sum(calibrated_select_event(selection_time, t0, points, cadence, known)[0] is None for t0 in t0s)
+            coverage[float(duration_h)] = kept / len(t0s)
+        return coverage
+    except Exception:
+        logging.exception("The coverage of the a priori rules could not be computed")
+        return None
+
+
+def mandatory_verdict(row):
+    """'red' when a mandatory filter of the event fails, 'amber' when only the network threshold does, else 'green'.
+    The verdict of the report comes from the WATSON cards, which add the optional checks; this one is the fallback
+    when the cards cannot be computed."""
+    if not all(bool(row.get(column, True)) for column in MANDATORY_PASS_COLUMNS):
+        return 'red'
+    return 'green' if bool(row.get('pass_network', True)) else 'amber'
+
+
+def _read_csv(path):
+    return pd.read_csv(path) if os.path.exists(path) else None
+
+
+def watson_frame(lc_df, lc_data=None, lc_with_sectors=None):
+    """
+    The light curve table of the WATSON single-transit sheets: ``time`` and ``flux`` of the searched light curve,
+    the sector of each cadence (from ``lc.csv``) and, from ``lc_data.csv``, the flux in e-/s as ``sap_flux`` (it is
+    the PDCSAP flux: lcbuilder keeps no SAP flux), ``sap_bkg``, the centroids and the pointing, matched to the nearest
+    cadence within half a cadence.
+    """
+    frame = pd.DataFrame({'time': lc_df['time'].to_numpy(dtype=float), 'flux': lc_df['flux'].to_numpy(dtype=float)})
+    frame = frame.loc[np.isfinite(frame['time'])].sort_values('time').reset_index(drop=True)
+    if len(frame) < 2:
+        return frame
+    tolerance = float(np.nanmedian(np.diff(frame['time']))) / 2
+    if lc_with_sectors is not None and 'sector' in lc_with_sectors:
+        sectors = lc_with_sectors[['time', 'sector']].dropna().sort_values('time')
+        frame = pd.merge_asof(frame, sectors, on='time', direction='nearest', tolerance=max(tolerance, 1 / 24))
+    if lc_data is not None and 'time' in lc_data:
+        columns = {'flux': 'sap_flux', **{k: v for k, v in LC_DATA_TO_FRAME.items() if k in lc_data}}
+        auxiliary = lc_data[['time'] + [c for c in columns if c in lc_data]].rename(columns=columns)
+        auxiliary = auxiliary.loc[np.isfinite(auxiliary['time'])].sort_values('time')
+        frame = pd.merge_asof(frame, auxiliary, on='time', direction='nearest', tolerance=tolerance)
+    return frame
+
+
+class MoriartySearch:
+    """
+    The calibrated MORIARTY single-transit search of one SHERLOCK results directory.
+
+    Parameters
+    ----------
+    object_dir : str or None
+        Results directory of the target (the current directory when None).
+    object_id : str
+        Name of the target (``TIC 224298134``): written in the outputs and part of the random seed of every event.
+    candidates_df : pandas.DataFrame, optional
+        SHERLOCK candidates whose transits are masked as known (``period``, ``t0``, ``duration`` in minutes,
+        ``run``). None or empty: nothing is masked.
+    min_score : float
+        Events whose network score is below it are not reported (0.5 by default).
+    lc_file : str
+        Light curve of the results directory to search (``lc_predetrends.csv``: the light curve before the detrend).
+    workers : int
+        Processes for the characterization of the events.
+    online : bool
+        Whether the WATSON cards query the TIC, TESScut, SkyBoT and ExoFOP (each optional).
+    model_path : str, optional
+        Fine-tuned SANTO model (see :func:`exoml.santo.single_transits.moriarty_model_path`); by default the
+        environment variable ``EXOML_MORIARTY_MODEL`` or the copy downloaded to ``~/.exoml/models``.
+    batch_size : int
+        Batch size of the network predictions (only speed and memory: the scores do not depend on it).
+    catalog_mask : bool
+        Whether the objects of interest of the target in SHERLOCK's catalogues (TOIs, CTOIs, KOIs, K2) are known
+        transits too (:func:`catalog_known_transits`).
+    catalog_dir : str, optional
+        Directory of those catalogues (``~/.sherlockpipe`` by default).
     """
 
-    watson = None
-
-    def __init__(self, object_dir, object_id, is_candidate_from_search, candidates_df, transits_mask=[],
-                 batch_size=256, threshold=0.5,
-                 cache_dir=os.path.expanduser('~') + "/",
-                 disable_snr_projected=False,
-                 lc_file='lc_predetrends.csv') -> None:
-        """
-        Initialize the Moriarty single-transit search.
-
-        Parameters
-        ----------
-        object_dir : str or None
-            Directory containing the object's data files.
-        object_id : str
-            Identifier for the target object.
-        is_candidate_from_search : bool
-            Whether the candidate comes from a SHERLOCK search.
-        candidates_df : pandas.DataFrame
-            DataFrame of candidate information for transit masking.
-        transits_mask : list of dict, optional
-            List of transit masks with keys 'P', 'T0', 'D' to exclude known transits.
-        batch_size : int, optional
-            Batch size for SANTO predictions. Default is 256.
-        threshold : float, optional
-            Probability threshold for single-transit classification. Default is 0.5.
-        cache_dir : str, optional
-            Directory to cache downloaded models. Default is user home.
-        disable_snr_projected : bool, optional
-            If True, skip the projected SNR check that filters out
-            phase-folded detectable periods. Default is False (check enabled).
-        """
-        super().__init__(is_candidate_from_search, candidates_df)
-        self.cache_dir = cache_dir
+    def __init__(self, object_dir, object_id, candidates_df=None, min_score=0.5, lc_file='lc_predetrends.csv',
+                 workers=1, online=True, model_path=None, batch_size=1024, catalog_mask=True, catalog_dir=None):
         self.object_dir = os.getcwd() if object_dir is None else object_dir
         self.object_id = object_id
-        self.transits_mask = transits_mask
-        self.batch_size = batch_size
-        self.threshold = threshold
-        self.disable_snr_projected = disable_snr_projected
+        self.candidates_df = candidates_df if candidates_df is not None and len(candidates_df) > 0 else None
+        self.min_score = min_score
         self.lc_file_name = lc_file
+        self.workers = max(1, int(workers))
+        self.online = online
+        self.model_path = model_path
+        self.batch_size = batch_size
+        self.catalog_mask = catalog_mask
+        self.catalog_dir = catalog_dir
 
-    def run(self, cpus, **kwargs):
+    @property
+    def moriarty_dir(self):
+        """``moriarty`` or, with masked candidates, ``moriarty_<runs>`` (e.g. ``moriarty_1,2``)."""
+        if self.candidates_df is None:
+            return os.path.join(self.object_dir, 'moriarty')
+        if 'run' in self.candidates_df:
+            runs = ','.join(self.candidates_df['run'].astype(int).astype(str))
+        else:
+            numbers = self.candidates_df['number'] if 'number' in self.candidates_df else \
+                range(1, len(self.candidates_df) + 1)
+            runs = ','.join(str(int(n)) for n in numbers)
+        return os.path.join(self.object_dir, f"moriarty_{runs}")
+
+    def load(self):
+        """The inputs of the search: light curve, ``lc_data.csv``, ``lc.csv`` (sectors) and ``params_star.csv``."""
+        lc_df = pd.read_csv(os.path.join(self.object_dir, self.lc_file_name))
+        lc_data = _read_csv(os.path.join(self.object_dir, 'lc_data.csv'))
+        if lc_data is not None:
+            lc_data = lc_data.loc[:, ~lc_data.columns.str.startswith('Unnamed')]
+        lc_sectors = _read_csv(os.path.join(self.object_dir, 'lc.csv'))
+        star_df = _read_csv(os.path.join(self.object_dir, 'params_star.csv'))
+        return lc_df, lc_data, lc_sectors, star_df
+
+    def score(self, time, flux):
         """
-        Execute the single-transit search pipeline.
+        Network scores of the light curve, per segment as the calibrated search cuts it, and the model used.
 
-        Downloads the SANTO model if needed, runs predictions on the light curve,
-        identifies positive regions, fits box-shaped transit models, estimates
-        orbital periods, generates diagnostic plots, and creates a PDF report.
-
-        Parameters
-        ----------
-        cpus : int
-            Number of CPUs to use.
-        \*\*kwargs : dict
-            Additional keyword arguments (currently unused).
+        Returns
+        -------
+        (list of numpy.ndarray, list of numpy.ndarray, str)
+            Times and scores of each segment, and the model path.
         """
-        model_dir = f"{self.cache_dir}/.sherlockpipe/moriarty/0.0.1"
-        if not os.path.exists(model_dir) or len(os.listdir(f"{model_dir}/SANTO_model")) != 9:
-            r = requests.get(
-                "https://www.dropbox.com/scl/fi/vt6t215uqdlofle0as1h6/SANTO_model_1.0.0.zip?rlkey=qvsjd9e04jilpu0g175bbngza&st=6xdemxfu&dl=1")
-            z = zipfile.ZipFile(io.BytesIO(r.content))
-            z.extractall(f'{model_dir}/')
-        model_dir = f"{model_dir}/SANTO_model"
-        santo = SANTO()
-        predictions, spectra, target_stats_df = santo.predict(self.object_dir, [self.lc_file_name],
-                                                                f"{model_dir}/SANTO_model_chk.h5",
-                                                                batch_size=self.batch_size, plot=False,
-                                                                plot_positives=False,
-                                                                tagged_data=False,
-                                                                smooth=False, sherlock=True,
-                                                                threshold=self.threshold)
-        moriarty_dir = f"{self.object_dir}/moriarty" if self.search_candidates_df is None or len(self.search_candidates_df) == 0 else \
-            f"{self.object_dir}/moriarty_{','.join(self.search_candidates_df['run'].astype(int).astype(str))}"
+        from exoml.santo.single_transits import clean_light_curve, moriarty_model_path, predict_scores, segment_bounds
+        model = moriarty_model_path(self.model_path)
+        time, flux = clean_light_curve(time, flux)
+        segments = [(time[a:b], flux[a:b]) for _, a, b in segment_bounds(time)]
+        scores = predict_scores(segments, model, batch_size=self.batch_size)
+        return [segment[0] for segment in segments], scores, model
+
+    def search(self, time, flux, star, known_transits, lc_data, scores):
+        """:func:`exoml.santo.single_transits.search_star` with the scores of :meth:`score`."""
+        from exoml.santo.single_transits import search_star
+        return search_star(time, flux, star=star, known_transits=known_transits, lc_data=lc_data,
+                           min_score=self.min_score, workers=self.workers, object_id=self.object_id, scores=scores)
+
+    def run(self):
+        """
+        Runs the search and writes ``events.csv``, ``scores.csv``, ``cards.csv`` and the report into
+        :attr:`moriarty_dir` (replaced if it exists). The search itself may raise (no light curve, no model); the
+        cards and the report never do.
+
+        Returns
+        -------
+        pandas.DataFrame
+            The events (``events.csv``).
+        """
+        moriarty_dir = self.moriarty_dir
+        lc_df, lc_data, lc_sectors, star_df = self.load()
+        time = lc_df['time'].to_numpy(dtype=float)
+        flux = lc_df['flux'].to_numpy(dtype=float)
+        star = star_parameters(star_df)
+        if star is None:
+            logging.warning("No stellar radius and mass in params_star.csv: the periods and planet radii are not "
+                            "computed")
+        known = known_transits_from_candidates(self.candidates_df) + run_transit_masks(self.object_dir, self.object_id)
+        if self.catalog_mask:
+            catalogue = catalog_known_transits(self.object_id, self.catalog_dir)
+            if not catalogue:
+                logging.info("No object of interest of the target in the catalogues of SHERLOCK (or they are not "
+                             "downloaded): only the masked candidates and the masks of the run are known transits")
+            known += catalogue
+        for transit in known:
+            logging.info(f"Masking {transit.name}: P={transit.period:.5f} d, T0={transit.epoch:.5f}, "
+                         f"duration={transit.duration * 24:.2f} h")
+        logging.info(f"Scoring {len(time)} cadences of {self.lc_file_name} with the MORIARTY network")
+        score_times, scores, model = self.score(time, flux)
+        logging.info(f"Model {model}; {len(scores)} segments")
+        events = self.search(time, flux, star, known, lc_data, scores)
         if os.path.exists(moriarty_dir):
             shutil.rmtree(moriarty_dir)
-        os.mkdir(moriarty_dir)
-        lc_file = f"{self.object_dir}/{self.lc_file_name}"
-        lc_data_file = f"{self.object_dir}/lc_data.csv"
-        apertures_file = f"{self.object_dir}/apertures.yaml"
-        star_df = pd.read_csv(f"{self.object_dir}/params_star.csv")
-        lc_data = pd.read_csv(lc_data_file)
-        lc_df = pd.read_csv(lc_file)
-        apertures = load_from_yaml(apertures_file)
-        apertures = apertures['sectors']
-        time = lc_df['time'].values
-        flux = lc_df['flux'].values
-        cadence = np.median(np.diff(time)) * 24 * 3600
-        lc_data_time = lc_data['time'].values
-        predictions = predictions[self.lc_file_name]
-        #TODO mask predictions, time and flux
-        spectra = spectra[self.lc_file_name]
-        np.savetxt(f"{moriarty_dir}/predictions.csv", predictions, delimiter=',')
-        time_predictions = time[:len(predictions)]
-        time_filled, flux_filled, cadence_days = santo.fill_data_gaps(time_predictions, predictions)
-        power_x, spectra = santo.compute_autocorrelation(flux_filled, cadence_s=cadence)
-        for transit_mask in self.transits_mask:
-            period = transit_mask['P']
-            duration = transit_mask['D']
-            t0 = transit_mask['T0']
-            time_predictions, predictions, _ = LcbuilderHelper.mask_transits(time_predictions, predictions, period, duration * 2 / 24 / 60, t0)
-            time, flux, _ = LcbuilderHelper.mask_transits(time, flux, period, duration * 2 / 24 / 60, t0)
-        self.plot_lc_preds_spectrum_broken_x(time, flux, predictions, power_x, spectra,
-                                        1e-7, moriarty_dir, self.object_id)
-        is_positive = predictions >= 0.5
-        diff = np.diff(is_positive.astype(int))
-        positive_starts = np.where(diff == 1)[0] + 1
-        positive_ends = np.where(diff == -1)[0] + 1
-        if is_positive[0]:
-            positive_starts = np.insert(positive_starts, 0, 0)
-        if is_positive[-1]:
-            positive_ends = np.append(positive_ends, len(predictions))
-        N = predictions.shape[0]
-        std = np.nanstd(flux[0:N])
-        stats_df = pd.DataFrame(columns=['target_file', 'type', 'depth', 'std', 'snr', 't0', 'duration_points', 'max_score'])
-        for start, end in zip(positive_starts, positive_ends):
-            region_preds = predictions[start:end]
-            t0 = np.nanmedian(time[start:end][len(region_preds) // 2])
-            depth = np.nanmedian(flux[start:end][len(region_preds) // 2])
-            snr = (1 - depth) / std * np.sqrt(len(region_preds))
-            target_stats = {'target_file': [lc_file], 'type': ['p'], 'depth': [depth], 'std': [std],
-                            'snr': [snr], 't0': [t0], 'duration_points': [end - start],
-                            'max_score': [np.max(region_preds)]}
-            stats_df = pd.concat([stats_df, pd.DataFrame.from_dict(target_stats)], ignore_index=True)
-        fit_df = pd.DataFrame(columns=['target_file', 'type', 'depth', 'depth_err', 'snr', 't0', 'duration(h)',
-                                       'duration_err(h)', 'max_score', 'rp', 'rp_err', 'period', 'period_err'])
-        for index, stats_row in stats_df.iterrows():
-            t0_index = np.abs(time - stats_row['t0']).argmin()
-            duration_points = stats_row['duration_points']
-            half_duration_points = duration_points // 2
-            half_window_points = duration_points * 5
-            min_index = int(np.max([t0_index - half_window_points]))
-            max_index = int(np.min([t0_index + half_window_points, len(time) - 1]))
-            no_gaps = np.all(np.diff(np.sort(time[min_index:max_index])) <= 1200 / (3600 * 24))
-            momentum_dumps_lc_data_mask = np.bitwise_and(lc_data["quality"].to_numpy(), MOMENTUM_DUMP_QUALITY_FLAG) >= 1
-            time_with_dumps = lc_data_time[momentum_dumps_lc_data_mask]
-            if not no_gaps or len(time[min_index:max_index]) == 0:
-                logging.info(f"Ignoring epoch {stats_row['t0']} with gaps")
-                continue
-            elif any(time[min_index] <= v <= time[max_index] for v in time_with_dumps):
-                logging.info(f"Ignoring epoch {stats_row['t0']} with momentum dumps")
-                continue
-            elif self.in_transit_mask(stats_row['t0'], duration_points):
-                logging.info(f"Ignoring epoch {stats_row['t0']} with in-transit flag")
-                continue
-            #TODO fit transit
-            duration_days = duration_points * cadence / 3600 / 24
-            detrended_flux = wotan.flatten(time[min_index:max_index], flux[min_index:max_index], method='biweight',
-                                           window_length=duration_days * 16)
-            bls = BoxLeastSquares(time[min_index:max_index], detrended_flux)
-            bls_result = bls.power([100], np.linspace(duration_days / 2, duration_days * 4, 10))
-            bls_dur_points = bls_result['duration'][0] * 3600 * 24 / 120
-            subset_time = time[min_index:max_index]
-            bls_snr = (bls_result['depth'][0] / np.nanstd(detrended_flux) *
-                       np.sqrt(len(np.argwhere((bls_result['transit_time'][0] - bls_result['duration'][0] / 2 < subset_time) &
-                                               (subset_time > bls_result['transit_time'][0] + bls_result['duration'][0] / 2))))
-                       )
-            star_rad = star_df.loc[0, 'radius']
-            star_rad_err = max(star_df.loc[0, 'R_star_lerr'], star_df.loc[0, 'R_star_uerr'])
-            star_mass = star_df.loc[0, 'mass']
-            star_rad_err = star_rad_err if not np.isnan(star_rad_err) else 0
-            star_rad_uncertain = ufloat(star_rad, star_rad_err)
-            depth_uncertain = ufloat(bls_result['depth'][0], bls_result['depth_err'][0] * bls_result['depth'][0])
-            rp_uncertain = ((star_rad_uncertain ** 2) * depth_uncertain) ** (0.5)
-            rp = LcbuilderHelper.convert_from_to(rp_uncertain.n, u.R_sun, u.R_earth)
-            period_median_days = 0
-            period_84_days = 0
-            period_16_days = 0
-            if not np.isnan(star_rad) and not np.isnan(star_mass):
-                periods, periods_summary = self.sample_periods_single_transit(
-                    star_mass,
-                    star_rad,
-                    bls_result['duration'][0],
-                    T14_err_days=bls_result['duration'][0] / 2,
-                    R_p_earth=rp)
-                period_roche_limit = self.roche_limit_period(star_mass, star_rad)
-                if periods_summary['p84_days'] < period_roche_limit:
-                    logging.info(f"Ignoring epoch {stats_row['t0']} with unphysical period ({periods_summary['p84_days']} < {period_roche_limit}) flag")
-                    continue
-                period_median_days = periods_summary['median_days']
-                period_16_days = periods_summary['p16_days']
-                period_84_days = periods_summary['p84_days']
-                if not self.disable_snr_projected:
-                    greater_than_snr_projected, snr_proj = (
-                        self.greater_than_snr_projected(period_84_days, bls_result['depth'][0], bls_result['duration'][0] * 24 * 3600,
-                                                    time, np.nanstd(flux), bls_snr, t0=bls_result['transit_time'][0]))
-                    if greater_than_snr_projected:
-                        logging.info(f"Ignoring epoch {stats_row['t0']} with phase-folded detectable period flag ({periods_summary['p84_days']}, with projected SNR {snr_proj})")
-                        continue
-            target_fit = {'target_file': [lc_file], 'type': ['p'], 'depth': [bls_result['depth'][0]],
-                          'depth_err': [bls_result['depth_err'][0] * bls_result['depth'][0]],
-                          'snr': [bls_snr], 't0': [bls_result['transit_time'][0]], 'duration(h)': [bls_result['duration'][0] * 24],
-                          'duration_err(h)': [bls_result['duration'][0] * 24 / 2],
-                          'max_score': [stats_row['max_score']],
-                          'rp': [rp],
-                          'rp_err': [LcbuilderHelper.convert_from_to(rp_uncertain.s, u.R_sun, u.R_earth)],
-                          'period': [period_median_days],
-                          'period_min': [period_16_days],
-                          'period_max': [period_84_days]
-            }
-            fit_df = pd.concat([fit_df, pd.DataFrame.from_dict(target_fit)], ignore_index=True)
-            min_large_index = int(np.max([0, t0_index - half_duration_points * 100]))
-            max_large_index = int(np.min([t0_index + half_duration_points * 100, len(time) - 1]))
-            self.plot_light_curve_broken_x(time[min_large_index:max_large_index], flux[min_large_index:max_large_index],
-                                      half_duration_points, target_fit['t0'][0],
-                                      cadence, moriarty_dir, self.object_id, target_fit,
-                                      f"{moriarty_dir}/{self.object_id}_t0_{stats_row['t0']}_all.png",
-                                      gap_threshold=0.5,
-                                      max_panels=6,  # límite de paneles
-                                      min_points_per_panel=200)
-            fig, axs = plt.subplots(1, 1, figsize=(14, 7), constrained_layout=True)
-            fig.suptitle(f"{stats_row['target_file']} T0={round(bls_result['transit_time'][0], 3)} Duration(h)={round(bls_result['duration'][0] * 24, 2)} "
-                         f"S/N={round(bls_snr, 2)} Max Score={round(stats_row['max_score'], 2)}")
-            window_time = time[min_index:max_index]
-            window_flux = flux[min_index:max_index]
-            center_point_window = len(window_time) // 2
-            axs.scatter(window_time[0:center_point_window - half_duration_points],
-                        window_flux[0:center_point_window - half_duration_points], color='blue')
-            axs.scatter(window_time[center_point_window + half_duration_points:],
-                        window_flux[center_point_window + half_duration_points:], color='blue')
-            axs.scatter(
-                window_time[center_point_window - half_duration_points:center_point_window + half_duration_points],
-                window_flux[center_point_window - half_duration_points:center_point_window + half_duration_points],
-                color='purple')
-            y_binned, edges, _ = binned_statistic(window_time, window_flux, statistic='mean', bins=40)
-            x_binned = 0.5 * (edges[1:] + edges[:-1])
-            bin_stds, _, _ = binned_statistic(window_time, window_flux, statistic='std', bins=40)
-            bin_width = (edges[1] - edges[0])
-            bin_centers = edges[1:] - bin_width / 2
-            axs.errorbar(x_binned, y_binned, yerr=bin_stds / 2, xerr=bin_width / 2, marker='o', markersize=6,
-                         color='darkorange', alpha=1, linestyle='none')
-            focus_it_fit_indexes = np.argwhere((bls_result['transit_time'][0] + bls_result['duration'][0] / 2 > window_time) &
-                                               (bls_result['transit_time'][0] - bls_result['duration'][0] / 2 < window_time))
-            focus_at_fit_indexes = np.argwhere((bls_result['transit_time'][0] + bls_result['duration'][0] / 2 < window_time))
-            focus_bt_fit_indexes = np.argwhere((bls_result['transit_time'][0] - bls_result['duration'][0] / 2 > window_time))
-            concat_times = np.concatenate((window_time[focus_bt_fit_indexes], window_time[focus_it_fit_indexes], window_time[focus_at_fit_indexes]))
-            axs.plot(concat_times,
-                     np.concatenate((np.ones(len(window_flux[focus_bt_fit_indexes])),
-                                     np.full(len(window_flux[focus_it_fit_indexes]), 1 - bls_result['depth'][0]),
-                                     np.ones(len(window_flux[focus_at_fit_indexes])))), color='red')
-            #axs.plot(time[min_index:max_index], model_for_target[min_index:max_index], color='red')
-            axs.set_xlabel("Time (TBJD)", size=30)
-            axs.set_ylabel("Flux norm.", size=30)
-            plt.savefig(f"{moriarty_dir}/{self.object_id}_t0_{stats_row['t0']}_focus.png", bbox_inches='tight')
-            plt.close()
-            # Watson.plot_single_transit(
-            #     SingleTransitProcessInput(self.object_dir, self.object_id, 0, f"{self.object_dir}/lc.csv",
-            #                               f"{self.object_dir}/lc_data.csv", f"{self.object_dir}/tpfs",
-            #                               apertures, stats_row['t0'], 1 - stats_row['depth'],
-            #                               duration_points * cadence / 60, 10, 0.05, 10, None))
-            # single_transit_file_name = "single_transit_" + str(0) + "_T0_" + str(stats_row['t0']) + ".png"
-            # shutil.move(self.object_dir + '/' + single_transit_file_name,
-            #             f"{moriarty_dir}/{self.object_id}_t0_{stats_row['t0']}_st.png")
-            Watson.plot_single_transit(
-                SingleTransitProcessInput(self.object_dir, self.object_id, 0, f"{self.object_dir}/{self.lc_file_name}",
-                                          f"{self.object_dir}/lc_data.csv", f"{self.object_dir}/tpfs",
-                                          apertures, bls_result['transit_time'][0], bls_result['depth'][0],
-                                          bls_dur_points * cadence / 60, 10, 0.05, 10, None))
-            single_transit_file_name = "single_transit_" + str(0) + "_T0_" + str(bls_result['transit_time'][0]) + ".png"
-            shutil.move(self.object_dir + '/' + single_transit_file_name,
-                        f"{moriarty_dir}/{self.object_id}_t0_{stats_row['t0']}_st.png")
-        fit_df.to_csv(f"{moriarty_dir}/{self.object_id}_fit.csv", index=False)
-        MoriartyReport(moriarty_dir, self.object_id,
-              star_df['ra'].iloc[0],
-              star_df['dec'].iloc[0],
-              star_df['v'].iloc[0],
-              star_df['j'].iloc[0],
-              star_df['h'].iloc[0],
-              star_df['k'].iloc[0], self.search_candidates_df).create_report()
-        for f in glob.glob(f"{moriarty_dir}/*.png"):
-            os.remove(f)
-
-    def plot_light_curve_broken_x(self, time, flux, half_duration_points, t0,
-                              cadence, moriarty_dir, object_id, target_fit, out_path,
-                              gap_threshold=0.5,
-                              max_panels=6,
-                              min_points_per_panel=200,
-                              color_oot="blue",
-                              color_it="red",
-                              marker_size=6,
-                              draw_t0_line=True):
-        """
-        Broken-X light curve. In-transit = exactly half_duration_points samples on each side
-        of the sample whose time is nearest to t0 (index-based definition).
-        """
-
-        time = np.asarray(time)
-        flux = np.asarray(flux)
-        if time.ndim != 1 or flux.ndim != 1 or time.size != flux.size:
-            raise ValueError("`time` and `flux` must be 1D arrays of the same length.")
-        n = len(time)
-        if n == 0:
-            raise ValueError("Empty time/flux arrays.")
-
-        # --- Find index closest to t0 robustly (works if t0 is outside range too) ---
-        # time assumed sorted ascending
-        pos = np.searchsorted(time, t0)
-        if pos <= 0:
-            center_idx = 0
-        elif pos >= n:
-            center_idx = n - 1
-        else:
-            # choose the closer of pos-1 and pos
-            center_idx = pos - 1 if (t0 - time[pos - 1]) <= (time[pos] - t0) else pos
-
-        # Inclusive index bounds for in-transit region
-        it_lo = max(center_idx - half_duration_points, 0)
-        it_hi = min(center_idx + half_duration_points, n - 1)
-        it_mask_global = np.zeros(n, dtype=bool)
-        it_mask_global[it_lo:it_hi + 1] = True  # inclusive
-
-        # --- Split by large gaps ---
-        dt = np.diff(time)
-        cuts = np.where(dt > gap_threshold)[0]  # gap between i and i+1 if i in cuts
-        starts = np.r_[0, cuts + 1]
-        ends   = np.r_[cuts, n - 1]
-        segs = [(s, e, e - s + 1) for s, e in zip(starts, ends)]
-
-        # Filter tiny segments; if all removed, fall back to all
-        segs_f = [seg for seg in segs if seg[2] >= min_points_per_panel]
-        segs = segs_f if segs_f else segs
-
-        # Keep largest panels, then order chronologically
-        segs.sort(key=lambda x: x[2], reverse=True)
-        segs = segs[:max_panels]
-        segs.sort(key=lambda x: x[0])
-
-        # --- Plot ---
-        fig = plt.figure(figsize=(25, 8), constrained_layout=True)
-        gs = GridSpec(1, len(segs), figure=fig, wspace=0.05)
-        fig.suptitle(
-            f"{object_id} "
-            f"T0={round(target_fit['t0'][0], 3)} "
-            f"Duration(h)={round(target_fit['duration(h)'][0], 2)} "
-            f"S/N={round(target_fit['snr'][0], 2)} "
-            f"Max Score={round(target_fit['max_score'][0], 2)}"
-        )
-
-        ymins, ymaxs, axes = [], [], []
-        for k, (s, e, _) in enumerate(segs):
-            ax = fig.add_subplot(gs[0, k]); axes.append(ax)
-
-            seg_idx = np.arange(s, e + 1)
-            it_mask  = it_mask_global[seg_idx]
-            oot_mask = ~it_mask
-
-            if np.any(oot_mask):
-                ax.scatter(time[seg_idx][oot_mask], flux[seg_idx][oot_mask],
-                           s=marker_size, color=color_oot)
-            if np.any(it_mask):
-                ax.scatter(time[seg_idx][it_mask],  flux[seg_idx][it_mask],
-                           s=marker_size, color=color_it, zorder=3)
-
-            if draw_t0_line and (time[s] <= t0 <= time[e]):
-                ax.axvline(t0, linestyle='--', alpha=0.4)
-
-            ax.set_xlim(time[s], time[e])
-
-            y_seg = flux[seg_idx]
-            ymins.append(np.nanpercentile(y_seg, 1))
-            ymaxs.append(np.nanpercentile(y_seg, 99))
-
-            if k != 0:
-                ax.set_yticklabels([])
-            ax.tick_params(axis='x', labelrotation=0, labelsize=9)
-            ax.set_xlabel("TBJD" if k == len(segs) - 1 else "")
-        # Shared Y across panels
-        ylo, yhi = np.nanmin(ymins), np.nanmax(ymaxs)
-        for ax in axes:
-            ax.set_ylim(ylo, yhi)
-        axes[0].set_ylabel("Flux norm.")
-        plt.savefig(out_path, bbox_inches='tight')
-        plt.close()
-        return out_path
-
-    def plot_lc_preds_spectrum_broken_x(self, time, flux, predictions, power_x, spectra,
-                                        zero_epsilon, lcs_dir, target_file,
-                                        gap_threshold=0.5,
-                                        max_panels=6,
-                                        min_points_per_panel=200,
-                                        marker_size=1,
-                                        dpi=300):
-        """
-        Figura 3x1 con 'broken X' en las dos primeras filas (curva de luz y predicciones)
-        y el espectro completo en la tercera fila.
-
-        - No se colapsa el eje tiempo: se divide en segmentos (columnas) por huecos > gap_threshold.
-        - Se muestran hasta 'max_panels' segmentos (los mayores), en orden cronológico.
-        - La tercera fila (espectro) ocupa todo el ancho (no se divide).
-
-        Parámetros clave:
-          time, flux, predictions: arrays 1D (se usan hasta N puntos = len(predictions)).
-          power_x, spectra: arrays para el espectro (no dependen de time).
-          zero_epsilon: umbral para calcular límites Y robustos del panel de flux.
-        """
-
-        # ---------- helpers ----------
-        def add_break_marks(ax_left, ax_right, size=0.02, lw=0.8):
-            """
-            Draw diagonal break marks between two adjacent axes to indicate a time gap.
-
-            Parameters
-            ----------
-            ax_left : matplotlib.axes.Axes
-                Left axis to add break marks on its right edge.
-            ax_right : matplotlib.axes.Axes
-                Right axis to add break marks on its left edge.
-            size : float, optional
-                Size of break marks in axes coordinates. Default is 0.02.
-            lw : float, optional
-                Line width of break marks. Default is 0.8.
-            """
-            d = size
-            # borde derecho del eje izquierdo
-            kwargs = dict(transform=ax_left.transAxes, color='k', clip_on=False, lw=lw)
-            ax_left.plot((1 - d, 1 + d), (-d, d), **kwargs)
-            ax_left.plot((1 - d, 1 + d), (1 - d, 1 + d), **kwargs)
-            # borde izquierdo del eje derecho
-            kwargs = dict(transform=ax_right.transAxes, color='k', clip_on=False, lw=lw)
-            ax_right.plot((-d, d), (-d, d), **kwargs)
-            ax_right.plot((-d, d), (1 - d, 1 + d), **kwargs)
-
-        # ---------- saneamiento básico ----------
-        N = np.asarray(predictions).shape[0]
-        time = np.asarray(time)[:N]
-        flux = np.asarray(flux)[:N]
-        predictions = np.asarray(predictions)[:N]
-
-        if time.ndim != 1 or flux.ndim != 1 or predictions.ndim != 1:
-            raise ValueError("time, flux y predictions deben ser 1D.")
-        if not (len(time) == len(flux) == len(predictions)):
-            raise ValueError("time, flux y predictions deben tener la misma longitud (N).")
-        n = len(time)
-        if n == 0:
-            raise ValueError("Arrays vacíos.")
-
-        # ordenar por tiempo por si acaso
-        order = np.argsort(time)
-        time = time[order]
-        flux = flux[order]
-        predictions = predictions[order]
-
-        # ---------- segmentación por huecos grandes ----------
-        dt = np.diff(time)
-        cuts = np.where(dt > gap_threshold)[0]  # gap entre i -> i+1 si i está en cuts
-        starts = np.r_[0, cuts + 1]
-        ends = np.r_[cuts, n - 1]
-        segments = [(s, e, e - s + 1) for s, e in zip(starts, ends)]
-
-        # filtrar segmentos muy pequeños; si se eliminan todos, usar todos
-        segs = [seg for seg in segments if seg[2] >= min_points_per_panel] or segments
-        # elegir los mayores y luego ordenar cronológicamente
-        segs.sort(key=lambda x: x[2], reverse=True)
-        segs = segs[:max_panels]
-        segs.sort(key=lambda x: x[0])
-        n_cols = len(segs)
-
-        # ---------- anchos proporcionales a la duración temporal ----------
-        durations = np.array([float(time[e] - time[s]) for (s, e, _) in segs], dtype=float)
-        durations = np.maximum(durations, 1e-6)  # evitar ratios ~0
-
-        # ---------- figura y gridspec (control manual de espacios) ----------
-        fig = plt.figure(figsize=(16, 8), constrained_layout=False)
-        gs = GridSpec(
-            3, n_cols, figure=fig,
-            height_ratios=[1.0, 1.0, 1.2],
-            width_ratios=durations,
-            wspace=0.005
-        )
-        # márgenes ajustados (casi sin espacio horizontal)
-        fig.subplots_adjust(left=0.07, right=0.995, top=0.93, bottom=0.08, wspace=0.005, hspace=0.08)
-
-        # ---------- límites Y robustos ----------
-        # Fila 0 (flux)
-        keys_gt_zero = np.argwhere(flux > zero_epsilon).flatten()
-        if keys_gt_zero.size > 0:
-            y0_min = np.nanmin(flux[keys_gt_zero])
-            y0_max = np.nanmax(flux[keys_gt_zero])
-        else:
-            y0_min = np.nanmin(flux)
-            y0_max = np.nanmax(flux)
-        if not np.isfinite(y0_min) or not np.isfinite(y0_max) or y0_min == y0_max:
-            y0_min, y0_max = np.nanmin(flux), np.nanmax(flux)
-
-        # Fila 1 (predictions)
-        y1_min = np.nanpercentile(predictions, 1)
-        y1_max = np.nanpercentile(predictions, 99)
-        if not np.isfinite(y1_min) or not np.isfinite(y1_max) or y1_min == y1_max:
-            y1_min, y1_max = np.nanmin(predictions), np.nanmax(predictions)
-
-        # ---------- FILA 0: curva de luz ----------
-        axes_lc = []
-        for k, (s, e, _) in enumerate(segs):
-            ax = fig.add_subplot(gs[0, k])
-            axes_lc.append(ax)
-            ax.scatter(time[s:e + 1], flux[s:e + 1], s=marker_size)
-            ax.set_xlim(time[s], time[e])
-            ax.margins(x=0)  # sin margen extra en X
-            ax.tick_params(axis='both', labelsize=8)
-            ax.yaxis.set_ticks_position('both')
-            ax.tick_params(axis='y', labelleft=True, labelright=True)
-
-            # Anotar tamaño real del hueco a la derecha del panel, si existe siguiente
-            if k < n_cols - 1:
-                _, e_prev, _ = segs[k]
-                s_next, _, _ = segs[k + 1]
-                gap = time[s_next] - time[e_prev]
-
-        if axes_lc:
-            axes_lc[0].set_ylabel("Flux")
-
-        # ---------- FILA 1: predicciones ----------
-        axes_pred = []
-        for k, (s, e, _) in enumerate(segs):
-            ax = fig.add_subplot(gs[1, k])
-            axes_pred.append(ax)
-            ax.plot(time[s:e + 1], predictions[s:e + 1])
-            ax.set_xlim(time[s], time[e])
-            ax.margins(x=0)
-            ax.tick_params(axis='both', labelsize=8)
-            ax.yaxis.set_ticks_position('both')
-            ax.tick_params(axis='y', labelleft=True, labelright=True)
-            if k == 0:
-                ax.set_ylabel("Pred.")
-            ax.set_xlabel("TBJD")
-
-        # Repetir anotación de gaps (suave) en fila 1
-        for k in range(n_cols - 1):
-            _, e_prev, _ = segs[k]
-            s_next, _, _ = segs[k + 1]
-            gap = time[s_next] - time[e_prev]
-        # ---------- Break marks entre columnas (filas 0 y 1) ----------
-        for k in range(n_cols - 1):
-            add_break_marks(axes_lc[k], axes_lc[k + 1])
-            add_break_marks(axes_pred[k], axes_pred[k + 1])
-
-        # ---------- FILA 2: espectro a todo el ancho ----------
-        ax_spec = fig.add_subplot(gs[2, :])
-        ax_spec.plot(power_x, spectra)
-        ax_spec.set_xscale('log')
-        ax_spec.set_xlabel("Frecuencia (log)")
-        ax_spec.set_ylabel("Power")
-        fig.suptitle(target_file)
-
-        # ---------- guardar ----------
-        out_path = f"{lcs_dir}/{target_file}.png"
-        plt.savefig(out_path, bbox_inches='tight', dpi=dpi)
-        plt.clf();
-        plt.close()
-        return out_path
-
-    def in_transit_mask(self, t0, duration_mins):
-        """
-        Check if a given time and duration overlaps with any masked transit windows.
-
-        Parameters
-        ----------
-        t0 : float
-            Transit epoch in days.
-        duration_mins : float
-            Transit duration in minutes.
-
-        Returns
-        -------
-        bool
-            True if the transit overlaps with any existing transit mask, False otherwise.
-        """
-        in_transit = False
-        duration_days = duration_mins / 60 / 24
-        for transit_mask in self.transits_mask:
-            transit_t0 = transit_mask['T0']
-            transit_duration_min = transit_mask['D']
-            transit_period = transit_mask['P']
-            epoch_shift = np.abs(self.nearest_epoch_offset(t0, transit_t0, transit_period))
-            if epoch_shift < transit_duration_min / 60 / 24 + duration_days: # ensuring the durations don't overlap
-                in_transit = True
-                break
-        return in_transit
-
-    def nearest_epoch_offset(self, ts, t0, P, signed=True):
-        """
-        Devuelve la diferencia temporal entre ts y el t0 periódico más cercano.
-        ts, t0, P en las mismas unidades (p.ej., días BJD_TDB).
-        Acepta escalares o arrays (vectorizado).
-        """
-        n = np.rint((np.asarray(ts) - t0) / P).astype(int)
-        dt = np.asarray(ts) - (t0 + n * P)
-        return dt if signed else np.abs(dt)
-
-    def sample_periods_single_transit(
-            self,
-            M_star_sun,
-            R_star_sun,
-            T14_days,
-            T14_err_days=None,
-            R_p_earth=1.0,
-            n_samples=100000,
-            b_max=0.9,
-            geometric_b_prior=True,
-            random_state=None,
-    ):
-        """
-        Estima una distribución de períodos plausibles para un tránsito único,
-        asumiendo órbita circular y aproximación geométrica simple.
-
-        Parámetros
-        ----------
-        M_star_sun : float
-            Masa estelar en masas solares.
-        R_star_sun : float
-            Radio estelar en radios solares.
-        T14_days : float
-            Duración del tránsito (1º a 4º contacto) en días.
-        T14_err_days : float or None
-            Incertidumbre (1 sigma) en la duración, en días. Si None, se toma fija.
-        R_p_earth : float
-            Radio planetario (valor más probable) en radios terrestres.
-        n_samples : int
-            Número de muestras Monte Carlo.
-        b_max : float
-            Máximo valor de parámetro de impacto que permitimos (en unidades de R*).
-        geometric_b_prior : bool
-            Si True, usa prior geométrico p(b) ∝ b en [0, b_max].
-            Si False, prior uniforme en b.
-        random_state : int or None
-            Semilla para reproducibilidad.
-
-        Devuelve
-        --------
-        periods_days : np.ndarray
-            Array de períodos en días (filtrado a valores físicos).
-        summary : dict
-            Diccionario con estadísticos (median, p16, p84, etc.).
-        """
-        G = 6.67430e-11  # m^3 kg^-1 s^-2
-        M_SUN = 1.98847e30  # kg
-        R_SUN = 6.957e8  # m
-        R_EARTH = 6.371e6
-        rng = np.random.default_rng(random_state)
-
-        # Pasar a unidades SI
-        M_star = M_star_sun * M_SUN
-        R_star = R_star_sun * R_SUN
-        R_p = R_p_earth * R_EARTH
-
-        # k = Rp/R*
-        k = R_p / R_star
-
-        # Muestras de T14
-        if T14_err_days is not None and T14_err_days > 0:
-            T14_samples_days = rng.normal(T14_days, T14_err_days, size=n_samples)
-        else:
-            T14_samples_days = np.full(n_samples, T14_days)
-
-        # Filtramos duraciones no físicas (negativas o cero)
-        T14_samples_days = T14_samples_days[T14_samples_days > 0]
-        if len(T14_samples_days) == 0:
-            raise ValueError("Todas las muestras de T14 son no físicas (<= 0).")
-
-        # Si se reduce el número de muestras, ajustamos n_samples
-        n_eff = len(T14_samples_days)
-
-        # Muestras de b
-        if geometric_b_prior:
-            # p(b) ∝ b en [0, b_max]  -> b = b_max * sqrt(u)
-            u = rng.random(n_eff)
-            b_samples = b_max * np.sqrt(u)
-        else:
-            # Uniforme en [0, b_max]
-            b_samples = rng.uniform(0, b_max, size=n_eff)
-
-        # Convertimos T14 a segundos
-        T14_samples_sec = T14_samples_days * 86400.0
-
-        # Calculamos períodos usando la fórmula aproximada invertida
-        # T14 = (P/pi) * (R*/a) * sqrt((1+k)^2 - b^2)
-        # con a = (G M P^2 / (4 pi^2))^(1/3)
-        # => P = [ (pi * T14) / (R* * sqrt((1+k)^2 - b^2) * (4 pi^2 / (G M))^(1/3)) ]^3
-
-        # Factor común que no depende de P ni de b
-        factor_kepler = (4 * np.pi ** 2) / (G * M_star)  # (1/s^2) / m^3
-        factor_kepler_13 = factor_kepler ** (1.0 / 3.0)
-
-        S = np.sqrt((1.0 + k) ** 2 - b_samples ** 2)  # sqrt((1+k)^2 - b^2)
-        # Evitar valores no físicos cuando b > 1+k (por redondeos)
-        valid = S > 0
-
-        T14_valid = T14_samples_sec[valid]
-        b_valid = b_samples[valid]
-        S_valid = S[valid]
-
-        num_valid = len(T14_valid)
-        if num_valid == 0:
-            raise RuntimeError("No quedan combinaciones físicas de T14 y b.")
-
-        # C = R* * S * (4 pi^2 / (G M))^(1/3)
-        C = R_star * S_valid * factor_kepler_13  # unidades: s^{-2/3}
-
-        # P^(1/3) = (pi * T14) / C
-        P13 = (np.pi * T14_valid) / C
-
-        # P en segundos
-        P_sec = P13 ** 3
-
-        # Convertimos a días y filtramos valores positivos
-        P_days = P_sec / 86400.0
-        P_days = P_days[P_days > 0]
-
-        if len(P_days) == 0:
-            raise RuntimeError("No se obtuvo ningún período positivo.")
-
-        # Estadísticos resumen
-        median = np.median(P_days)
-        p16, p84 = np.percentile(P_days, [16, 84])
-        p5, p95 = np.percentile(P_days, [5, 95])
-
-        summary = {
-            "median_days": median,
-            "p16_days": p16,
-            "p84_days": p84,
-            "p5_days": p5,
-            "p95_days": p95,
-            "n_samples": len(P_days),
-        }
-
-        return P_days, summary
-
-    def roche_limit_period(
-            self,
-            M_star_sun,
-            R_star_sun,
-            rho_p=5500.0
-    ):
-        """
-        Approximate orbital period (in days) at the fluid Roche limit
-        for a planet orbiting a star, assuming a fiducial planet density.
-
-        Uses the classical fluid Roche limit:
-            a_R = 2.44 * R_star * (rho_star / rho_p)**(1/3)
-
-        and Kepler's third law:
-            P = 2π * sqrt(a_R^3 / (G * M_star))
-
-        Parameters
-        ----------
-        M_star_sun : float
-            Stellar mass in solar masses.
-        R_star_sun : float
-            Stellar radius in solar radii.
-        rho_p : float, optional
-            Assumed mean planetary density in kg/m^3.
-            Default is 5500 kg/m^3 (Earth-like).
-
-        Returns
-        -------
-        P_roche_days : float
-            Orbital period at the Roche limit in days.
-        """
-        # Physical constants
-        G = 6.67430e-11  # m^3 kg^-1 s^-2
-        M_SUN = 1.98847e30  # kg
-        R_SUN = 6.957e8  # m
-        SECONDS_PER_DAY = 86400.0
-
-        # Convert star mass & radius to SI
-        M_star = M_star_sun * M_SUN
-        R_star = R_star_sun * R_SUN
-
-        # Stellar mean density rho_star
-        rho_star = M_star / ((4.0 / 3.0) * np.pi * R_star ** 3)
-
-        # Fluid Roche limit
-        a_roche = 2.44 * R_star * (rho_star / rho_p) ** (1.0 / 3.0)
-
-        # Kepler's law for the orbital period
-        P_roche_sec = 2.0 * np.pi * np.sqrt(a_roche ** 3 / (G * M_star))
-        P_roche_days = P_roche_sec / SECONDS_PER_DAY
-
-        return P_roche_days
-
-    def greater_than_snr_projected(self, max_period, depth, duration_s, time_array,
-                                   flux_std, single_snr, t0=0, projected_snr=10):
-        """
-        Check if projected SNR for a given period exceeds the threshold.
-
-        For a given orbital period, this function estimates how many transits
-        could occur within the observation window and calculates the projected SNR
-        from combining multiple transits.
-
-        Projected SNR = single_snr * sqrt(n_transits)
-
-        Returns True if projected_snr > threshold (reject the candidate).
-
-        Parameters
-        ----------
-        max_period : float
-            Maximum orbital period to consider (days)
-        depth_ppt : float
-            Transit depth in parts per thousand
-        duration_h : float
-            Transit duration in hours
-        time_array : np.ndarray
-            Time array of observations (days)
-        flux_std : float
-            Flux standard deviation (ppt)
-        single_snr : float
-            Single-transit SNR
-        t0 : float
-            Transit epoch (days, default 0)
-        projected_snr : float
-            SNR threshold (default 10)
-
-        Returns
-        -------
-        bool
-            True if projected SNR exceeds threshold (reject), False otherwise
-        """
-        if max_period <= 0 or duration_s <= 0:
-            return False
-        duration_days = duration_s / 86400.0
-        phase = np.mod(time_array - t0, max_period)
-        transit_half_duration = duration_days / 2.0
-        in_transit = (phase <= transit_half_duration) | (phase >= (max_period - transit_half_duration))
-        n_points_in_transit = np.sum(in_transit)
-        snr_proj = depth / flux_std * np.sqrt(n_points_in_transit)
-        return snr_proj > projected_snr, snr_proj
-
-    def object_dir(self):
-        """
-        Return the object data directory.
-
-        Returns
-        -------
-        str
-            Path to the object's data directory.
-        """
-        return self.object_dir
+        os.makedirs(moriarty_dir)
+        events.to_csv(os.path.join(moriarty_dir, EVENTS_FILE), index=False)
+        score_table = pd.DataFrame({'time': np.concatenate(score_times) if score_times else [],
+                                    'score': np.concatenate([np.asarray(s, dtype=float)[:len(t)]
+                                                             for t, s in zip(score_times, scores)])
+                                    if scores else []})
+        score_table.to_csv(os.path.join(moriarty_dir, SCORES_FILE), index=False)
+        passed = int(events['candidate'].sum()) if len(events) else 0
+        logging.info(f"{len(events)} events with network score >= {self.min_score}; {passed} pass every calibrated "
+                     f"filter")
+        for _, row in events.iterrows():
+            failed = [c.replace('pass_', '') for c in ('pass_network',) + MANDATORY_PASS_COLUMNS if not row[c]]
+            logging.info(f"Event t0={row['t0']:.4f} score={row['max_score']:.2f} S/N_red={row['snr_red']:.1f} "
+                         f"status={row['status']} selection={row['selection']} "
+                         f"fails: {', '.join(failed) if failed else 'none'}")
+        coverage = rules_coverage(time, known)
+        if coverage:
+            logging.info("Fraction of the observed time where the a priori rules accept a new transit: " +
+                         ", ".join(f"{d:g} h {100 * f:.0f}%" for d, f in coverage.items()))
+        settings = {'lc_file': self.lc_file_name, 'min_score': self.min_score, 'model': model,
+                    'online': self.online, 'workers': self.workers,
+                    'known_transits': [t.name for t in known], 'coverage': coverage}
+        at_known = known_event_mask(events, known)
+        if at_known.any():
+            logging.info(f"{int(at_known.sum())} events are at known transits: listed apart in the report")
+        tpfs_dir = os.path.join(self.object_dir, 'tpfs')
+        pixels = {self.object_id: [tpfs_dir]} if os.path.isdir(tpfs_dir) else None
+        from sherlockpipe.single_transits.report import write_moriarty_report
+        write_moriarty_report(moriarty_dir, self.object_id, events[~at_known].reset_index(drop=True),
+                              watson_frame(lc_df, lc_data, lc_sectors), star_df=star_df, score_table=score_table,
+                              known_transits=known, settings=settings, online=self.online, pixels=pixels,
+                              known_events=events[at_known].reset_index(drop=True))
+        return events

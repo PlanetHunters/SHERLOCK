@@ -88,7 +88,7 @@ sherlockpipe/
 ├── vetting/                 # Vetting (dearwatson)
 ├── system_stability/        # Rebound (MEGNO) stability checks
 ├── observation_plan/        # Ground-based observation planning
-├── single_transits/         # Single transit search tools
+├── single_transits/         # MORIARTY: calibrated single-transit search (exoml search_star) and its report (WATSON cards)
 ├── search_zones/            # Habitable zone definitions
 ├── plot/                    # Plotting utilities
 ├── catalog/                 # Catalog helpers (MAST)
@@ -143,6 +143,7 @@ No `console_scripts` in `setup.py`. Entry is via `python -m` module execution or
 | `python3 -m sherlockpipe.fit --candidate N` | Simplified fit from results directory. |
 | `python3 -m sherlockpipe.stability --candidate 1,2,4` | System stability with Rebound and SPOCK. `--candidate` is a comma-separated list. |
 | `python3 -m sherlockpipe.emls --candidate N` | EMLS exomoon search around a candidate (`emls_N/`). |
+| `python3 -m sherlockpipe.moriarty --candidates 1,2` | Calibrated MORIARTY single-transit search (`moriarty/`, `moriarty_1,2/` with masks): `events.csv`, `scores.csv`, `cards.csv`, `<id>_moriarty.pdf`. |
 | `python3 -m sherlockpipe.plan --candidate N --observatories obs.csv` | Observation planning. |
 
 ### Library Entrypoint
@@ -204,7 +205,13 @@ the scientific stack reaches SHERLOCK **through `dearwatson`**, with exact pins 
 foldedleastsquares ──► lcbuilder ──► exoml ──► dearwatson ──► sherlockpipe
 ```
 
-`setup.py` pins `dearwatson` (and `alexfitter`, `rebound`, `astroplan`, ...; `triceratops` comes through `dearwatson`), `dearwatson` pins `exoml==`, `exoml` pins
+MORIARTY knows the transits that the run deleted from the light curve only through `transit_masks.csv`
+(`Sherlock.__write_transit_masks`, read by `single_transits.search.run_transit_masks`): a new way of masking transits
+before `lc_predetrends.csv` must add its rows there, or MORIARTY will name its events by the gap rule. The a priori rules
+are the calibration of the paper (gap rule included); do not relax them here, change them in `exoml` with a decision.
+
+`setup.py` pins `dearwatson`, `exoml` (MORIARTY imports `exoml.santo.single_transits` directly: keep this pin equal to the one of
+`dearwatson`), `alexfitter`, `rebound`, `astroplan`, ... (`triceratops` comes through `dearwatson`); `dearwatson` pins `exoml==`, `exoml` pins
 `lcbuilder==` and `lcbuilder` pins `foldedleastsquares==`. **Taking a new `foldedleastsquares` therefore needs a release of
 `lcbuilder`, `exoml` and `dearwatson` first**, and then a pin change here. `setup.py` pins neither `lcbuilder` nor
 `foldedleastsquares`; do not add a pin that conflicts with the one of the package that brings them.

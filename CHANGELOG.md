@@ -16,6 +16,54 @@
 
 ### Changed
 
+- **MORIARTY (`python -m sherlockpipe.moriarty`) runs the calibrated single-transit search** of `exoml` 1.6.1
+  (`exoml.santo.single_transits.search_star`), the chain of the MORIARTY catalogue search, instead of the old
+  uncalibrated one (BLS fit of a detrended window, projected S/N filter, the first SANTO model). Every event with network
+  score >= 0.5 is reported, with a `pass_*` column per filter: mandatory, the a priori rules and the fit, S/N corrected
+  for red noise >= 5, transit shape (delta BIC >= 25.64), distance to a gap >= 0.5 d and the background veto; and the
+  calibrated network threshold (0.90 below 1200 s, 0.55 from 1200 s). The two shared-time vetoes of the catalogue need
+  many stars and are not applied to one star.
+- New outputs in `moriarty/` (`moriarty_1,2/` with masked candidates): `events.csv` (every event), `scores.csv` (network
+  score per cadence), `cards.csv` (the WATSON single-transit cards of every event of `dearwatson` 2.5.1, with its verdict
+  and the page of its sheet) and the report `<object id>_moriarty.pdf` (was `<object id>.pdf`): A4 landscape with the
+  SHERLOCK header, the star and the settings, the light curve with every event coloured by verdict, the table of cards
+  of all the events and one page per event, red ones included, with the WATSON sheet, from the most to the least
+  worrying. Red: a mandatory filter fails; amber: an optional check (centroids, pointing, neighbours, asteroids...) warns
+  or the network score is below its calibrated threshold. `<object id>_fit.csv`, `predictions.csv` and the PNG figures
+  are no longer written.
+- **Transits masked by the run are known transits for MORIARTY.** lcbuilder deletes the cadences of the
+  `INITIAL_TRANSIT_MASK` and `INITIAL_OIS_MASK` transits before `lc_predetrends.csv` is written; the search now writes
+  them to `transit_masks.csv` in the results directory (`source`, `name`, `P`, `T0`, `D` in minutes) and MORIARTY passes
+  them to the search as known transits, as it does with `--candidates` (older runs: the `INITIAL_TRANSIT_MASK` of
+  `properties.yaml`). An event at one of them is named a known transit instead of failing the gap rule.
+- `--candidates 1,2,3` is the new name of `--mask_candidate` (still accepted): the signals of the SHERLOCK search whose
+  transits are known. **The objects of interest of the target in SHERLOCK's TOI, CTOI, KOI and K2 catalogues
+  (`~/.sherlockpipe`) are known transits too by default** (`--no_catalog_mask` to skip), with their ephemeris
+  uncertainties, the epochs in the mission time of the identifier (BKJD for Kepler and K2) and the CTOI epochs read
+  from their own column. The events at a known transit stay in `events.csv` but the report lists them apart, in a table
+  of the known transits (transits on the light curve, events of the network at them, highest score), without cards or
+  pages: on TOI-2079, the 8 events are transits of TOI-2079.01 and .02 and the report has no new event.
+- `cards.csv` is written with its header only when there is no new event (it failed before).
+- The report gives the **rules coverage**: the fraction of the observed time (stretches of data between gaps of 0.5 d
+  or more) where the a priori rules would accept a new transit of 1, 2 and 4 h. The calibrated gap rule counts the
+  cadences of a known transit as missing data, so a star with a short-period planet keeps only part of its light curve
+  open: on TOI-2079 (planet b at 1.49 d) 95/91/85 % without known transits and 69/50/20 % with b and c masked.
+- The pixel cards and panels of the sheets use the **target pixel files of the run** (`tpfs/`, 120 s for SPOC) and
+  query TESScut only for events no local file covers (`dearwatson` 2.5.1). On the five transits of TOI-237.01 in
+  sector 2 (1.2 h), the pixel photometry measures every depth from the TPF (5.7-8.0 ± 2 ppt for 4.9 ppt) and none from
+  the 1800 s full-frame images; the dip location has a similar significance from both. The card `FFI photometry` is now
+  `Pixel photometry` (`cards.csv` columns `pixel_photometry_*`).
+- The report never stops the run: WATSON and reportlab are imported when needed, every section is isolated, a failed
+  section or sheet is replaced by a line that says why, and the PDF is written aside and renamed. The previous results
+  are replaced only when the new search has finished.
+- Options: `--threshold` is now `--min_score` (the old name still works, deprecated); new `--cpus`, `--offline` (no TIC,
+  TESScut, SkyBoT or ExoFOP queries for the cards) and `--model`; `--batch_size` defaults to 1024 (speed only);
+  `--disable_snr_projected` is ignored with a warning. The model is the asset of the `exoml` release `moriarty-model-1`,
+  downloaded to `~/.exoml/models` the first time (it was a Dropbox zip in `~/.sherlockpipe/moriarty`), or
+  `EXOML_MORIARTY_MODEL`.
+- Pins: `dearwatson==2.5.1` (local pixel files for the cards) and, now that MORIARTY imports it directly, `exoml==1.6.1` (a
+  known transit is named before a missing S/N; `clean_light_curve` and `predict_scores` exported) in `setup.py`.
+
 - The Docker image of a release carries exactly that release: `python-publish.yml` passes the tag as `SHERLOCK_VERSION` and the
   `Dockerfile` installs that version, retrying while the index of pip catches up with PyPI and failing if the installed version is
   not the asked one (it used to install whatever the latest was at that moment). `tools/verify_image.sh VERSION` checks the

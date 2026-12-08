@@ -305,6 +305,7 @@ class Sherlock:
             object_dir = self.__init_object_dir(sherlock_id)
             if lc_build.lc_data is not None:
                 lc_build.lc_data.to_csv(object_dir + "/lc_data.csv")
+            self.__write_transit_masks(object_dir, sherlock_target.object_info, lc_build)
             time = lc_build.lc.time.value
             flux = lc_build.lc.flux.value
             flux_err = lc_build.lc.flux_err.value
@@ -695,7 +696,34 @@ class Sherlock:
                 transits_dict.append({'P': oi_row["Period (days)"], 'T0': epoch,
                                       'D': oi_row['Duration (hours)'] * 60 * 2})
             lc_build.lc = LcbuilderHelper.mask_transits_dict(lc_build.lc, transits_dict)
+            lc_build.ois_transit_masks = [dict(mask, name=f"OI {oi_row['OI']}") for mask, (_, oi_row)
+                                          in zip(transits_dict, target_ois.iterrows())]
         return lc_build
+
+    @staticmethod
+    def __write_transit_masks(object_dir, object_info, lc_build):
+        """
+        Writes ``transit_masks.csv``: the transits removed from the light curve before the search (the user's
+        ``INITIAL_TRANSIT_MASK`` and the objects of interest of ``INITIAL_OIS_MASK``), with columns ``source``,
+        ``name``, ``P`` (d), ``T0`` and ``D`` (min). MORIARTY reads it to name an event at one of them a known transit.
+        Never raises: a run must not stop for it.
+        """
+        try:
+            rows = [{'source': 'INITIAL_TRANSIT_MASK', 'name': f"user mask {number}", 'P': mask['P'],
+                     'T0': mask['T0'], 'D': mask['D']}
+                    for number, mask in enumerate(object_info.initial_transit_mask or [], start=1)]
+            rows += [{'source': 'INITIAL_OIS_MASK', 'name': mask['name'], 'P': mask['P'], 'T0': mask['T0'],
+                      'D': mask['D']} for mask in getattr(lc_build, 'ois_transit_masks', None) or []]
+            path = os.path.join(object_dir, "transit_masks.csv")
+            if not rows:
+                if os.path.exists(path):
+                    os.remove(path)
+                return
+            temporary = path + ".tmp"
+            pandas.DataFrame(rows, columns=['source', 'name', 'P', 'T0', 'D']).to_csv(temporary, index=False)
+            os.replace(temporary, path)
+        except Exception:
+            logging.exception("transit_masks.csv could not be written")
 
     def __analyse(self, sherlock_target, time, lcs, flux_err, star_info, id_run, transits_min_count, cadence, report,
                   wl, period_grid, detrend_source_period):

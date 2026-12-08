@@ -1,22 +1,60 @@
+"""
+``python -m sherlockpipe.moriarty``: the calibrated MORIARTY single-transit search of a SHERLOCK results directory.
+See ``docs/source/single-transits-module.rst``.
+"""
+import logging
 from argparse import ArgumentParser
 
-from sherlockpipe.single_transits.report import MoriartyReport
-from sherlockpipe.single_transits.run import run_moriarty
 
-if __name__ == '__main__':
-    ap = ArgumentParser(description='Vetting of Sherlock objects of interest')
+def parse_mask_candidates(text):
+    """``'1,3'`` -> ``[0, 2]`` (0-based rows of ``candidates.csv``); empty -> ``[]``."""
+    return [int(candidate) - 1 for candidate in text.split(',') if candidate.strip()] if text else []
+
+
+def build_parser():
+    ap = ArgumentParser(description='Calibrated MORIARTY single-transit search of a SHERLOCK results directory')
     ap.add_argument('--object_dir', help="If the object directory is not your current one you need to provide the "
                                          "ABSOLUTE path", required=False)
-    ap.add_argument('--mask_candidate', type=str, default='', help="The candidate signals to be masked.", required=False)
-    ap.add_argument('--lc_file', type=str, default='lc_predetrends.csv', help="The light curve csv to use.", required=False)
-    ap.add_argument('--batch_size', type=int, default=256, help="The candidate signal to be used.", required=False)
-    ap.add_argument('--threshold', type=float, default=0.5, help="The candidate signal to be used.", required=False)
+    ap.add_argument('--candidates', '--mask_candidate', dest='mask_candidate', type=str, default='',
+                    help="Signals of the SHERLOCK search (rows of candidates.csv, 1-based, comma separated, e.g. 1,2,3) "
+                         "whose transits are known: MORIARTY looks for single transits on the light curve without "
+                         "them. --mask_candidate is the old name.", required=False)
+    ap.add_argument('--no_catalog_mask', action='store_true', default=False,
+                    help="Do not take the objects of interest of the target in SHERLOCK's TOI, CTOI, KOI and K2 "
+                         "catalogues (~/.sherlockpipe) as known transits.", required=False)
+    ap.add_argument('--lc_file', type=str, default='lc_predetrends.csv', help="The light curve csv to use.",
+                    required=False)
+    ap.add_argument('--min_score', '--threshold', dest='min_score', type=float, default=0.5,
+                    help="Events whose network score is below it are not reported (default 0.5). --threshold is a "
+                         "deprecated alias.", required=False)
+    ap.add_argument('--cpus', type=int, default=1, help="Processes for the characterization of the events.",
+                    required=False)
+    ap.add_argument('--offline', action='store_true', default=False,
+                    help="Do not query the online services (TIC, TESScut, SkyBoT, ExoFOP) for the vetting cards.",
+                    required=False)
+    ap.add_argument('--model', type=str, default=None,
+                    help="Path of the fine-tuned SANTO model. By default EXOML_MORIARTY_MODEL or the copy that is "
+                         "downloaded to ~/.exoml/models the first time.", required=False)
+    ap.add_argument('--batch_size', type=int, default=1024,
+                    help="Batch size of the network predictions (speed and memory only).", required=False)
     ap.add_argument('--disable_snr_projected', action='store_true', default=False,
-                    help="Disable the projected SNR check that filters phase-folded detectable periods.", required=False)
-    args = ap.parse_args()
-    run_moriarty(args.object_dir,
-                 [int(candidate) - 1 for candidate in args.mask_candidate.split(',')] if args.mask_candidate is not '' else [],
-                 args.batch_size,
-                 args.threshold,
-                 args.disable_snr_projected,
-                 args.lc_file)
+                    help="Deprecated and ignored: the calibrated search has no projected S/N filter.", required=False)
+    return ap
+
+
+def main(argv=None):
+    import sys
+    argv = sys.argv[1:] if argv is None else argv
+    args = build_parser().parse_args(argv)
+    from sherlockpipe.single_transits.run import run_moriarty
+    if '--threshold' in argv:
+        logging.warning("--threshold is deprecated: use --min_score")
+    if args.disable_snr_projected:
+        logging.warning("--disable_snr_projected is ignored: the calibrated search has no projected S/N filter")
+    return run_moriarty(args.object_dir, parse_mask_candidates(args.mask_candidate), min_score=args.min_score,
+                        lc_file=args.lc_file, workers=args.cpus, online=not args.offline, model_path=args.model,
+                        batch_size=args.batch_size, catalog_mask=not args.no_catalog_mask)
+
+
+if __name__ == '__main__':
+    main()
