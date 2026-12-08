@@ -139,7 +139,9 @@ def test_scrambled_nulls_rerun_the_moving_search(moving_scrambled):
 
 
 def test_an_identity_scramble_is_the_real_moving_search(moving_scrambled, tmp_path):
-    emls = scrambled_run(tmp_path, moon_radius=3.0, exposure_time='auto', moving_moon=True, null_templates=True)
+    # templates=True: the whole template grid, as the scrambled template search scores it
+    emls = scrambled_run(tmp_path, moon_radius=3.0, exposure_time='auto', moving_moon=True, null_templates=True,
+                         templates=True)
     identity = list(range(len(emls.bary_t0s)))
     phase_map = {float(t0): float(t0) for t0 in emls.bary_t0s}
     statistic, template, moving = emls.scrambled_statistic(phase_map, identity)

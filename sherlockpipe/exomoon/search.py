@@ -104,7 +104,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1,), moving_timing=True,
                  moving_timing_draws=4000, moving_timing_candidates=1, moving_joint_timing=False,
                  moving_retro_min_speed=0.05, moving_planet_frame="measured", null_templates=False, moving_device="cpu", figures=True,
-                 ttv_quadratic=False, templates=True):
+                 ttv_quadratic=False, templates=None):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -398,15 +398,17 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             With moving_moon, also run the template search inside every null and scrambled search (default False):
             the statistic calibrated is the moving SNR, so the template SNR of each null is only an extra record
             (null_parts, scramble_parts, NaN when not run). Without moving_moon the template search always runs.
-        templates : bool, optional
-            Score the whole template grid in the real search (default True). With moving_moon the detection
+        templates : bool or None, optional
+            Score the whole template grid in the real search. Default None: False with moving_moon (the method of
+            2026-12-08), True without it. With moving_moon the detection
             statistic is the moving SNR, and the template grid only gives diagnostics (template SNR, its spectrum
             and aliases, the planet corrections, radius and moon times of its best hypothesis), yet it is the
             slowest step of the real search on long, finely sampled light curves, on the CPU even with the moving
             scan on the GPU. False scores the template model only at the grid period nearest the moving-moon
             result, at its phases (`moving_template_grid`): the diagnostics then describe the moving hypothesis,
             the template SNR spectrum is NaN elsewhere, and the detection, the nulls and the false-alarm
-            probabilities are unchanged. Requires moving_moon. Without a moving result the whole grid is scored.
+            probabilities are unchanged. True scores the whole grid for its spectrum and aliases. False requires
+            moving_moon. Without a moving result the whole grid is scored.
         moving_retro_min_speed : float, optional
             With both senses, the retrograde sense is searched only at periods where the moon's own sky velocity
             during the transit, v_m / v_p = 2 pi tau / P, reaches this value (default 0.05; 0 searches it at every
@@ -483,7 +485,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.moving_sense = tuple(int(sense) for sense in moving_sense)
         self.moving_retro_min_speed = float(moving_retro_min_speed or 0.0)
         self.null_templates = bool(null_templates)
-        self.templates = bool(templates)
+        self.templates = (not moving_moon) if templates is None else bool(templates)
         if not self.templates and not moving_moon:
             raise ValueError("templates=False needs moving_moon=True: without the moving search the template grid "
                              "gives the detection statistic")

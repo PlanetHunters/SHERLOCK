@@ -1,5 +1,5 @@
-"""templates=False (2026-12-08): with the moving-moon search, the template grid of the real search is scored only at
-the moving-moon period. The detection statistic, the nulls and every false-alarm probability must not change."""
+"""templates=False (2026-12-08, the default with moving_moon): the template grid of the real search is scored only
+at the moving-moon period. The detection statistic, the nulls and every false-alarm probability must not change."""
 import numpy as np
 import pytest
 
@@ -17,8 +17,8 @@ def moving_run(tmp_path, **kwargs):
 
 @pytest.fixture(scope='module')
 def full_and_skipped(tmp_path_factory):
-    full = moving_run(tmp_path_factory.mktemp('templates_full'))
-    skipped = moving_run(tmp_path_factory.mktemp('templates_skipped'), templates=False)
+    full = moving_run(tmp_path_factory.mktemp('templates_full'), templates=True)
+    skipped = moving_run(tmp_path_factory.mktemp('templates_skipped'))  # the default with moving_moon
     return full, skipped
 
 
@@ -42,6 +42,13 @@ def test_the_template_diagnostics_describe_the_moving_hypothesis(full_and_skippe
     # the selected template hypothesis is at the grid period nearest the moving-moon period
     assert abs(np.log(skipped.recovered_period / skipped.moving_result["period"])) < 0.05
     assert len(skipped.recovered_t0s) == len(skipped.bary_t0s)
+
+
+def test_the_default_follows_the_moving_search(tmp_path):
+    t0s, time, flux, flux_err, duration, _ = guard.planet_curve(3)
+    assert guard.build(flux, time, flux_err, tmp_path, t0s, duration, exposure_time='auto').templates is True
+    assert guard.build(flux, time, flux_err, tmp_path, t0s, duration, exposure_time='auto',
+                       moving_moon=True).templates is False
 
 
 def test_templates_false_needs_the_moving_search(tmp_path):
