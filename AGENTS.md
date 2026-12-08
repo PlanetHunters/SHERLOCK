@@ -205,6 +205,11 @@ the scientific stack reaches SHERLOCK **through `dearwatson`**, with exact pins 
 foldedleastsquares ──► lcbuilder ──► exoml ──► dearwatson ──► sherlockpipe
 ```
 
+MORIARTY knows the transits that the run deleted from the light curve only through `transit_masks.csv`
+(`Sherlock.__write_transit_masks`, read by `single_transits.search.run_transit_masks`): a new way of masking transits
+before `lc_predetrends.csv` must add its rows there, or MORIARTY will name its events by the gap rule. The a priori rules
+are the calibration of the paper (gap rule included); do not relax them here, change them in `exoml` with a decision.
+
 `setup.py` pins `dearwatson`, `exoml` (MORIARTY imports `exoml.santo.single_transits` directly: keep this pin equal to the one of
 `dearwatson`), `alexfitter`, `rebound`, `astroplan`, ... (`triceratops` comes through `dearwatson`); `dearwatson` pins `exoml==`, `exoml` pins
 `lcbuilder==` and `lcbuilder` pins `foldedleastsquares==`. **Taking a new `foldedleastsquares` therefore needs a release of

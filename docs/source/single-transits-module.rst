@@ -13,6 +13,21 @@ transit shape against a step, a sinusoid and a polynomial, periods allowed by th
 epochs, planet radius, centroid, pointing and background checks from ``lc_data.csv``) and the calibrated decision is
 applied. Then the WATSON single-transit cards (``dearwatson``) are computed for every event and the report is written.
 
+Known transits. The candidates given with ``--mask_candidate`` and the transits that the SHERLOCK run removed from the
+light curve (``INITIAL_TRANSIT_MASK`` and ``INITIAL_OIS_MASK``, which lcbuilder deletes before ``lc_predetrends.csv`` is
+written; the search lists them in ``transit_masks.csv``) are passed to the search as known transits: an event at one of
+them is rejected with the reason *known transit*. The a priori gap rule of the calibrated search counts the cadences of
+a known transit as missing data, whether they were removed or not, so a star with a short-period planet keeps only part
+of its light curve open to new single transits. The first page of the report gives that **rules coverage**: the
+fraction of the observed time (the stretches of data between gaps of 0.5 d or more) where the rules would accept a new
+transit of 1, 2 and 4 h. On TOI-2079, whose planet b has a period of 1.49 d, it is 95, 91 and 85 % without known
+transits and 69, 50 and 20 % with planets b and c masked.
+
+Pixels. The pixel panels and cards of the sheets (mean image, out-of-transit minus in-transit image, own photometry,
+location of the dip) use the target pixel files that the run keeps in ``tpfs/`` (the cadence of the light curve, no
+download) and a TESScut cutout of the full-frame images only for the events no local file covers. With short transits
+this matters: a 1.2 h transit has about two 1800 s full-frame images inside it, too few for the photometry.
+
 Usage
 -----
 
@@ -100,7 +115,10 @@ The results are written to a ``moriarty`` directory inside the results directory
   of its verdict and numbered; then the table of cards of all the events, with links to the sheets; then **one page per
   event, red events included**, in the order of the table: the WATSON single-transit sheet (the segment, the event with
   the box fit and the alternative models, the background added back, the centroids, the pointing, the network score,
-  the full-frame-image cutout and the location of the dip when online, and the periods allowed by the other epochs).
+  the pixels (the target pixel file of the run, or a full-frame-image cutout when online) with the location of the dip,
+  and the periods allowed by the other epochs).
+* ``transit_masks.csv`` in the results directory, written by the search (not by MORIARTY): the transits removed from
+  the light curve before the search, read by MORIARTY as known transits.
 * ``moriarty.log`` in the results directory: the log of the run, with one line per event and the filters it fails.
 
 The report never stops the search: every section is built on its own and a section that fails is replaced by a line

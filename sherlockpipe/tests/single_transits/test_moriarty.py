@@ -15,8 +15,9 @@ import pytest
 from sherlockpipe import moriarty as moriarty_cli
 from sherlockpipe.single_transits import report as report_module
 from sherlockpipe.single_transits.run import run_moriarty
-from sherlockpipe.single_transits.search import CARDS_FILE, EVENTS_FILE, SCORES_FILE, MoriartySearch, \
-    known_transits_from_candidates, mandatory_verdict, report_file_name, star_parameters, watson_frame
+from sherlockpipe.single_transits.search import CARDS_FILE, EVENTS_FILE, SCORES_FILE, TRANSIT_MASKS_FILE, \
+    MoriartySearch, known_transits_from_candidates, known_transits_from_masks, mandatory_verdict, report_file_name, \
+    rules_coverage, run_transit_masks, star_parameters, watson_frame
 
 OBJECT_ID = "TIC 1234"
 EVENT_T0S = (1005.3, 1019.7)
@@ -160,6 +161,70 @@ def test_masked_candidates_are_known_transits_and_name_the_directory(tmp_path, f
     assert [t.name for t in fake_network["known"]] == ["SHERLOCK candidate 1", "SHERLOCK candidate 2"]
     assert fake_network["known"][1].duration == pytest.approx(180 / 1440)
     assert os.path.isdir(directory / "moriarty_1,2")
+
+
+def test_the_transits_masked_by_the_run_are_known_transits(tmp_path, fake_network):
+    directory = _object_dir(tmp_path)
+    pd.DataFrame([{"source": "INITIAL_TRANSIT_MASK", "name": "user mask 1", "P": 4.4, "T0": 1003.0, "D": 90.0},
+                  {"source": "INITIAL_OIS_MASK", "name": "OI 101.01", "P": 6.6, "T0": 1004.0, "D": 240.0}]).to_csv(
+        directory / TRANSIT_MASKS_FILE, index=False)
+    with mock.patch.object(report_module, "write_moriarty_report", return_value=None):
+        run_moriarty(str(directory), [0], online=False)
+    assert [t.name for t in fake_network["known"]] == ["SHERLOCK candidate 1", "user mask 1 (masked by the run)",
+                                                       "OI 101.01 (masked by the run)"]
+    assert fake_network["known"][2].duration == pytest.approx(240 / 1440)
+
+
+def test_older_runs_take_the_transit_masks_of_their_properties(tmp_path):
+    (tmp_path / "properties.yaml").write_text(
+        "INITIAL_TRANSIT_MASK:\n  - {P: 1.0, T0: 1000.0, D: 60}\n"
+        "TARGETS:\n  'TIC 1234':\n    INITIAL_TRANSIT_MASK:\n      - {P: 2.5, T0: 1001.5, D: 120}\n")
+    known = run_transit_masks(str(tmp_path), "TIC 1234")
+    assert [(t.period, t.epoch) for t in known] == [(2.5, 1001.5)]
+    assert [t.period for t in run_transit_masks(str(tmp_path), "TIC 999")] == [1.0]
+    assert run_transit_masks(str(tmp_path / "missing"), "TIC 1234") == []
+    assert known_transits_from_masks([{"P": "nan", "T0": 1.0, "D": 60}, {"P": 1.0}]) == []
+
+
+def test_the_rules_coverage_drops_around_known_transits_removed_or_not():
+    from exoml.santo.single_transits import KnownTransit
+    from exoml.santo.single_transits.ephemerides import known_transits_mask
+    time = np.arange(1000.0, 1020.0, 2 / 1440)
+    planet = [KnownTransit(epoch=1000.5, period=1.5, duration=1.5 / 24, name="b")]
+    alone = rules_coverage(time, durations_h=(2.0,), samples=400)
+    masked = rules_coverage(time, planet, durations_h=(2.0,), samples=400)
+    removed = time[~known_transits_mask(time, planet, duration_factor=0.5)]
+    assert alone[2.0] > 0.95
+    assert masked[2.0] < alone[2.0] - 0.2
+    # the cadences of the planet removed from the light curve (as lcbuilder does) and passed as known: same coverage
+    assert rules_coverage(removed, planet, durations_h=(2.0,), samples=400)[2.0] == pytest.approx(masked[2.0], abs=0.03)
+    assert rules_coverage(time[:3]) is None
+
+
+def test_the_run_writes_the_masks_it_removed(tmp_path):
+    from sherlockpipe.search.sherlock import Sherlock
+
+    class Info:
+        initial_transit_mask = [{"P": 2.0, "T0": 1000.0, "D": 60}]
+
+    class Build:
+        ois_transit_masks = [{"P": 3.0, "T0": 1001.0, "D": 120, "name": "OI 5.01"}]
+    Sherlock._Sherlock__write_transit_masks(str(tmp_path), Info(), Build())
+    table = pd.read_csv(tmp_path / TRANSIT_MASKS_FILE)
+    assert list(table["source"]) == ["INITIAL_TRANSIT_MASK", "INITIAL_OIS_MASK"]
+    assert list(table["name"]) == ["user mask 1", "OI 5.01"]
+    Info.initial_transit_mask = None
+    Sherlock._Sherlock__write_transit_masks(str(tmp_path), Info(), object())
+    assert TRANSIT_MASKS_FILE not in os.listdir(tmp_path)
+
+
+def test_the_report_takes_the_target_pixel_files_of_the_run(tmp_path, fake_network):
+    directory = _object_dir(tmp_path)
+    (directory / "tpfs").mkdir()
+    with mock.patch.object(report_module, "write_moriarty_report", return_value=None) as write:
+        run_moriarty(str(directory), [], online=False)
+    assert write.call_args.kwargs["pixels"] == {OBJECT_ID: [str(directory / "tpfs")]}
+    assert set(write.call_args.kwargs["settings"]["coverage"]) == {1.0, 2.0, 4.0}
 
 
 def test_a_failed_search_keeps_the_previous_results(tmp_path):

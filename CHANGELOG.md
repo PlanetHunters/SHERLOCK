@@ -31,6 +31,20 @@
   worrying. Red: a mandatory filter fails; amber: an optional check (centroids, pointing, neighbours, asteroids...) warns
   or the network score is below its calibrated threshold. `<object id>_fit.csv`, `predictions.csv` and the PNG figures
   are no longer written.
+- **Transits masked by the run are known transits for MORIARTY.** lcbuilder deletes the cadences of the
+  `INITIAL_TRANSIT_MASK` and `INITIAL_OIS_MASK` transits before `lc_predetrends.csv` is written; the search now writes
+  them to `transit_masks.csv` in the results directory (`source`, `name`, `P`, `T0`, `D` in minutes) and MORIARTY passes
+  them to the search as known transits, as it does with `--mask_candidate` (older runs: the `INITIAL_TRANSIT_MASK` of
+  `properties.yaml`). An event at one of them is named a known transit instead of failing the gap rule.
+- The report gives the **rules coverage**: the fraction of the observed time (stretches of data between gaps of 0.5 d
+  or more) where the a priori rules would accept a new transit of 1, 2 and 4 h. The calibrated gap rule counts the
+  cadences of a known transit as missing data, so a star with a short-period planet keeps only part of its light curve
+  open: on TOI-2079 (planet b at 1.49 d) 95/91/85 % without known transits and 69/50/20 % with b and c masked.
+- The pixel cards and panels of the sheets use the **target pixel files of the run** (`tpfs/`, 120 s for SPOC) and
+  query TESScut only for events no local file covers (`dearwatson` 2.5.1). On the five transits of TOI-237.01 in
+  sector 2 (1.2 h), the pixel photometry measures every depth from the TPF (5.7-8.0 ± 2 ppt for 4.9 ppt) and none from
+  the 1800 s full-frame images; the dip location has a similar significance from both. The card `FFI photometry` is now
+  `Pixel photometry` (`cards.csv` columns `pixel_photometry_*`).
 - The report never stops the run: WATSON and reportlab are imported when needed, every section is isolated, a failed
   section or sheet is replaced by a line that says why, and the PDF is written aside and renamed. The previous results
   are replaced only when the new search has finished.

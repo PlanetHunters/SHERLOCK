@@ -16,6 +16,14 @@ pointing and background checks) and the calibrated decision. Every event whose n
 The two shared-time vetoes of the catalogue search need many stars observed at the same time and are not applied to
 one star.
 
+The light curve of the results directory may come without the transits that the SHERLOCK run masked
+(``INITIAL_TRANSIT_MASK``, ``INITIAL_OIS_MASK``): lcbuilder deletes those cadences. They are read from
+``transit_masks.csv`` (written by the run; ``properties.yaml`` for older runs) and passed to the search as known
+transits, as the SHERLOCK candidates given with ``--mask_candidate`` are, so that an event at one of them is named a
+known transit. The a priori gap rule of the calibrated search counts the cadences of a known transit as missing data
+(removed or not), which leaves part of the light curve of a star with short-period planets blind: the report gives the
+fraction of the observed time where the rules would accept a new transit (:func:`rules_coverage`).
+
 Outputs of :meth:`MoriartySearch.run`, in ``moriarty/`` (``moriarty_<runs>/`` when candidates are masked):
 ``events.csv`` (every event of the search), ``scores.csv`` (network score per cadence), ``cards.csv`` (the WATSON
 cards of every event) and ``<object_id>_moriarty.pdf`` (the report). The report is never allowed to stop the search.
@@ -29,6 +37,10 @@ import pandas as pd
 
 #: Mandatory filters of the calibrated search (a failure is a red card) and the optional network threshold (amber).
 MANDATORY_PASS_COLUMNS = ('pass_rules', 'pass_snr_red', 'pass_shape', 'pass_gap', 'pass_background')
+#: Transit masks applied by the SHERLOCK run to the light curve (written by the search, read here).
+TRANSIT_MASKS_FILE = 'transit_masks.csv'
+#: Durations (hours) of the coverage of the a priori rules shown in the report.
+COVERAGE_DURATIONS_H = (1.0, 2.0, 4.0)
 #: Columns of ``lc_data.csv`` (lcbuilder) renamed for the WATSON single-transit sheets.
 LC_DATA_TO_FRAME = {'background_flux': 'sap_bkg', 'centroids_x': 'centroid_x', 'centroids_y': 'centroid_y',
                     'motion_x': 'motion_x', 'motion_y': 'motion_y'}
@@ -89,6 +101,103 @@ def known_transits_from_candidates(candidates):
                                      name=f"SHERLOCK candidate {number}",
                                      period_err=float(period_err) if np.isfinite(period_err) else 0.0))
     return transits
+
+
+def known_transits_from_masks(masks, source='masked by the run'):
+    """``KnownTransit`` objects from transit masks of SHERLOCK (``P`` and ``T0`` in days, ``D`` in minutes, optional
+    ``name``). Masks without a finite period and epoch are skipped."""
+    from exoml.santo.single_transits import KnownTransit
+    transits = []
+    for number, mask in enumerate(masks or [], start=1):
+        try:
+            period, t0, duration = float(mask['P']), float(mask['T0']), float(mask['D']) / 60 / 24
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (np.isfinite(period) and np.isfinite(t0) and np.isfinite(duration)):
+            continue
+        name = str(mask.get('name') or f"mask {number}")
+        transits.append(KnownTransit(epoch=t0, period=period, duration=duration, name=f"{name} ({source})"))
+    return transits
+
+
+def _properties_masks(object_dir, object_id):
+    """``INITIAL_TRANSIT_MASK`` of ``properties.yaml`` in the results directory (the target entry overrides the global
+    one), or an empty list."""
+    path = os.path.join(object_dir, 'properties.yaml')
+    if not os.path.exists(path):
+        return []
+    import yaml
+    with open(path) as file:
+        properties = yaml.safe_load(file) or {}
+    masks = properties.get('INITIAL_TRANSIT_MASK')
+    wanted = str(object_id).replace(' ', '').upper()
+    for target, config in (properties.get('TARGETS') or {}).items():
+        if str(target).replace(' ', '').upper() == wanted and isinstance(config, dict) \
+                and config.get('INITIAL_TRANSIT_MASK') is not None:
+            masks = config['INITIAL_TRANSIT_MASK']
+    return list(masks or [])
+
+
+def run_transit_masks(object_dir, object_id):
+    """
+    The transits that the SHERLOCK run masked in the light curve, as ``KnownTransit``: ``transit_masks.csv`` of the run
+    (user masks and the masked objects of interest), or, for runs older than that file, the ``INITIAL_TRANSIT_MASK`` of
+    ``properties.yaml``. Never raises: a mask that cannot be read is logged and left out.
+    """
+    try:
+        path = os.path.join(object_dir, TRANSIT_MASKS_FILE)
+        if os.path.exists(path):
+            table = pd.read_csv(path)
+            return known_transits_from_masks(table.to_dict('records'))
+        masks = _properties_masks(object_dir, object_id)
+        report_logs = [n for n in os.listdir(object_dir) if n.endswith('_report.log')]
+        for name in report_logs:
+            with open(os.path.join(object_dir, name), errors='replace') as file:
+                if 'Masking OIS' in file.read():
+                    logging.warning("The run masked the objects of interest (INITIAL_OIS_MASK) but has no "
+                                    f"{TRANSIT_MASKS_FILE}: their ephemerides are unknown here, events at them will be "
+                                    "named by the gap rule instead of as known transits")
+                    break
+        return known_transits_from_masks(masks)
+    except Exception:
+        logging.exception("The transit masks of the SHERLOCK run could not be read")
+        return []
+
+
+def rules_coverage(time, known_transits=(), cadence_s=None, durations_h=COVERAGE_DURATIONS_H, samples=2000,
+                   min_gap_days=0.5):
+    """
+    Fraction of the observed time where the a priori rules of the calibrated search would accept a new transit of each
+    duration: ``{duration_h: fraction}``. The candidate mid-times are spread evenly over the stretches of data
+    separated by gaps of ``min_gap_days`` or more (the gaps of the gap veto: orbit and sector gaps are not observed
+    time, while a removed transit or a shorter gap counts as time where nothing can be accepted). The known transits are
+    left out of the time as the search does; momentum dumps are ignored. ``None`` when it cannot be computed.
+    """
+    try:
+        from exoml.santo.single_transits import calibrated_select_event
+        from exoml.santo.single_transits.ephemerides import known_transits_mask
+        time = np.sort(np.asarray(time, dtype=float)[np.isfinite(time)])
+        if len(time) < 10:
+            return None
+        cadence = float(np.median(np.diff(time)) * 86400) if cadence_s is None else float(cadence_s)
+        known = list(known_transits or [])
+        selection_time = time[~known_transits_mask(time, known)] if known else time
+        edges = np.r_[0, np.flatnonzero(np.diff(time) >= min_gap_days) + 1, len(time)]
+        spans = [(time[a], time[b - 1]) for a, b in zip(edges[:-1], edges[1:]) if b - a > 1]
+        total = sum(stop - start for start, stop in spans)
+        if total <= 0:
+            return None
+        t0s = np.concatenate([np.linspace(start, stop, max(2, int(round(samples * (stop - start) / total))))
+                              for start, stop in spans])
+        coverage = {}
+        for duration_h in durations_h:
+            points = max(int(round(duration_h * 3600 / cadence)), 1)
+            kept = sum(calibrated_select_event(selection_time, t0, points, cadence, known)[0] is None for t0 in t0s)
+            coverage[float(duration_h)] = kept / len(t0s)
+        return coverage
+    except Exception:
+        logging.exception("The coverage of the a priori rules could not be computed")
+        return None
 
 
 def mandatory_verdict(row):
@@ -232,7 +341,7 @@ class MoriartySearch:
         if star is None:
             logging.warning("No stellar radius and mass in params_star.csv: the periods and planet radii are not "
                             "computed")
-        known = known_transits_from_candidates(self.candidates_df)
+        known = known_transits_from_candidates(self.candidates_df) + run_transit_masks(self.object_dir, self.object_id)
         for transit in known:
             logging.info(f"Masking {transit.name}: P={transit.period:.5f} d, T0={transit.epoch:.5f}, "
                          f"duration={transit.duration * 24:.2f} h")
@@ -257,11 +366,17 @@ class MoriartySearch:
             logging.info(f"Event t0={row['t0']:.4f} score={row['max_score']:.2f} S/N_red={row['snr_red']:.1f} "
                          f"status={row['status']} selection={row['selection']} "
                          f"fails: {', '.join(failed) if failed else 'none'}")
+        coverage = rules_coverage(time, known)
+        if coverage:
+            logging.info("Fraction of the observed time where the a priori rules accept a new transit: " +
+                         ", ".join(f"{d:g} h {100 * f:.0f}%" for d, f in coverage.items()))
         settings = {'lc_file': self.lc_file_name, 'min_score': self.min_score, 'model': model,
                     'online': self.online, 'workers': self.workers,
-                    'known_transits': [t.name for t in known]}
+                    'known_transits': [t.name for t in known], 'coverage': coverage}
+        tpfs_dir = os.path.join(self.object_dir, 'tpfs')
+        pixels = {self.object_id: [tpfs_dir]} if os.path.isdir(tpfs_dir) else None
         from sherlockpipe.single_transits.report import write_moriarty_report
         write_moriarty_report(moriarty_dir, self.object_id, events, watson_frame(lc_df, lc_data, lc_sectors),
                               star_df=star_df, score_table=score_table, known_transits=known, settings=settings,
-                              online=self.online)
+                              online=self.online, pixels=pixels)
         return events

@@ -218,10 +218,13 @@ class MoriartyReport:
         Settings of the run, shown on the first page.
     online : bool
         Whether WATSON queries the online services.
+    pixels : dict, optional
+        {object_id: target pixel files or directories} for the pixel cards (SHERLOCK's ``tpfs/``); TESScut is
+        queried only for the events no local file covers.
     """
 
     def __init__(self, moriarty_dir, object_id, events, frame, star_df=None, score_table=None, known_transits=(),
-                 settings=None, online=True):
+                 settings=None, online=True, pixels=None):
         self.moriarty_dir = moriarty_dir
         self.object_id = object_id
         self.events = events.reset_index(drop=True) if events is not None else pd.DataFrame()
@@ -231,6 +234,7 @@ class MoriartyReport:
         self.known_transits = list(known_transits or [])
         self.settings = dict(settings or {})
         self.online = online
+        self.pixels = pixels
         self.rows = None            # [(event, inputs, chips)] of WATSON, most worrying first
         self.order = list(range(len(self.events)))   # rows of self.events in the order of the table and the pages
         self.verdicts = [mandatory_verdict(row) for _, row in self.events.iterrows()]
@@ -254,8 +258,12 @@ class MoriartyReport:
                 series = (self.score_table["time"].to_numpy(), self.score_table["score"].to_numpy())
                 scores = {(self.object_id, event.t0): series for event in events}
             stars = None if self.online else {self.object_id: watson_star(self.star_df)}
-            self.rows = prepare_report(events, {self.object_id: self.frame}, stars=stars, scores=scores,
-                                       online=self.online)
+            try:
+                self.rows = prepare_report(events, {self.object_id: self.frame}, stars=stars, scores=scores,
+                                           online=self.online, pixels=self.pixels)
+            except TypeError:   # a WATSON without local pixel files: the pixel cards come from TESScut
+                self.rows = prepare_report(events, {self.object_id: self.frame}, stars=stars, scores=scores,
+                                           online=self.online)
             self.order = [index_of[id(event)] for event, _, _ in self.rows]
             by_index = {index_of[id(event)]: verdict(chips) for event, _, chips in self.rows}
             self.verdicts = [by_index.get(k, "grey") for k in range(len(self.events))]
@@ -350,12 +358,19 @@ class MoriartyReport:
         return [["Run", ""], ["Light curve", str(self.settings.get("lc_file", "?"))],
                 ["Cadence of the events (s)", ", ".join(str(c) for c in cadences) or "–"],
                 ["Masked as known", ", ".join(known) if known else "none"],
+                ["Rules coverage", self._coverage_text()],
                 ["Events reported", f"network score >= {self.settings.get('min_score', 0.5):g}"],
                 ["Network threshold (amber)", thresholds], ["S/N red (red)", snr], ["Shape dBIC (red)", shape],
                 ["Gap distance (red)", gap], ["Background (red)", background],
                 ["Online checks", "yes" if self.online else "no (--offline)"],
                 ["Model", _short(os.path.basename(model), 40)],
                 ["Versions", f"exoml {_version('exoml', 'exoml')}, dearwatson {_version('dearwatson', 'watson')}"]]
+
+    def _coverage_text(self):
+        coverage = self.settings.get("coverage")
+        if not coverage:
+            return "–"
+        return ", ".join(f"{float(d):g} h: {100 * float(f):.0f}%" for d, f in coverage.items())
 
     def _summary_rows(self):
         counts = {name: self.verdicts.count(name) for name in ("red", "amber", "green", "grey")}
@@ -387,7 +402,8 @@ class MoriartyReport:
             "<b>Red</b>: a mandatory filter of the calibrated search fails: the a priori rules or the fit (Rules), the "
             "S/N corrected for red noise, the transit shape against a step, a sinusoid and a polynomial, the distance "
             "to a long gap or a segment edge, or the background veto. <b>Amber</b>: an optional check warns (centroids, "
-            "pointing, known asteroids, neighbours, the photometry and location of the dip in the full-frame images, "
+            "pointing, known asteroids, neighbours, the photometry and location of the dip in the pixels (the target "
+            "pixel files of the run, or full-frame images where there are none), "
             "the other epochs...), even strongly (its note says <i>strong</i>), or the network score is below its "
             "calibrated threshold. Green: nothing to report. Grey: not measured. Blue: information (a TOI or other dips).",
             "The table orders the events from the most to the least worrying (a red card counts 3, an amber card 1) and "
@@ -396,6 +412,11 @@ class MoriartyReport:
             "The two shared-time vetoes of the catalogue search (events at the same time on many stars, which come from "
             "the spacecraft) need many stars observed at the same time and are <b>not applied</b> to one star: check "
             "whether other stars of the same sector show a dip at the same time before trusting an event.",
+            "<b>Rules coverage</b>: the fraction of the observed time where the a priori rules of the calibrated search "
+            "would accept a new transit of 1, 2 or 4 h. The rest is lost to data gaps and to the known transits: the "
+            "gap rule counts the cadences of a known transit (masked by the run or with --mask_candidate) as missing "
+            "data, so a star with a short-period planet keeps only part of its light curve open to new single transits. "
+            "An event on a known transit is red with the reason <i>known transit</i>.",
             "The background card adds the background of lc_data.csv back to the flux of lcbuilder, which is the "
             "PDCSAP flux (no SAP flux is kept): a crowded aperture makes that check approximate. The calibrated "
             "background veto itself is the one of the search.",
@@ -622,7 +643,7 @@ class _PageMap(dict):
 
 
 def write_moriarty_report(moriarty_dir, object_id, events, frame, star_df=None, score_table=None, known_transits=(),
-                          settings=None, online=True):
+                          settings=None, online=True, pixels=None):
     """
     Writes ``cards.csv`` and ``<object_id>_moriarty.pdf`` into ``moriarty_dir`` and never raises: a problem in the
     report must not stop a SHERLOCK run.
@@ -634,7 +655,8 @@ def write_moriarty_report(moriarty_dir, object_id, events, frame, star_df=None, 
     """
     try:
         return MoriartyReport(moriarty_dir, object_id, events, frame, star_df=star_df, score_table=score_table,
-                              known_transits=known_transits, settings=settings, online=online).create()
+                              known_transits=known_transits, settings=settings, online=online,
+                              pixels=pixels).create()
     except (Exception, SystemExit):  # some libraries exit instead of raising; KeyboardInterrupt still goes through
         logging.exception("The MORIARTY report could not be written")
         return None

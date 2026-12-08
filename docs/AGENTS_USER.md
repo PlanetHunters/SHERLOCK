@@ -190,7 +190,10 @@ python -m sherlockpipe.moriarty --mask_candidate 1 # single transits; results in
   overrides the forecast mass, `--min_moon_radius` and `--max_moon_radius` set the radii in Earth radii. The results
   are in `emls_N/emls.log` and `emls_N/emls_results.json`. An EMLS detection is a screening result: read the
   log for its false-alarm probability and its checks before calling anything a moon candidate.
-- **Single transits (MORIARTY).** `--mask_candidate 1,2` masks the transits of candidates already found. Every event
+- **Single transits (MORIARTY).** `--mask_candidate 1,2` masks the transits of candidates already found; the transits
+  masked by the run itself (`INITIAL_TRANSIT_MASK`, `INITIAL_OIS_MASK`, listed in `transit_masks.csv`) are always known
+  transits. The first page gives the rules coverage: how much of the light curve stays open to new 1, 2 and 4 h transits
+  (known transits close part of it). The pixel cards use the run's `tpfs/`. Every event
   with network score >= 0.5 (`--min_score`) is reported in `moriarty/events.csv`, `moriarty/cards.csv` and
   `moriarty/<object id>_moriarty.pdf`: a table of cards and one sheet per event, the most worrying first. A red card
   means that a mandatory filter of the calibrated search fails (rules, S/N corrected for red noise, transit shape,
