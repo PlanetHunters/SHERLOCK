@@ -4,6 +4,21 @@
 
 ### Added
 
+- EMLS moving-moon search on the GPU, optional: `moving_device` ('cpu', the default; 'gpu'; 'auto'). It needs
+  numba-cuda and a CUDA GPU (`pip install "numba-cuda[cu13]"`); without a usable GPU, or after a GPU error, the
+  compiled CPU kernel runs, which gives the same results (agreement 1e-13). With the GPU the null and scrambled
+  searches run in the search process; run several targets at once to use the CPUs. On 180 PLATO-like light curves
+  (100 nulls and 100 scrambled searches each) it gave the same detections as the CPU code, in about a tenth of the time.
+- EMLS fast mode without figures: `figures=False` (`run_emls(figures=False)`, command line `--no_figures`): no figure
+  and no report, the same results and result files.
+- EMLS `null_templates` (default False): with the moving-moon search, the null and scrambled searches no longer run the
+  template search, whose SNR was only kept beside the moving SNR they calibrate (`null_parts` and `scramble_parts`
+  hold NaN for it). This does not change the false-alarm probability and saves a quarter to a third of a run.
+- Experimental, off by default and not part of the validated method: `moving_planet_frame='model'` (the planet of the
+  moving search on the fitted timing model, with nulls that carry the measured planet timing), `ttv_quadratic` (a line
+  plus a curvature among the timing models) and `moving_joint_timing` (a joint photometry and planet-timing term).
+  The timing-model frame lost 18 of 52 moons on the PLATO-like held-out test (the nulls inherit the wobble of a heavy
+  moon from the measured times), so the planet stays at each measured mid-time.
 - EMLS moving-moon search: a planet-timing check of the moon found (`moving_timing`, default on with
   `moving_moon`). The search takes the moon from the photometry alone, with each planet at its measured mid-time, so a
   timing variation from another planet cannot make a moon; but then the barycentre wobble of a heavy moon is absorbed
@@ -21,6 +36,16 @@
   installed and it used `DataFrame.append`), and `StabilityCalculator.plot_simulation`, which could not run.
 
 ### Changed
+
+- EMLS moving-moon search, faster with the same results up to rounding: the projection on the planet design uses its
+  block structure (shared columns plus one depth column per epoch), the wobble sums come from phase-free moments, and
+  points out of the moon's reach are skipped (3.5 times faster per scan on a 128-epoch PLATO-like curve).
+- EMLS `moving_sense` now defaults to (1,): in the projected model the retrograde sense at phase alpha is the prograde
+  sense at -alpha, so the second sense repeated every hypothesis (gains equal to 1e-13) at twice the cost. The sense of
+  a moon found is not measured.
+- EMLS null searches and the timing pre-pass no longer draw the planet-stage figures, which went to temporary folders,
+  and the sinusoid grid of the timing model is fitted in one compiled call (the same model; the excess scatter is found
+  by bisection to 1e-12 d instead of brentq, which moves the results at the level of the optimizer tolerances).
 
 - The Bayesian fit report (`<object id>_fit.pdf`) is a landscape document instead of two portrait pages of tables and a
   folded curve with overlapping axes. For every fitted candidate: its summary (verdict, folded transit with the
