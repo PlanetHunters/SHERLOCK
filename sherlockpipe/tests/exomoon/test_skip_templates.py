@@ -1,0 +1,50 @@
+"""templates=False (2026-12-08): with the moving-moon search, the template grid of the real search is scored only at
+the moving-moon period. The detection statistic, the nulls and every false-alarm probability must not change."""
+import numpy as np
+import pytest
+
+from sherlockpipe.tests.exomoon import test_search_integrity as guard
+
+
+def moving_run(tmp_path, **kwargs):
+    t0s, time, flux, flux_err, duration, params = guard.planet_curve(3)
+    flux = guard.with_moon(flux, time, t0s, params, 3.0)
+    emls = guard.build(flux, time, flux_err, tmp_path, t0s, duration, exposure_time='auto', moving_moon=True,
+                       null_runs=12, null_stop_fap=None, **kwargs)
+    emls.run()
+    return emls
+
+
+@pytest.fixture(scope='module')
+def full_and_skipped(tmp_path_factory):
+    full = moving_run(tmp_path_factory.mktemp('templates_full'))
+    skipped = moving_run(tmp_path_factory.mktemp('templates_skipped'), templates=False)
+    return full, skipped
+
+
+def test_skipping_the_template_grid_keeps_the_detection(full_and_skipped):
+    full, skipped = full_and_skipped
+    assert full.template_grid_skipped is False and skipped.template_grid_skipped is True
+    assert skipped.moving_result == full.moving_result
+    assert skipped.detection_statistic == pytest.approx(full.detection_statistic, rel=1e-12)
+    assert skipped.null_snrs == pytest.approx(full.null_snrs, rel=1e-12)
+    for name in ("fap", "fap_upper", "fap_empirical", "fap_combined"):
+        assert getattr(skipped, name) == pytest.approx(getattr(full, name), rel=1e-12), name
+    assert skipped.detected == full.detected
+
+
+def test_the_template_diagnostics_describe_the_moving_hypothesis(full_and_skipped):
+    _, skipped = full_and_skipped
+    evaluated = skipped.grid_evaluated
+    columns = np.flatnonzero(evaluated.any(axis=0))
+    assert len(columns) == 1  # one period of the grid scored, at its phases
+    assert np.isfinite(skipped.max_snr) and skipped.max_sde is None
+    # the selected template hypothesis is at the grid period nearest the moving-moon period
+    assert abs(np.log(skipped.recovered_period / skipped.moving_result["period"])) < 0.05
+    assert len(skipped.recovered_t0s) == len(skipped.bary_t0s)
+
+
+def test_templates_false_needs_the_moving_search(tmp_path):
+    t0s, time, flux, flux_err, duration, _ = guard.planet_curve(3)
+    with pytest.raises(ValueError, match='moving_moon'):
+        guard.build(flux, time, flux_err, tmp_path, t0s, duration, exposure_time='auto', templates=False)

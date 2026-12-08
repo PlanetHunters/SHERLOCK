@@ -11,6 +11,13 @@
   (100 nulls and 100 scrambled searches each) it gave the same detections as the CPU code, in about a tenth of the time.
 - EMLS fast mode without figures: `figures=False` (`run_emls(figures=False)`, command line `--no_figures`): no figure
   and no report, the same results and result files.
+- EMLS `templates` (default True): with `templates=False` and the moving-moon search, the real search scores the
+  template grid only at the moving-moon period, at its phases, instead of the whole grid. The detection statistic is
+  the moving SNR, so the detection, the nulls and the false-alarm probabilities do not change; the template
+  diagnostics (template SNR, planet corrections, radius and moon times) then describe the moving hypothesis, the
+  template SNR spectrum is NaN elsewhere and `max_sde` is null. New result key `template_grid_skipped`. The whole
+  template grid was the slowest step of the real search on 1-min light curves (about 17 min of a Kepler injection on
+  one core, with the moving scan on the GPU). Requires `moving_moon`.
 - EMLS `null_templates` (default False): with the moving-moon search, the null and scrambled searches no longer run the
   template search, whose SNR was only kept beside the moving SNR they calibrate (`null_parts` and `scramble_parts`
   hold NaN for it). This does not change the false-alarm probability and saves a quarter to a third of a run.

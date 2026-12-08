@@ -57,6 +57,15 @@ def _set_worker_search(emls):
     _WORKER_SEARCH = emls
 
 
+class _GridCell:
+    """A grid cell `moving_template_grid` does not evaluate: only the period and phase the result loop reads."""
+    __slots__ = ("moon_period", "moon_alpha")
+
+    def __init__(self, moon_period, moon_alpha):
+        self.moon_period = moon_period
+        self.moon_alpha = moon_alpha
+
+
 def _worker_search(search_input):
     """Score one hypothesis with the worker's EMLS object (see `ExoMoonLeastSquares.grid_search`).
 
@@ -95,7 +104,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1,), moving_timing=True,
                  moving_timing_draws=4000, moving_timing_candidates=1, moving_joint_timing=False,
                  moving_retro_min_speed=0.05, moving_planet_frame="measured", null_templates=False, moving_device="cpu", figures=True,
-                 ttv_quadratic=False):
+                 ttv_quadratic=False, templates=True):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -389,6 +398,15 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             With moving_moon, also run the template search inside every null and scrambled search (default False):
             the statistic calibrated is the moving SNR, so the template SNR of each null is only an extra record
             (null_parts, scramble_parts, NaN when not run). Without moving_moon the template search always runs.
+        templates : bool, optional
+            Score the whole template grid in the real search (default True). With moving_moon the detection
+            statistic is the moving SNR, and the template grid only gives diagnostics (template SNR, its spectrum
+            and aliases, the planet corrections, radius and moon times of its best hypothesis), yet it is the
+            slowest step of the real search on long, finely sampled light curves, on the CPU even with the moving
+            scan on the GPU. False scores the template model only at the grid period nearest the moving-moon
+            result, at its phases (`moving_template_grid`): the diagnostics then describe the moving hypothesis,
+            the template SNR spectrum is NaN elsewhere, and the detection, the nulls and the false-alarm
+            probabilities are unchanged. Requires moving_moon. Without a moving result the whole grid is scored.
         moving_retro_min_speed : float, optional
             With both senses, the retrograde sense is searched only at periods where the moon's own sky velocity
             during the transit, v_m / v_p = 2 pi tau / P, reaches this value (default 0.05; 0 searches it at every
@@ -465,6 +483,10 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.moving_sense = tuple(int(sense) for sense in moving_sense)
         self.moving_retro_min_speed = float(moving_retro_min_speed or 0.0)
         self.null_templates = bool(null_templates)
+        self.templates = bool(templates)
+        if not self.templates and not moving_moon:
+            raise ValueError("templates=False needs moving_moon=True: without the moving search the template grid "
+                             "gives the detection statistic")
         self.figures = bool(figures)
         self.stage_plots = self.figures  # the planet-stage figures (ttvs, periodogram); nulls set it False too
         if moving_device not in ("cpu", "gpu", "auto"):
@@ -493,6 +515,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         # Set by `grid_search`: which (alpha, period) cells were evaluated (None: all) and the grid summary.
         self.grid_evaluated = None
         self.grid_info = None
+        self.template_grid_skipped = False  # True when templates=False scored only the moving period
         self.follow_large_ttv = bool(follow_large_ttv)
         self.moon_crossings = self.moon_window_centres = self.moon_duration_scales = None
         self.recovered_sense = self.injection_sense_match = None
@@ -1029,8 +1052,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                 len(alpha_grid), phase_counts, search_inputs, all_residuals)
         return period_grid, alpha_grid, search_inputs, all_residuals
 
-    def grid_hypotheses(self):
+    def grid_hypotheses(self, build_inputs=True):
         """Build the hypotheses `grid_search` evaluates, without evaluating them.
+
+        With build_inputs False the grid only (period_grid, alpha_grid and phase_counts) is built and
+        search_inputs is empty, as `moving_template_grid` needs.
 
         Returns
         -------
@@ -1082,13 +1108,59 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                 period_grid = self.compute_moon_period_grid(min_period, max_period, samples=self.period_grid_size,
                                                             mode="log")
             #period_grid = [2.5, 50]
-            for impact_param in impact_params_grid:
+            for impact_param in (impact_params_grid if build_inputs else []):
                 for index, moon_period in enumerate(period_grid):
                     alphas = alpha_grid if phase_counts is None else \
                         alpha_grid[::len(alpha_grid) // phase_counts[index]]
                     search_inputs.extend(self.search_inputs(moon_period, alphas, planet_mass, max_period,
                                                             impact_param))
         return period_grid, alpha_grid, search_inputs, phase_counts
+
+    def moving_template_grid(self):
+        """Score the template model only at the moving-moon period (templates=False); return as `grid_search`.
+
+        The grid is the one `grid_search` would score (`grid_hypotheses` without its inputs), so the period
+        range, the longest period the nulls take and the figures stay the same. Only the column of the grid
+        period nearest moving_result["period"] is evaluated, at the phases the grid holds there; every other
+        cell is a placeholder with no SNR (no data, as for a hypothesis without points), marked as not
+        evaluated in grid_evaluated, so `select_best` picks within the evaluated column and the scores the
+        template diagnostics report (planet corrections, radius, moon times) describe the moving hypothesis.
+
+        Returns
+        -------
+        tuple
+            (period_grid, alpha_grid, search_inputs, all_residuals) with the alpha index varying fastest.
+        """
+        period_grid, alpha_grid, _, phase_counts = self.grid_hypotheses(build_inputs=False)
+        period_grid = np.asarray(period_grid, dtype=float)
+        moving_period = float(self.moving_result["period"])
+        column = int(np.argmin(np.abs(np.log(period_grid / moving_period))))
+        alpha_count = len(alpha_grid)
+        stride = 1 if phase_counts is None else alpha_count // int(phase_counts[column])
+        planet_mass = self.planet_mass_grid[-1]
+        inputs = self.search_inputs(period_grid[column], alpha_grid[::stride], planet_mass,
+                                    self.max_moon_period(planet_mass), self.planet_impact_param)
+        _, _, inputs, scores = self.evaluate_hypotheses(period_grid[column:column + 1], alpha_grid[::stride],
+                                                        inputs, None, progress=False)
+        placeholder_score = (ExoMoonLeastSquares.MAX_RESIDUAL, ExoMoonLeastSquares.MAX_RESIDUAL, self.min_radius,
+                             np.nan, False, ())
+        full_inputs, full_scores = [], []
+        for index, period in enumerate(period_grid):
+            for row, alpha in enumerate(alpha_grid):
+                if index == column:
+                    full_inputs.append(inputs[row // stride])
+                    full_scores.append(scores[row // stride])
+                else:
+                    full_inputs.append(_GridCell(float(period), float(alpha)))
+                    full_scores.append(placeholder_score)
+        evaluated = np.zeros((alpha_count, len(period_grid)), dtype=bool)
+        evaluated[::stride, column] = True
+        self.grid_evaluated = evaluated
+        self.template_grid_skipped = True
+        logging.info("Template grid scored only at the moving-moon period (templates=False): P = %.4f d (grid "
+                     "period %.4f d), %d phases of %d hypotheses; the template SNR spectrum is not computed elsewhere",
+                     moving_period, period_grid[column], len(inputs), alpha_count * len(period_grid))
+        return period_grid, alpha_grid, full_inputs, full_scores
 
     @staticmethod
     def fill_phase_subsets(alpha_count, phase_counts, search_inputs, all_residuals):
@@ -1344,6 +1416,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.set_red_noise_factor(before_trim)
         self.moving_result = None
         self.moving_timing = None
+        self.template_grid_skipped = False
         if self.moving_moon:
             # On the detrended curve before the planet subtraction, with the fitted planet (see `MovingMoonSearch`).
             # Kept for the scrambled-phase nulls, which rerun this search with the moon phases permuted.
@@ -1357,7 +1430,9 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         if self.planet_shape_check_inputs is not None:
             self.planet_shape_check = self.check_planet_shape(*self.planet_shape_check_inputs,
                                                               noise_factor=self.red_noise_factor)
-        if self.approximate_search:
+        if not self.templates and self.moving_result is not None:
+            period_grid, alpha_grid, search_inputs, all_residuals = self.moving_template_grid()
+        elif self.approximate_search:
             period_grid, alpha_grid, search_inputs, all_residuals = self.approximate_grid_search(progress=False)
             if self.approximate_info is not None:
                 logging.info("Approximate search: %d of %d hypotheses scored exactly (the %d best ranked by the "
@@ -1609,7 +1684,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             pending_recovery = (timing_match, period_match, alias_match)
 
         self.max_snr = float(selected_snr)
-        self.max_sde = float(SDE)
+        # Without the template grid (templates=False) its residual spectrum, and so its SDE, is not computed.
+        self.max_sde = None if self.template_grid_skipped else float(SDE)
         self.aliases = self.alias_family(period_grid, snr_spectrum, best_snr_period)
         close = [alias for alias in self.aliases if (alias["k"] != 0 or alias["mirror"])
                  and alias["snr_below_best"] is not None and alias["snr_below_best"] < 1]

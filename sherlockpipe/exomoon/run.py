@@ -778,6 +778,7 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
                      "a_over_rstar": emls.planet_a_over_rstar},
         "sherlockpipe_version": __version__,
         "max_snr": emls.max_snr, "sde": emls.sde, "max_sde": emls.max_sde,
+        "template_grid_skipped": getattr(emls, "template_grid_skipped", False),
         "best_period": emls.recovered_period, "best_alpha": emls.recovered_alpha,
         "fap": emls.fap, "fap_upper": emls.fap_upper, "fap_empirical": emls.fap_empirical,
         "fap_extrapolated": emls.fap_extrapolated, "null_fit_rejected": emls.null_fit_rejected,
@@ -811,7 +812,9 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
                  "marks a fap below 1/(N+1), which no null measures: confirm such a detection with more null "
                  "runs. null_fit_rejected is an Anderson-Darling rejection of the Gumbel fit at 5 %. single_event flags a "
                  "signal that one transit carries (leaving one out keeps less than half the SNR); it does not "
-                 "change detected. sde (SNR spectrum at the selected period) and max_sde (residual spectrum) "
+                 "change detected. template_grid_skipped marks templates=False: the template grid was scored only at the "
+                 "moving-moon period, so the template diagnostics describe that hypothesis and max_sde is null. "
+                 "sde (SNR spectrum at the selected period) and max_sde (residual spectrum) "
                  "are diagnostics that do not separate moons from noise. best_radius inverts the "
                  "least-squares template amplitude through the template set (audit items H13, H14). The "
                  "planet fit can absorb part of a moon inside the planet transit; the search fits one "
