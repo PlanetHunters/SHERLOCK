@@ -262,12 +262,8 @@ class MoriartyReport:
                 series = (self.score_table["time"].to_numpy(), self.score_table["score"].to_numpy())
                 scores = {(self.object_id, event.t0): series for event in events}
             stars = None if self.online else {self.object_id: watson_star(self.star_df)}
-            try:
-                self.rows = prepare_report(events, {self.object_id: self.frame}, stars=stars, scores=scores,
-                                           online=self.online, pixels=self.pixels)
-            except TypeError:   # a WATSON without local pixel files: the pixel cards come from TESScut
-                self.rows = prepare_report(events, {self.object_id: self.frame}, stars=stars, scores=scores,
-                                           online=self.online)
+            self.rows = prepare_report(events, {self.object_id: self.frame}, stars=stars, scores=scores,
+                                       online=self.online, pixels=self.pixels)
             self.order = [index_of[id(event)] for event, _, _ in self.rows]
             by_index = {index_of[id(event)]: verdict(chips) for event, _, chips in self.rows}
             self.verdicts = [by_index.get(k, "grey") for k in range(len(self.events))]

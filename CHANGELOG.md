@@ -16,7 +16,7 @@
 
 ### Changed
 
-- **MORIARTY (`python -m sherlockpipe.moriarty`) runs the calibrated single-transit search** of `exoml` 1.6.0
+- **MORIARTY (`python -m sherlockpipe.moriarty`) runs the calibrated single-transit search** of `exoml` 1.6.1
   (`exoml.santo.single_transits.search_star`), the chain of the MORIARTY catalogue search, instead of the old
   uncalibrated one (BLS fit of a detrended window, projected S/N filter, the first SANTO model). Every event with network
   score >= 0.5 is reported, with a `pass_*` column per filter: mandatory, the a priori rules and the fit, S/N corrected
@@ -24,7 +24,7 @@
   calibrated network threshold (0.90 below 1200 s, 0.55 from 1200 s). The two shared-time vetoes of the catalogue need
   many stars and are not applied to one star.
 - New outputs in `moriarty/` (`moriarty_1,2/` with masked candidates): `events.csv` (every event), `scores.csv` (network
-  score per cadence), `cards.csv` (the WATSON single-transit cards of every event of `dearwatson` 2.5.0, with its verdict
+  score per cadence), `cards.csv` (the WATSON single-transit cards of every event of `dearwatson` 2.5.1, with its verdict
   and the page of its sheet) and the report `<object id>_moriarty.pdf` (was `<object id>.pdf`): A4 landscape with the
   SHERLOCK header, the star and the settings, the light curve with every event coloured by verdict, the table of cards
   of all the events and one page per event, red ones included, with the WATSON sheet, from the most to the least
@@ -61,8 +61,8 @@
   `--disable_snr_projected` is ignored with a warning. The model is the asset of the `exoml` release `moriarty-model-1`,
   downloaded to `~/.exoml/models` the first time (it was a Dropbox zip in `~/.sherlockpipe/moriarty`), or
   `EXOML_MORIARTY_MODEL`.
-- Pins: `dearwatson==2.5.0` and, now that MORIARTY imports it directly, `exoml==1.6.0` in `setup.py`. **Neither version is
-  on PyPI yet: `exoml` 1.6.0 and then `dearwatson` 2.5.0 must be released before SHERLOCK.**
+- Pins: `dearwatson==2.5.1` (local pixel files for the cards) and, now that MORIARTY imports it directly, `exoml==1.6.1` (a
+  known transit is named before a missing S/N; `clean_light_curve` and `predict_scores` exported) in `setup.py`.
 
 - The Docker image of a release carries exactly that release: `python-publish.yml` passes the tag as `SHERLOCK_VERSION` and the
   `Dockerfile` installs that version, retrying while the index of pip catches up with PyPI and failing if the installed version is

@@ -404,9 +404,6 @@ verify the tag and PyPI). What matters here:
 
 ## Known issues
 
-- On this branch `setup.py` pins `exoml==1.6.0` and `dearwatson==2.5.0`, which are not on PyPI yet (the calibrated MORIARTY
-  search and its cards). Release `exoml` 1.6.0, then `dearwatson` 2.5.0, before releasing SHERLOCK; until then install them
-  from their repositories.
 - `python -m sherlockpipe.haunter` is a standalone script: nothing else in SHERLOCK imports it and the documentation does not
   mention it. It downloads the 10-fold models of the old Haunter (`HAUNTER_MODEL_ZIP_URL`, 6 raw inputs) and runs them with
   `exoml`'s `Haunter.predict_cv`. `exoml` 1.5.0 replaced that implementation (7 inputs, log10 outputs, residual network), whose

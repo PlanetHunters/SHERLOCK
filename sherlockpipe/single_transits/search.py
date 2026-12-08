@@ -394,8 +394,7 @@ class MoriartySearch:
         (list of numpy.ndarray, list of numpy.ndarray, str)
             Times and scores of each segment, and the model path.
         """
-        from exoml.santo.single_transits import moriarty_model_path, segment_bounds
-        from exoml.santo.single_transits.search import clean_light_curve, predict_scores
+        from exoml.santo.single_transits import clean_light_curve, moriarty_model_path, predict_scores, segment_bounds
         model = moriarty_model_path(self.model_path)
         time, flux = clean_light_curve(time, flux)
         segments = [(time[a:b], flux[a:b]) for _, a, b in segment_bounds(time)]
