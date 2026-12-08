@@ -191,7 +191,9 @@ python -m sherlockpipe.moriarty --candidates 1  # single transits; results in mo
   overrides the forecast mass, `--min_moon_radius` and `--max_moon_radius` set the radii in Earth radii. The results
   are in `emls_N/emls.log` and `emls_N/emls_results.json`. An EMLS detection is a screening result: read the
   log for its false-alarm probability and its checks before calling anything a moon candidate.
-- **Single transits (MORIARTY).** `--candidates 1,2` masks the transits of signals already found; the target's TOIs,
+- **Single transits (MORIARTY).** Without options it searches the whole light curve and names every event that falls on a
+  transit of a signal of the run (`sherlock_signal` in `events.csv`, listed apart in the report), so there is no need to mask
+  the signals to know which events are theirs. `--candidates 1,2` masks the transits of those signals instead; the target's TOIs,
   CTOIs, KOIs and K2 objects of `~/.sherlockpipe` are masked too (`--no_catalog_mask` to skip), and the transits
   masked by the run itself (`INITIAL_TRANSIT_MASK`, `INITIAL_OIS_MASK`, listed in `transit_masks.csv`) are always known
   transits. The first page gives the rules coverage: how much of the light curve stays open to new 1, 2 and 4 h transits

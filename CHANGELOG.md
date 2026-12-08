@@ -28,6 +28,12 @@
 
 ### Changed
 
+- **MORIARTY names the events on the transits of the run's signals without masking them.** Every row of `candidates.csv`
+  not given with `--candidates` is matched against the events (known-transit rule of the search, ephemeris of `fit_[N]` when
+  it exists): an event on one of their transits gets the signal number in the new column `sherlock_signal` of `events.csv`
+  and is listed apart with the known transits in the report ("SHERLOCK signal N (not masked)"). The search itself runs on
+  the whole light curve, without the gaps that masking leaves; before, an event on a transit of a signal of the run was
+  reported as a new single transit unless the signal was masked with `--candidates`.
 - **MORIARTY (`python -m sherlockpipe.moriarty`) runs the calibrated single-transit search** of `exoml` 1.6.1
   (`exoml.santo.single_transits.search_star`), the chain of the MORIARTY catalogue search, instead of the old
   uncalibrated one (BLS fit of a detrended window, projected S/N filter, the first SANTO model). Every event with network
