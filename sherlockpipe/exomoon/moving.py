@@ -518,6 +518,15 @@ class MovingMoonSearch:
         alphas = np.linspace(0, 2 * np.pi, int(phases or self.moving_phases), endpoint=False)
         taus = self.moving_taus(prep, periods) if taus is None else np.asarray(taus, float)
         u1, u2 = prep["u"]
+        if self.moving_use_gpu(prep):
+            from sherlockpipe.exomoon import moving_gpu
+            schur = self.moving_schur(prep)
+            return moving_gpu.scan_kernel_gpu(
+                np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas), np.asarray(prep["epochs"], float),
+                float(self.planet_t0), prep["epoch_of"], prep["dt"], prep["weights"], prep["residual"], prep["shared"],
+                prep["local"], prep["t0_column"], float(prep["speed"]), float(prep["impact"]), float(u1), float(u2),
+                float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]),
+                float(sense), schur[1], schur[2], schur[3], schur[4])
         return _scan_kernel(
             np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas), np.asarray(prep["epochs"], float),
             float(self.planet_t0), np.asarray(prep["epoch_of"], np.int64), np.ascontiguousarray(prep["dt"]),
@@ -527,6 +536,24 @@ class MovingMoonSearch:
             prep["right"], float(prep["speed"]), float(prep["impact"]), float(u1), float(u2),
             float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]),
             float(sense), *self.moving_timing_arrays(prep), *self.moving_schur(prep))
+
+    def moving_use_gpu(self, prep=None):
+        """Whether the scan runs on the GPU (`moving_gpu`): moving_device 'gpu' or 'auto', numba-cuda with a GPU, and
+        a design the GPU kernel handles (one per-epoch column with the block projection, no joint timing term). With
+        'gpu' and no usable GPU the CPU kernel runs and the reason is logged once."""
+        device = getattr(self, "moving_device", "cpu")
+        if device not in ("gpu", "auto"):
+            return False
+        from sherlockpipe.exomoon import moving_gpu
+        if not moving_gpu.available():
+            if device == "gpu" and not getattr(self, "_gpu_warned", False):
+                self._gpu_warned = True
+                logging.warning("moving_device='gpu' but %s: the moving search runs on the CPU",
+                                moving_gpu.unavailable_reason())
+            return False
+        if prep is None:
+            return True
+        return bool(self.moving_schur(prep)[0]) and prep["local"].shape[1] == 1 and not prep.get("timing")
 
     def moving_schur(self, prep):
         """(use_schur, S^-1, B, d^-1, N^-1 right) of the planet design N = [[A, B], [B^T, D]] (shared columns, one
@@ -666,7 +693,8 @@ class MovingMoonSearch:
         if len(periods) == 0:
             return None
         cpus = int(getattr(self, "cpus", 1) or 1)
-        parallel = cpus > 1 and not multiprocessing.current_process().daemon and len(periods) > 4 * cpus
+        parallel = cpus > 1 and not multiprocessing.current_process().daemon and len(periods) > 4 * cpus \
+            and not self.moving_use_gpu(prep)  # the GPU takes the whole grid in one call
         binned = prep.get("binned") if njit is not None and not getattr(self, "moving_numpy", False) else None
         ranked = None
         if binned is not None:

@@ -220,6 +220,11 @@ class NullDistribution:
         applied in that order, so the SNRs and the stopping point are those of the serial run; a batch can only
         compute a few searches past the stop, which are discarded."""
         cpus = getattr(self, "cpus", 1) or 1
+        if getattr(self, "moving_moon", False) and self.moving_use_gpu():
+            # With the moving scan on the GPU the nulls run in this process: a forked worker cannot use the CUDA
+            # context of its parent, and spawned workers would rerun the caller's script. The scans, most of the
+            # cost, are on the GPU; run several targets at once to use the CPUs.
+            return False
         return bool(getattr(self, "approximate_nulls", False) and cpus > 1
                     and not multiprocessing.current_process().daemon)
 

@@ -94,7 +94,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  moving_exact_periods=300, moving_epoch_planet=True, moving_epoch_t0=False,
                  moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1,), moving_timing=True,
                  moving_timing_draws=4000, moving_timing_candidates=1, moving_joint_timing=False,
-                 moving_retro_min_speed=0.05, moving_planet_frame="measured", null_templates=False,
+                 moving_retro_min_speed=0.05, moving_planet_frame="measured", null_templates=False, moving_device="cpu",
                  ttv_quadratic=False):
         """Initialize the exomoon least-squares search.
 
@@ -374,6 +374,12 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             the planet stage (none, linear or linear + sinusoid by BIC), so a smooth variation from another body is
             followed while the per-epoch departures, where a moon's wobble lives, are left to the wobble column tied
             to the moon phase. The nulls are not adapted to "model" yet: calibrate it with moonless curves.
+        moving_device : str, optional
+            Where the moving-moon scan runs: 'cpu' (default, the compiled kernel), 'gpu' (numba-cuda on a CUDA GPU,
+            `moving_gpu`; the CPU kernel when none is usable, with a warning) or 'auto' (the GPU when usable). The
+            results agree up to rounding. With the GPU the periods are scanned in one call and the null and
+            scrambled searches run in this process (a forked worker cannot use its parent's CUDA context); run
+            several targets at once to use the CPUs.
         null_templates : bool, optional
             With moving_moon, also run the template search inside every null and scrambled search (default False):
             the statistic calibrated is the moving SNR, so the template SNR of each null is only an extra record
@@ -454,6 +460,9 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.moving_sense = tuple(int(sense) for sense in moving_sense)
         self.moving_retro_min_speed = float(moving_retro_min_speed or 0.0)
         self.null_templates = bool(null_templates)
+        if moving_device not in ("cpu", "gpu", "auto"):
+            raise ValueError(f"moving_device must be 'cpu', 'gpu' or 'auto', got {moving_device!r}")
+        self.moving_device = moving_device
         if not self.moving_sense or any(sense not in (1, -1) for sense in self.moving_sense):
             raise ValueError(f"moving_sense must hold +1 and/or -1, got {moving_sense}")
         self.moving_timing_enabled = bool(moving_timing)
