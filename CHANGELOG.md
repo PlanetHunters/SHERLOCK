@@ -28,6 +28,9 @@
 
 ### Changed
 
+- `dearwatson==2.5.3` and `exoml==1.6.3`, which bring `lcbuilder==0.28.2` and `foldedleastsquares==1.1.15`: the same search
+  results, with the work after the period search (final epoch fit, pink noise, data cleaning) much faster. It matters most
+  for GPU searches.
 - **MORIARTY names the events on the transits of the run's signals without masking them.** Every row of `candidates.csv`
   not given with `--candidates` is matched against the events (known-transit rule of the search, ephemeris of `fit_[N]` when
   it exists): an event on one of their transits gets the signal number in the new column `sherlock_signal` of `events.csv`
