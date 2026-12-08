@@ -124,6 +124,9 @@ figcaption { font-size: 0.8rem; color: var(--muted); }
 dialog { border: none; padding: 0; background: transparent; max-width: 96vw; }
 dialog::backdrop { background: rgba(10, 14, 20, .75); }
 dialog img { max-width: 96vw; max-height: 90vh; border-radius: 8px; background: #fff; display: block; }
+.film { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 10px 14px; }
+.film summary { cursor: pointer; font-family: var(--font-display); font-weight: 600; }
+.film video { display: block; width: 100%; max-width: 960px; margin-top: 10px; border-radius: 8px; background: #000; aspect-ratio: 16 / 9; }
 footer { color: var(--muted); font-size: 0.8rem; }
 .eqs { display: flex; flex-direction: column; gap: 10px; }
 .eq { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--bg); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -150,6 +153,10 @@ window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]], displayMath: [["\\[", "\
     <button id="btn-reset" type="button">Reset</button>
     <span class="progress" id="progress" aria-live="polite"></span>
   </div>
+  <details class="film" id="film">
+    <summary>Watch it as a 4-minute video</summary>
+    <video controls preload="none" playsinline poster="img/video_poster.jpg" src="sherlock_walkthrough.mp4">Your browser cannot play this video. <a href="sherlock_walkthrough.mp4">Download it</a>.</video>
+  </details>
   <div class="layout">
     <nav class="flow" id="flow" aria-label="Flowchart of the paper"></nav>
     <article class="panel" id="panel" aria-live="polite"></article>
