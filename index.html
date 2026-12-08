@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SHERLOCK step by step</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a vertical pipeline of five phases on the left (the paper's own order), a sticky reading panel on the right; stacked on phones. */
+:root {
+  --bg: #f6f8fb;
+  --surface: #ffffff;
+  --ink: #1d2430;
+  --muted: #5b6676;
+  --line: #d6dde8;
+  --accent: #257de0;
+  --accent-soft: #e3eefb;
+  --orange: #d45f1e;
+  --teal: #00917a;
+  --done: #1d2430;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11151c; --surface: #19202a; --ink: #e8edf4; --muted: #9aa6b6; --line: #2c3644;
+    --accent: #5aa2f0; --accent-soft: #1c2c40; --orange: #ef8a50; --teal: #2fbfa3; --done: #e8edf4;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11151c; --surface: #19202a; --ink: #e8edf4; --muted: #9aa6b6; --line: #2c3644;
+  --accent: #5aa2f0; --accent-soft: #1c2c40; --orange: #ef8a50; --teal: #2fbfa3; --done: #e8edf4;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 24px 48px;
+}
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; }
+.wrap { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+header { display: flex; flex-direction: column; gap: 6px; }
+header h1 { font-size: clamp(1.6rem, 3vw, 2.2rem); letter-spacing: -0.01em; }
+header p { margin: 0; color: var(--muted); max-width: 70ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.controls button {
+  font: 600 0.85rem var(--font-body); padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); cursor: pointer;
+}
+.controls button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.controls button:focus-visible, .node:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.progress { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); }
+.layout { display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.25fr); gap: 24px; align-items: start; }
+@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+
+/* the pipeline */
+.flow { display: flex; flex-direction: column; gap: 0; }
+.phase { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; }
+.rail { display: flex; flex-direction: column; align-items: center; }
+.rail .dot {
+  width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line); background: var(--surface);
+  font: 600 0.78rem var(--font-mono); color: var(--muted); display: grid; place-items: center; flex: none;
+}
+.rail .bar { width: 2px; flex: 1; background: var(--line); min-height: 18px; }
+.phase:last-child .rail .bar { display: none; }
+.phase.active .rail .dot { border-color: var(--accent); color: var(--accent); }
+.phase.visited .rail .dot { background: var(--accent); border-color: var(--accent); color: #fff; }
+.phase-body { padding-bottom: 18px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.phase-name { font-family: var(--font-display); font-weight: 600; font-size: 1rem; padding-top: 3px; }
+.phase-hint { color: var(--muted); font-size: 0.85rem; margin-top: -4px; }
+.nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.node {
+  text-align: left; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 10px;
+  padding: 10px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  transition: border-color .15s, box-shadow .15s, transform .15s;
+}
+.node:hover { border-color: var(--accent); }
+.node .n { font: 600 0.72rem var(--font-mono); color: var(--muted); letter-spacing: 0.04em; }
+.node .t { font: 600 0.92rem var(--font-display); }
+.node .s { font-size: 0.8rem; color: var(--muted); }
+.node.visited { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.node.visited .n::after { content: " · seen"; color: var(--accent); }
+.node.current { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+@media (prefers-reduced-motion: no-preference) { .node.current { transform: translateX(3px); } }
+
+/* the panel */
+.panel {
+  position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0;
+  max-height: calc(100vh - 24px); overflow: auto;
+}
+@media (max-width: 900px) { .panel { position: static; max-height: none; } }
+.panel .kicker { font-family: var(--font-mono); font-size: 0.75rem; color: var(--accent); letter-spacing: 0.06em; text-transform: uppercase; }
+.panel h2 { font-size: 1.45rem; }
+.panel .lead { font-size: 1rem; margin: 0; }
+.panel p { margin: 0; max-width: 68ch; }
+.panel ul { margin: 0; padding-left: 1.1em; display: flex; flex-direction: column; gap: 4px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .v { font: 600 1.25rem var(--font-mono); font-variant-numeric: tabular-nums; }
+.stat .l { font-size: 0.78rem; color: var(--muted); }
+figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+figure img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: zoom-in; }
+figcaption { font-size: 0.8rem; color: var(--muted); }
+.viz { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.viz text { fill: var(--muted); font: 11px var(--font-body); }
+.viz .ink { stroke: var(--ink); }
+.panel-nav { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.panel-nav button { font: 600 0.85rem var(--font-body); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
+.panel-nav button:disabled { opacity: .4; cursor: default; }
+.bars { display: flex; flex-direction: column; gap: 5px; }
+.barrow { display: grid; grid-template-columns: 9.5em minmax(0, 1fr) max-content; gap: 8px; align-items: center; font-size: 0.8rem; }
+.barrow .track { height: 10px; background: var(--bg); border-radius: 5px; overflow: hidden; border: 1px solid var(--line); }
+.barrow .fill { height: 100%; background: var(--accent); }
+.barrow .num { font-family: var(--font-mono); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.callout { border-left: 3px solid var(--orange); padding: 6px 10px; background: var(--bg); border-radius: 0 8px 8px 0; font-size: 0.88rem; }
+dialog { border: none; padding: 0; background: transparent; max-width: 96vw; }
+dialog::backdrop { background: rgba(10, 14, 20, .75); }
+dialog img { max-width: 96vw; max-height: 90vh; border-radius: 8px; background: #fff; display: block; }
+footer { color: var(--muted); font-size: 0.8rem; }
+.eqs { display: flex; flex-direction: column; gap: 10px; }
+.eq { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--bg); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.eq .math { overflow-x: auto; color: var(--ink); }
+.eq .why { font-size: 0.82rem; color: var(--muted); }
+</style>
+<script>
+window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]], displayMath: [["\\[", "\\]"]] }, svg: { fontCache: "global" }, startup: { typeset: false } };
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.min.js"></script>
+</head>
+<body>
+
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">MNRAS paper · search and validation of transiting planets</span>
+    <h1>SHERLOCK step by step</h1>
+    <p>How SHERLOCK takes a star from its space-based light curves to a planet candidate ready for ground-based observation, how it was tested on 100 stars, and which four new candidates it found. Click a step to see what happens in it, or go through them in order.</p>
+  </header>
+  <div class="controls">
+    <button class="primary" id="btn-start" type="button">Start the tour</button>
+    <button id="btn-all" type="button">Mark all as seen</button>
+    <button id="btn-reset" type="button">Reset</button>
+    <span class="progress" id="progress" aria-live="polite"></span>
+  </div>
+  <div class="layout">
+    <nav class="flow" id="flow" aria-label="Flowchart of the paper"></nav>
+    <article class="panel" id="panel" aria-live="polite"></article>
+  </div>
+  <footer>Numbers and figures from the published paper: Dévora-Pajares et al. 2024, MNRAS 532, 4752–4773. Where the LaTeX manuscript differs, the published version takes precedence.</footer>
+</div>
+<dialog id="zoom"><img id="zoom-img" alt=""></dialog>
+
+<script>
+const PHASES = [
+  { name: "Prepare the light curve", hint: "Download the data and remove what is not a transit", steps: ["datos", "sspe", "detrend"] },
+  { name: "Search for signals", hint: "TLS on many versions of the same light curve", steps: ["busqueda", "metricas"] },
+  { name: "Vet and prepare the follow-up", hint: "Rule out impostors and refine when to observe", steps: ["vetting", "estabilidad", "validacion", "ajuste"] },
+  { name: "Test the pipeline", hint: "100 stars with known planets", steps: ["encuesta", "wasp16", "hatp27", "hatp26", "toi2411"] },
+  { name: "What comes next", hint: "A new project and the software", steps: ["gems", "conclusiones"] },
+];
+
+const SVG_MODULES = `<svg class="viz" viewBox="0 0 520 150" role="img" aria-label="The seven chained SHERLOCK modules">
+  <defs><marker id="arm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="var(--ink)"/></marker></defs>
+  <g font-size="11">
+    <rect x="10" y="20" width="110" height="40" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="65" y="44" text-anchor="middle">Light curves</text>
+    <rect x="140" y="20" width="110" height="40" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/><text x="195" y="44" text-anchor="middle">Search</text>
+    <rect x="270" y="20" width="110" height="40" rx="8" fill="var(--surface)" stroke="var(--line)"/><text x="325" y="44" text-anchor="middle">Vetting</text>
+    <rect x="400" y="20" width="110" height="40" rx="8" fill="var(--surface)" stroke="var(--line)"/><text x="455" y="44" text-anchor="middle">Validation</text>
+    <rect x="75" y="92" width="110" height="40" rx="8" fill="var(--surface)" stroke="var(--line)"/><text x="130" y="116" text-anchor="middle">Stability</text>
+    <rect x="205" y="92" width="110" height="40" rx="8" fill="var(--surface)" stroke="var(--line)"/><text x="260" y="116" text-anchor="middle">Bayesian fit</text>
+    <rect x="335" y="92" width="110" height="40" rx="8" fill="var(--accent-soft)" stroke="var(--teal)"/><text x="390" y="116" text-anchor="middle">Windows</text>
+  </g>
+  <path d="M120 40 L138 40" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#arm)"/>
+  <path d="M250 40 L268 40" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#arm)"/>
+  <path d="M380 40 L398 40" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#arm)"/>
+  <path d="M455 60 L455 76 L130 76 L130 90" fill="none" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#arm)"/>
+  <path d="M185 112 L203 112" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#arm)"/>
+  <path d="M315 112 L333 112" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#arm)"/>
+</svg>`;
+
+const SVG_WINDOWS = `<svg class="viz" viewBox="0 0 520 160" role="img" aria-label="Ten detrending windows between 3 and 20 times the duration of a transit">
+  <text x="12" y="20">transit of an Earth-like planet at 10 days: duration T₁₄</text>
+  <path d="M12 52 L60 52 L66 72 L84 72 L90 52 L140 52" fill="none" stroke="var(--accent)" stroke-width="2"/>
+  <line x1="66" y1="80" x2="90" y2="80" stroke="var(--orange)" stroke-width="2"/><text x="64" y="94">T₁₄</text>
+  <line x1="30" y1="128" x2="505" y2="128" stroke="var(--line)"/>
+  <g stroke="var(--accent)" stroke-width="2">
+    <line x1="40" y1="122" x2="40" y2="134"/><line x1="90" y1="122" x2="90" y2="134"/><line x1="140" y1="122" x2="140" y2="134"/>
+    <line x1="190" y1="122" x2="190" y2="134"/><line x1="240" y1="122" x2="240" y2="134"/><line x1="290" y1="122" x2="290" y2="134"/>
+    <line x1="340" y1="122" x2="340" y2="134"/><line x1="390" y1="122" x2="390" y2="134"/><line x1="440" y1="122" x2="440" y2="134"/>
+    <line x1="490" y1="122" x2="490" y2="134"/>
+  </g>
+  <text x="28" y="150">3 × T₁₄: protects the transit</text>
+  <text x="352" y="150">20 × T₁₄: removes variability</text>
+  <text x="200" y="114">10 windows = 10 detrended curves</text>
+</svg>`;
+
+const SVG_LOOP = `<svg class="viz" viewBox="0 0 520 190" role="img" aria-label="Search loop: TLS on every curve, selection, mask and a new run">
+  <defs><marker id="arl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="var(--ink)"/></marker></defs>
+  <g font-size="11">
+    <rect x="10" y="20" width="150" height="46" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+    <text x="22" y="40">PDC-SAP + 10 detrended</text><text x="22" y="56">curves (11 in total)</text>
+    <rect x="185" y="20" width="150" height="46" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="197" y="40">TLS on each curve:</text><text x="197" y="56">P, T₀, D, S/N, SDE</text>
+    <rect x="360" y="20" width="150" height="46" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="372" y="40">Border correction</text><text x="372" y="56">and quorum vote</text>
+    <rect x="360" y="110" width="150" height="46" rx="8" fill="var(--surface)" stroke="var(--orange)"/>
+    <text x="372" y="130">S/N ≥ 5 and SDE ≥ 5?</text><text x="372" y="146">if not, stop</text>
+    <rect x="185" y="110" width="150" height="46" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="197" y="130">Mask the signal</text><text x="197" y="146">with P, T₀ and 3 × D</text>
+  </g>
+  <path d="M160 43 L183 43" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#arl)"/>
+  <path d="M335 43 L358 43" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#arl)"/>
+  <path d="M435 66 L435 108" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#arl)"/>
+  <path d="M360 133 L337 133" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#arl)"/>
+  <path d="M185 133 L85 133 L85 68" fill="none" stroke="var(--ink)" stroke-width="1.4" marker-end="url(#arl)"/>
+  <text x="12" y="180">new run on the masked curve: 5 runs by default</text>
+</svg>`;
+
+const SVG_MEGNO = `<svg class="viz" viewBox="0 0 520 170" role="img" aria-label="MEGNO: stable orbits tend to 2, chaotic ones grow">
+  <line x1="40" y1="145" x2="505" y2="145" stroke="var(--line)"/>
+  <line x1="40" y1="15" x2="40" y2="145" stroke="var(--line)"/>
+  <line x1="40" y1="105" x2="505" y2="105" stroke="var(--muted)" stroke-dasharray="4 4"/>
+  <text x="14" y="109">2</text>
+  <path d="M40 140 C80 110,120 100,170 106 S260 103,320 105 S440 105,505 105" fill="none" stroke="var(--teal)" stroke-width="2.2"/>
+  <path d="M40 140 C90 112,140 104,200 100 S300 80,360 60 S450 30,505 18" fill="none" stroke="var(--orange)" stroke-width="2.2"/>
+  <text x="330" y="124">⟨Y⟩ → 2: quasi-periodic orbit (stable)</text>
+  <text x="250" y="52">⟨Y⟩ grows: chaotic orbit</text>
+  <text x="380" y="162">integration time →</text>
+</svg>`;
+
+function bars(rows, unit) {
+  const max = Math.max(...rows.map(r => r[1]));
+  return `<div class="bars">${rows.map(([l, v, shown]) => `<div class="barrow"><span>${l}</span><span class="track"><span class="fill" style="display:block;width:${(100 * v / max).toFixed(1)}%"></span></span><span class="num">${shown ?? v}${unit ?? ""}</span></div>`).join("")}</div>`;
+}
+
+const STEPS = {
+  datos: {
+    t: "Get the light curve", s: "Data and noisy regions",
+    lead: "SHERLOCK downloads the star's light curve and, before searching for anything, removes the stretches with too much scatter.",
+    body: `<p>The user fills in a yaml file with the star's identifier and the cadence, and SHERLOCK downloads the Kepler, K2 or TESS (Transiting Exoplanet Survey Satellite) data from NASA's MAST archive with the LIGHTKURVE package. Cadences: 20, 120, 200, 600 or 1800 s for TESS, 120 or 1800 s for Kepler/K2. TESS full-frame images (600 and 1800 s) can also be retrieved with ELEANOR. By default it uses the PDC-SAP flux, the aperture photometry already corrected for long-term trends by the mission. It also accepts a user-supplied light curve in csv format.</p>
+    <p><b>Noisy regions</b>: SHERLOCK computes the scatter (rms, root mean square) in 4-hour bins, splits the light curve into segments at gaps longer than 3 days, and removes every bin whose rms exceeds 2 times the mean rms of its segment. It also plots three reference thresholds (1.25, 1.5 and 1.75 times) for the user to choose from.</p>
+    <p class="callout">In the figure, the lower thresholds hide possible transits of TOI-144 (TIC 261136679); 1.75 times the rms removes the whole noisy region without touching them. If the automatic mask is not enough, the user can specify by hand the stretches to remove.</p>`,
+    stats: [["7", "chained modules"], ["4 h", "bins to measure the rms"], ["2 × rms", "default threshold"]],
+    extra: () => `<h3>The seven modules</h3>` + SVG_MODULES,
+    figs: [["img/highrms.png", "High-rms mask for TIC 261136679 (TESS, sector 1). Top: the binned rms and the thresholds; below: the masked light curve with 2, 1.75, 1.5 and 1.25 times the rms."]],
+  },
+  sspe: {
+    t: "Remove pulsations", s: "SSPE for pulsating stars",
+    lead: "For stars with nearly stationary pulsations, SHERLOCK subtracts the pulsations one by one before searching for transits.",
+    body: `<p>The stationary stellar pulsation extraction (SSPE) follows a variant of the method of Barceló Forteza et al. (2015):</p>
+    <ul>
+      <li>It first masks the obvious transits with a TLS search, so that they do not confuse the periodogram.</li>
+      <li>It measures the signal-to-noise ratio (S/N) of the highest periodogram peak against the median of the surrounding periods.</li>
+      <li>If the S/N exceeds 4, it fits a sinusoid to that peak.</li>
+      <li>It accepts the model if its errors are small and subtracting it lowers the rms; it then returns to the second step.</li>
+    </ul>
+    <p>Tested on TIC 169285097, a hot subdwarf pulsating in p and g modes: 44 frequencies were subtracted. With the injection-and-recovery simulator MATRIX, which uses the same code as SHERLOCK, the search detects planets 1 R⊕ smaller in the best cases.</p>`,
+    stats: [["44", "frequencies subtracted"], ["> 4", "minimum peak S/N"], ["+1 R⊕", "in detectability (best cases)"]],
+    figs: [["img/flux_diff.png", "TIC 169285097, TESS sector 2: the corrected light curve after removing the pulsations, over the original, which has more scatter."], ["img/inj-rec-no.png", "Injection and recovery with biweight detrending and the standard search, without SSPE."], ["img/inj-rec-sa.png", "The same experiment with SSPE applied before the search."]],
+  },
+  detrend: {
+    t: "Detrend in many ways", s: "Multi-detrend and strong variability",
+    lead: "Instead of choosing one detrending, SHERLOCK generates ten versions of the light curve with different windows and searches all of them.",
+    body: `<p>Detrending uses the biweight filter of WÖTAN, a sliding window: a short window removes short trends well, but can eat a transit. Therefore, by default, 10 windows are tried between 3 and 20 times the transit duration of an Earth-like planet with a 10-day period (from 0.2 to 1.2 days in the paper's test).</p>
+    <p>A signal that appears in only one light curve, or in very few, is <b>detrending-dependent</b> and is probably an artefact. One that appears in many or all of them is <b>detrending-independent</b> and gains credibility.</p>
+    <p><b>Strong variability</b> (spots, fast rotation): SHERLOCK computes the Lomb–Scargle periodogram, takes its strongest peak and removes the sinusoid with WÖTAN's cosine function, using by default a factor of 0.25 of that value. A hot Jupiter can produce a strong peak that may be mistaken for variability: it is worth inspecting beforehand.</p>`,
+    stats: [["10", "windows by default"], ["3–20 × T₁₄", "window range"], ["0.25", "factor for strong variability"]],
+    extra: () => SVG_WINDOWS,
+  },
+  busqueda: {
+    t: "Search with TLS", s: "Runs, borders and quorum",
+    lead: "TLS searches for periodic transits in all light curves at once; the best signal is chosen by vote and masked to search for the next one.",
+    body: `<p>SHERLOCK uses a modified version of TLS (Transit Least Squares), which fits a transit model with the stellar parameters and gives a better S/N and SDE (signal detection efficiency) than the box search BLS (Box Least Squares). From each light curve it stores the period P, epoch T₀, depth, duration D, number of transits, S/N, SDE and false alarm probability (FAP).</p>
+    <ul>
+      <li><b>Border correction</b>: penalises signals with transits at the borders of the data, where more systematics remain.</li>
+      <li><b>Quorum</b>: the signal found in the most light curves wins. There are two alternatives (highest S/N or highest synthetic SDE), and a custom criterion can be added.</li>
+      <li>The winner is masked with P, T₀ and 3 times D, and another run starts: 5 by default, because beyond that the accumulated gaps make the results less reliable.</li>
+    </ul>
+    <p>Each run produces plots for every light curve, two logs (report.log and candidates.log) and folders with the target pixel file (TPF) of the field and the Gaia stars, the detrended curves, the rms mask and the subtracted pulsations.</p>`,
+    stats: [["11", "light curves per star (PDC-SAP + 10)"], ["5", "runs by default"], ["≥ 5", "S/N and SDE to continue"]],
+    extra: () => SVG_LOOP,
+  },
+  metricas: {
+    t: "Refine the metrics", s: "S/N, SDE and Savitzky–Golay filter",
+    lead: "SHERLOCK corrects two TLS failures in light curves with gaps and offers a filter that halves the white noise.",
+    body: `<p><b>Duration and S/N</b>: TLS estimates the duration with a stretch factor that does not handle gaps well, and the error propagates into the S/N. SHERLOCK measures the duration directly on the best model: the fraction of the period during which it stays below 1. In light curves with long gaps the S/N increases consistently.</p>
+    <p><b>SDE</b>: with many gaps, many residuals settle at a baseline value and a few peaks inflate the SDE. SHERLOCK rescales each SDE by the proportion of local residuals above that baseline value. The TLS calibration between SDE and FAP is only valid for time series of up to 28 days.</p>
+    <p><b>Savitzky–Golay filter</b>: fits low-degree polynomials to groups of neighbouring points (with SCIPY) and halves the rms. For TOI-270 and TOI-736 the S/N increases by a factor of 2 and the SDE goes up or down with no noticeable effect.</p>
+    <p class="callout">The filter helps with weak signals, but yields more false positives. SHERLOCK's S/N and SDE come from TLS: they are useful for comparing signals with one another, not with SPOC values.</p>`,
+    extra: () => `<h3>S/N with the original and the modified TLS</h3>` + bars([["LHS-1140 b · original", 18.065], ["LHS-1140 b · modified", 41.962], ["TOI-178 d · original", 11.723], ["TOI-178 d · modified", 35.317], ["TOI-736 c · original", 13.940, "13.940"], ["TOI-736 c · modified", 43.312]]) +
+      `<h3>S/N without and with the Savitzky–Golay (SG) filter</h3>` + bars([["TOI-270 b", 14.3], ["TOI-270 b · SG", 31.6], ["TOI-270 c", 49.1], ["TOI-270 c · SG", 112.4], ["TOI-270 d", 28.1], ["TOI-270 d · SG", 70.2], ["TOI-736 b", 8.9], ["TOI-736 b · SG", 17.4], ["TOI-736 c", 17.7], ["TOI-736 c · SG", 41.2], ["TOI-736 d", 5.192], ["TOI-736 d · SG", 12.2]]),
+    figs: [["img/unscaled_4.png", "SDE periodogram of TOI-2411 in the third run, with the transits of TOI-2411 b (0.78 d) and of another candidate already masked: the gaps inflate the SDE."], ["img/scaled_4.png", "The same periodogram with SHERLOCK's correction: the remaining signal is barely significant."]],
+  },
+  vetting: {
+    t: "Vetting", s: "Diagnostics with WATSON",
+    lead: "Each promising signal goes through tests inspired by the SPOC validation reports to rule out binaries and artefacts.",
+    body: `<p>SHERLOCK imports WATSON, an in-house open-source package that reproduces the tests of the data validation reports (DVR) of SPOC (Science Processing Operations Center), the mission's official pipeline:</p>
+    <ul>
+      <li><b>Single transits</b>: light curve with the official aperture and with a smaller one, centroids, motion and background. They are only inspected, not measured.</li>
+      <li><b>Cadences</b>: S/N of a box-shaped transit at every available cadence; a warning is raised if it is not significant or differs greatly from the nominal one.</li>
+      <li><b>Even, odd and secondary</b>: an eclipsing binary usually shows a secondary eclipse or alternating transits that differ.</li>
+      <li><b>Transit source</b>: centre of mass of the difference image (in-transit minus out-of-transit), averaged with a pixel-by-pixel BLS search.</li>
+      <li><b>Centroid shift</b>: centroids minus telescope motion.</li>
+      <li><b>Optical ghost</b>: core minus halo of the aperture.</li>
+    </ul>
+    <p class="callout">With very weak signals some tests are inconclusive: red flags are warnings for manual review, not verdicts.</p>`,
+    stats: [["> 30 000", "Kepler threshold crossing events (TCE) reviewed this way by SPOC"], ["S/N > 3", "centroids or ghost: flag"], ["S/N ≥ 3", "secondary: flag"]],
+  },
+  estabilidad: {
+    t: "Stability", s: "Maps with MEGNO",
+    lead: "If a candidate lies very close to another planet, SHERLOCK checks with N-body integrations whether that system could exist.",
+    body: `<p>It uses the MEGNO chaos indicator (Mean Exponential Growth factor of Nearby Orbits) from the REBOUND package, with the WHFast integrator. It works in two modes: a parameter grid provided by the user, or the results of the Bayesian fit.</p>
+    <p>The stellar mass and the period, eccentricity, mass, argument of periastron and inclination of each planet can be varied. If there is no measured mass, it is derived from the radius with the mass–radius relation of Chen &amp; Kipping (2017). The most influential parameters are periods, masses and eccentricities; since masses and eccentricities are usually the most poorly known, they are the ones explored.</p>
+    <p class="callout">This is a first look at the candidate's credibility, not a full dynamical study.</p>`,
+    stats: [["5 %", "of the shortest period: time step"], ["10⁵–10⁶", "longest periods of integration"]],
+    extra: () => SVG_MEGNO,
+  },
+  validacion: {
+    t: "Statistical validation", s: "TRICERATOPS: FPP and NFPP",
+    lead: "TRICERATOPS computes how much more likely a planet is than the alternative explanations, such as a background eclipsing binary.",
+    body: `<p>From the transit, what is known about the star and its neighbours, and what is known about the occurrence of planets and binaries, TRICERATOPS yields two numbers: the false positive probability (FPP) and the nearby false positive probability (NFPP). The authors extended the package so that it also accepts Kepler and K2 candidates.</p>
+    <p>Since the calculation is stochastic, SHERLOCK repeats it 5 times and averages the results. It then multiplies by the prior probability of Lissauer et al. (2012) for systems with several candidates.</p>
+    <p class="callout">The published paper prints NFPP &lt; 10³ in the validated-planet criterion (also in the LaTeX source). The value in Giacalone et al. (2021) is 10⁻³; this is almost certainly a typo in the published version.</p>`,
+    stats: [["5", "averaged calculations"], ["0.015", "maximum FPP to validate"], ["0.5", "maximum FPP for a likely planet"]],
+    extra: () => `<h3>FPP of the four new candidates</h3>` + bars([["WASP-16", 0.26, "0.26 · NFPP 0.0036"], ["HAT-P-26", 0.24, "0.24 · NFPP 0.0075"], ["HAT-P-27", 0.18, "0.18 · NFPP 0.00054"], ["TOI-2411", 0.022, "0.022 · NFPP 0.0"]]),
+  },
+  ajuste: {
+    t: "Fit and windows", s: "ALLESFITTER and ground-based observation",
+    lead: "The period from the search is too imprecise for observing; a Bayesian fit refines it and SHERLOCK computes when and from where to observe the next transit.",
+    body: `<p>The period error depends on the density of the search grid, and it accumulates cycle after cycle: with Kepler/K2 data or the first TESS sectors, the uncertainty of a future transit reaches several hours.</p>
+    <p>SHERLOCK passes its results and the stellar parameters as priors to ALLESFITTER and fits in two steps: (1) with the candidates masked, a Gaussian process (GP) with a Matérn 3/2 kernel describes the correlated noise; (2) the planets are fitted with that noise fixed: R<sub>p</sub>/R⋆, (R⋆+R<sub>p</sub>)/a, cos i, T₀, P, limb darkening (q₁, q₂) and white noise. By default it uses nested sampling; MCMC (Markov chain Monte Carlo) is also available.</p>
+    <p><b>Windows</b>: TESS pixels (21″) are much larger than Kepler's (4″), so a nearby binary can mimic the transit and this has to be checked from the ground. For each of the user's observatories, SHERLOCK computes ingress, mid-transit and egress in UT, with minimum altitude, Moon distance and minimum transit coverage, and plots airmass and altitude. It was compared with TESS Transit Finder.</p>`,
+    stats: [["2", "fitting steps"], ["Matérn 3/2", "GP kernel"]],
+    extra: () => `<h3>Transit time uncertainty, ΔT, of the new candidates</h3>` + bars([["WASP-16", 100, "~100"], ["HAT-P-26", 22.7, "~22.7"], ["TOI-2411", 6.7, "~6.7"], ["HAT-P-27", 3.3, "~3.3"]], " h"),
+  },
+  encuesta: {
+    t: "Test on 100 stars", s: "Recall of 0.98",
+    lead: "SHERLOCK was run on 100 stars with known planets to measure what fraction it recovers.",
+    body: `<p>The catalogue comes from the ExoFOP (Exoplanet Follow-up Observing Program) list (queried in October 2023): stars with at least one known planet or confirmed TOI (TESS Object of Interest), one of them with a period shorter than 10 days, at most two sectors, sorted by brightness and cut at the first 100. They are mostly hot Jupiters, and searching for faint companions of these planets is also of scientific interest.</p>
+    <p>Almost all were searched with the standard parameters. Two highly variable stars used windows from 0.25 to 0.75 days instead of 0.2 to 1.2, and three with no data in MAST used ELEANOR light curves.</p>
+    <ul>
+      <li>Missed: Kepler-89 e (TOI-4581.02), a single transit in TESS, assigned to another period; and K2-285 c (TOI-4538.01), which lost to another signal.</li>
+      <li>Extra: TOI-942 c (10.16 d) and Kepler-89 c (10.42 d), known planets without a TOI alert.</li>
+      <li>New: four candidates in WASP-16, HAT-P-27, HAT-P-26 and TOI-2411, published as CTOIs (Community TOIs).</li>
+    </ul>`,
+    stats: [["102 / 104", "TOIs recovered"], ["0.98", "recall"], ["4", "new candidates"]],
+    extra: () => `<h3>Test results</h3>` + bars([["TOIs in the catalogue", 104], ["recovered", 102], ["missed", 2], ["known non-TOI found", 2], ["new candidates", 4]]),
+    figs: [["img/sistemas_planetarios.png", "Architecture of WASP-16, HAT-P-27, HAT-P-26 and TOI-2411 (top to bottom); the new candidates have a halo. Stars and planets are drawn at different scales."], ["img/all_fit.png", "TESS photometry phase-folded at the period of the known planets (left) and of the candidates (right), with the best-fitting model, in the same order."]],
+  },
+  wasp16: {
+    t: "WASP-16", s: "2.2 R⊕ mini-Neptune at 10.46 d",
+    lead: "A weak signal, below the threshold, but present in all 11 light curves: a possible mini-Neptune next to the hot Jupiter WASP-16 b.",
+    body: `<p>A Sun-like star (5700 ± 150 K, 0.946 R☉, 1.022 M☉) with a 3.12-day hot Jupiter. TESS observed it in sector 11 (April–May 2019) at 120 and 1800 s.</p>
+    <p>First run: WASP-16 b, S/N 97.9 and SDE 18.6 in all 11 light curves. Second: only events at the borders, of systematic origin. Third: a 10.44-day signal with S/N 4.7 and SDE 13, just below the threshold of 5 but in all 11 light curves, so it is detrending-independent. The vetting found no systematics; FPP 0.26 and NFPP 0.0036, slightly outside the likely-planet region. The fit favours two planets with ΔlnZ ≈ 6.7.</p>
+    <p class="callout">The evidence is suggestive, not conclusive. The transit (≈0.54 ppt) is too shallow for ground-based telescopes, and with ΔT ≈ 100 h a space telescope such as CHEOPS (CHaracterising ExOPlanet Satellite) will be needed, along with the new TESS visit planned for April 2025.</p>`,
+    stats: [["10.457 d", "period (fit)"], ["2.20 R⊕", "radius"], ["~6.7", "ΔlnZ two planets versus one"]],
+    extra: () => `<h3>S/N in the search</h3>` + bars([["WASP-16 b", 97.9], ["candidate", 4.7]]),
+  },
+  hatp27: {
+    t: "HAT-P-27", s: "4.33 R⊕ hot Neptune at 1.20 d",
+    lead: "A hot Neptune inside the orbit of a hot Jupiter, with the clearest evidence of the set after TOI-2411.",
+    body: `<p>A G8 dwarf (5250 ± 100 K, 0.90 R☉, 0.94 M☉) with HAT-P-27 b, a 3.04-day hot Jupiter. TESS, sector 51 (May 2022), 120 and 600 s; the search used 120 s.</p>
+    <p>First run: HAT-P-27 b (S/N 37.3, SDE 12.6). Second: a 1.20-day signal with S/N 10.3 and SDE 29.8 in all light curves. SPOC had seen an event at 2.40 days, twice the period, which did not become a TOI because of its low S/N (&lt; 10) and a slight centroid shift. Even and odd transits, and the shapes at both cadences, are consistent; neither the source nor the ghost tests show problems. FPP 0.18 and NFPP 0.00054: likely planet. ΔlnZ ≈ 64.6.</p>
+    <p><b>Stability</b>: 40 eccentricities from 0 to 0.6 by 40 masses from 9.5 to 32 M⊕ (mass–radius: 17<sup>+13.8</sup><sub>−8.1</sub> M⊕), 1600 scenarios repeated 6 times (9600), ≈10⁷ orbits of the outer planet. Stable up to an eccentricity of 0.19 for all masses, like the WASP-84 system.</p>
+    <p class="callout">With ≈2.1 ppt and ΔT ≈ 3.3 h it can be attempted from the ground with small and medium-sized telescopes, or with CHEOPS covering ±3σ.</p>`,
+    stats: [["1.1994 d", "period"], ["4.33 R⊕", "radius"], ["~64.6", "ΔlnZ"]],
+    extra: () => `<h3>S/N in the search</h3>` + bars([["HAT-P-27 b", 37.3], ["candidate", 10.3]]),
+    figs: [["img/hatp27_stability.png", "40 × 40 pixel stability map in eccentricity and mass of the candidate. ⟨Y⟩ → 2: quasi-periodic orbits; ⟨Y⟩ → 5: chaotic."]],
+  },
+  hatp26: {
+    t: "HAT-P-26", s: "1.97 R⊕ mini-Neptune at 6.59 d",
+    lead: "A weak signal near the 3:2 resonance with HAT-P-26 b, in a system where transit timing variations had already been seen.",
+    body: `<p>A K1 star (5079 ± 88 K, 0.79 R☉, 0.82 M☉) with HAT-P-26 b, a low-density Neptune at 4.23 days. TESS, sector 50 (May 2022), 120 and 600 s.</p>
+    <p>First run: HAT-P-26 b (S/N 42.2, SDE 15.6). Second: 6.59 days with S/N 4.9 and SDE 7.4, below the threshold but in all light curves. With such a low S/N some vetting tests were inconclusive; none points to a systematic. FPP 0.24 and NFPP 0.0075. ΔlnZ ≈ 4.7: weakly favours the two planets.</p>
+    <p><b>Stability</b>: 1600 scenarios; stable for all masses if the eccentricity is below 0.05, and up to 0.09 in most cases if the mass is below 6 M⊕.</p>
+    <p>Von Essen et al. (2019) measured transit timing variations (TTV) of ≈4 min, and A-thano et al. (2023) of ≈2 min, which they attribute to a non-transiting planet of ≈6.36 M⊕ at 8.47 days (2:1 resonance). The candidate (estimated mass 4.8<sup>+3.5</sup><sub>−2.0</sub> M⊕) is ≈6 % away from the 3:2 resonance.</p>
+    <p class="callout">Transit of ≈0.6 ppt and ΔT ≈ 22.7 h, and TESS will not observe it again: the way forward is a CHEOPS filler programme.</p>`,
+    stats: [["6.594 d", "period"], ["1.97 R⊕", "radius"], ["~4.7", "ΔlnZ"]],
+    extra: () => `<h3>S/N in the search</h3>` + bars([["HAT-P-26 b", 42.2], ["candidate", 4.9]]),
+    figs: [["img/hatp26_stability.png", "Stability map of HAT-P-26 b and the candidate, as for HAT-P-27."]],
+  },
+  toi2411: {
+    t: "TOI-2411", s: "2.88 R⊕ mini-Neptune at 18.75 d",
+    lead: "The strongest signal of the first run was not the known planet, but a new 18.75-day candidate.",
+    body: `<p>A K7 dwarf (4099 ± 123 K, 0.68 R☉, 0.65 M☉). TESS observed it in sector 3 (1800 s) and in sector 30 (120 and 600 s). TOI-2411 b, a 1.68 R⊕ super-Earth at 0.78 days, was validated by Giacalone et al. (2022).</p>
+    <p>First run: 18.75 days with S/N 14.9 and SDE 14.1 in 9 of the 11 light curves. Second: TOI-2411 b (S/N 8.4, SDE 16.7). The vetting raised a red flag: a telescope momentum dump near the first transit. But the two transits at 120 s are similar in shape, duration and depth, and the signal also appears at 600 s. FPP 0.022 and NFPP 0.0: likely planet. ΔlnZ ≈ 66.1, the highest of the four.</p>
+    <p class="callout">At ≈1.77 ppt it would be visible with small telescopes, but the 18.75 d period and ΔT ≈ 6.7 h make it difficult, and TESS will not return: once again, CHEOPS.</p>`,
+    stats: [["18.750 d", "period"], ["2.88 R⊕", "radius"], ["~66.1", "ΔlnZ"]],
+    extra: () => `<h3>S/N in the search</h3>` + bars([["candidate (1st run)", 14.9], ["TOI-2411 b (2nd run)", 8.4]]),
+  },
+  gems: {
+    t: "Hidden Gems", s: "Hidden planets around K and M dwarfs",
+    lead: "A new project: using SHERLOCK to search for additional planets in nearby low-mass star systems that already host a transiting planet.",
+    body: `<p>Low-mass stars (below 0.6 M☉) are the best place to study small planets (below 4 R⊕): deeper transits and larger radial velocity signals, with radii to ≈4 % and masses to ≈25 %; atmospheres accessible to the JWST (James Webb) and Ariel space telescopes; and they make up to 70 % of the stars in the Galaxy, with ≈10 times more small planets than Sun-like stars.</p>
+    <p>There are more than 1400 transiting planets around low-mass stars, 85 % of them smaller than Neptune. M dwarfs host at least 2 planets on average, twice as many as K dwarfs, and a transiting system already has a favourable inclination: there may be unseen planets.</p>
+    <p>The search will use all TESS sectors of each system and will be updated with every new data release: more sectors reach smaller radii and longer periods. The final goal is a census of nearby, potentially habitable transiting planets.</p>`,
+    stats: [["< 5300 K", "temperature (K and M dwarfs)"], ["50 pc", "maximum distance"], ["167 / 107", "planets / systems"]],
+    figs: [["img/inj-rec-1.png", "Injection and recovery for GJ 806 with sector 41 only."], ["img/inj-rec-3.png", "The same test with sectors 41, 55 and 56: smaller and longer-period planets are recovered."]],
+  },
+  conclusiones: {
+    t: "Conclusions and software", s: "An end-to-end open pipeline",
+    lead: "SHERLOCK combines community-validated packages and in-house modules into a single workflow, and leaves four candidates for follow-up.",
+    body: `<ul>
+      <li><b>Packages</b>: LIGHTKURVE and ELEANOR (data), WÖTAN (detrending), TLS (search), TRICERATOPS (validation), REBOUND (stability), ALLESFITTER (fitting) and ASTROPY (windows).</li>
+      <li><b>In-house</b>: WATSON (vetting, published as dearwatson) and MATRIX (injection and recovery), in open repositories.</li>
+      <li><b>Result</b>: a recall of 0.98 on SPOC alerts confirmed as planets, two known planets without an alert and four new candidates, published as CTOIs on ExoFOP.</li>
+    </ul>
+    <p class="callout">It is not a fully automatic pipeline: it may need manual adjustments, and the signals should be inspected before passing them through all the modules. With poor data, especially for centroids and optical ghosts, red flags are warnings. Next step: a neural network similar to ExoMiner to separate planets from false positives.</p>`,
+    stats: [["0.98", "recall"], ["4", "CTOI candidates"]],
+    extra: () => `<h3>Evidence for the two-planet model (ΔlnZ)</h3>` + bars([["TOI-2411", 66.1, "~66.1"], ["HAT-P-27", 64.6, "~64.6"], ["WASP-16", 6.7, "~6.7"], ["HAT-P-26", 4.7, "~4.7"]]),
+  },
+};
+
+const EQS = {
+  datos: [
+    [String.raw`\text{mask if}\quad \mathrm{rms}_{4\,\mathrm{h}} > k\,\overline{\mathrm{rms}}_{\text{segment}},\qquad k = 2`, "A 4-hour bin is removed if its scatter exceeds k times the mean of its segment (segments separated by gaps longer than 3 days). The paper describes this in words; k is adjustable."],
+  ],
+  sspe: [
+    [String.raw`\mathrm{S/N}_{\text{peak}} = \frac{P_{\text{peak}}}{\operatorname{median}\big(P \text{ in a window of } 4\,\mathrm{h}\big)} > 4`, "Power of the highest periodogram peak divided by the median power of the neighbouring periods. It is only modelled if it exceeds 4."],
+    [String.raw`\frac{\sigma_A}{A} < 0.2,\qquad \sigma_\phi < 0.2\ \mathrm{rad},\qquad \mathrm{rms}_{\text{after}} < \mathrm{rms}_{\text{before}}`, "The sinusoid is subtracted if its amplitude A has an error below 20 %, its phase an error below 0.2 rad, and the light curve ends up with less scatter."],
+  ],
+  detrend: [
+    [String.raw`3\,T_{14} \le w \le 20\,T_{14}`, "Range of the 10 biweight filter windows w; T₁₄ is the transit duration of an Earth-like planet with a 10-day period."],
+  ],
+  busqueda: [
+    [String.raw`SDE_{synthetic} = SDE\left(1 - \frac{N_{tb}}{N_t}\right)`, "Border correction: N_tb is the number of transits near a border of the data and N_t the total. A signal with all its transits at borders scores 0."],
+    [String.raw`\mathrm{S/N} \ge 5,\qquad \mathrm{SDE} \ge 5`, "Default thresholds for the selected signal to carry over from one run to the next."],
+  ],
+  metricas: [
+    [String.raw`\mathrm{SDE} = \frac{SR_{\text{peak}} - \langle SR \rangle}{\sigma(SR)}`, "Standard TLS form (the paper describes it but does not write it out): an SDE of x means that the period stands out x standard deviations above the mean of all periods tested."],
+  ],
+  vetting: [
+    [String.raw`\mathrm{S/N}_{\text{cadence}} \ge 5`, "The box-shaped transit must be significant at every cadence; if not, or if it differs greatly from the nominal one, a warning is raised."],
+    [String.raw`\text{red flag if}\quad \mathrm{S/N}_{\text{secondary}} \ge 3 \quad\text{or}\quad \mathrm{S/N}_{\text{even}} \le 5 \ \text{or}\ \mathrm{S/N}_{\text{odd}} \le 5`, "A visible secondary eclipse, or even or odd transits that do not hold up on their own, point to an eclipsing binary."],
+    [String.raw`\mathrm{S/N}_{\text{centroids}} > 3 \ \Rightarrow\ \text{red flag},\qquad \mathrm{S/N}_{\text{core}-\text{halo}} > 3 \ \Rightarrow\ \text{rejection}`, "A significant centroid shift points to another star; if the core minus the halo still shows the transit, it is an optical ghost."],
+  ],
+  estabilidad: [
+    [String.raw`\langle Y(t \to \infty) \rangle \to 2`, "Mean MEGNO: it tends to 2 for quasi-periodic (stable) orbits and, for chaotic ones, grows without bound, or departs from 2 in finite integrations."],
+    [String.raw`\Delta t = 0.05\,P_{\min},\qquad t_{\text{int}} = 10^{5}\text{–}10^{6}\,P_{\max}`, "Time step of 5 % of the shortest period and recommended integration time in periods of the outermost planet."],
+  ],
+  validacion: [
+    [String.raw`\text{validated: } \mathrm{FPP} < 0.015 \ \text{and}\ \mathrm{NFPP} < 10^{3}`, "As printed in the paper (see the note above)."],
+    [String.raw`\text{likely planet: } \mathrm{FPP} < 0.5 \ \text{and}\ \mathrm{NFPP} < 10^{-3},\qquad \text{likely false positive: } \mathrm{NFPP} > 10^{-1}`, "The other two regions of the TRICERATOPS FPP–NFPP plane."],
+  ],
+  ajuste: [
+    [String.raw`T = T_0 + n\,P`, "Time of the transit n cycles after the epoch T₀."],
+    [String.raw`\Delta T = \sqrt{\Delta T_0^{2} + (n\,\Delta P)^{2}}`, "Its uncertainty: the n·ΔP term dominates and grows with every cycle, which is why P must be refined before observing."],
+  ],
+  encuesta: [
+    [String.raw`\mathrm{recall} = \frac{TP}{TP + FN} = \frac{102}{104} \approx 0.98`, "TP: planets or TOIs recovered; FN: those not recovered. It equals 1 if none is missed."],
+  ],
+  wasp16: [
+    [String.raw`\Delta \ln Z = \Delta \ln Z_{2\text{-planet}} - \Delta \ln Z_{1\text{-planet}} \sim 6.7`, "Bayes factor, in the paper's notation: difference in log-evidence between the model with the candidate and the model with only the known planet. Positive values favour two planets."],
+  ],
+};
+const ORDER = PHASES.flatMap(p => p.steps);
+let visited = new Set();
+let current = null;
+try { visited = new Set(JSON.parse(localStorage.getItem("sherlock-visited-en") || "[]")); } catch (e) { visited = new Set(); }
+const save = () => { try { localStorage.setItem("sherlock-visited-en", JSON.stringify([...visited])); } catch (e) {} };
+
+const flow = document.getElementById("flow");
+flow.innerHTML = PHASES.map((p, i) => `
+  <section class="phase" data-phase="${i}">
+    <div class="rail"><span class="dot">${i + 1}</span><span class="bar"></span></div>
+    <div class="phase-body">
+      <div class="phase-name">${p.name}</div>
+      <div class="phase-hint">${p.hint}</div>
+      <div class="nodes">${p.steps.map(id => `
+        <button class="node" type="button" data-id="${id}">
+          <span class="n">Step ${ORDER.indexOf(id) + 1}</span>
+          <span class="t">${STEPS[id].t}</span>
+          <span class="s">${STEPS[id].s}</span>
+        </button>`).join("")}</div>
+    </div>
+  </section>`).join("");
+
+function renderPanel(id) {
+  const st = STEPS[id], k = ORDER.indexOf(id), ph = PHASES.find(p => p.steps.includes(id));
+  const stats = st.stats ? `<div class="stats">${st.stats.map(([v, l]) => `<div class="stat"><span class="v">${v}</span><span class="l">${l}</span></div>`).join("")}</div>` : "";
+  const eqs = EQS[id] ? `<h3>Equations</h3><div class="eqs">${EQS[id].map(([tex, why]) => `<div class="eq"><div class="math">\\[${tex}\\]</div><div class="why">${why}</div></div>`).join("")}</div>` : "";
+  const figs = (st.figs || []).map(([src, cap]) => `<figure><img src="${src}" alt="${cap}" loading="lazy"><figcaption>${cap}</figcaption></figure>`).join("");
+  document.getElementById("panel").innerHTML = `
+    <span class="kicker">Step ${k + 1} of ${ORDER.length} · ${ph.name}</span>
+    <h2>${st.t}</h2>
+    <p class="lead">${st.lead}</p>
+    ${stats}
+    ${st.body}
+    ${st.extra ? st.extra() : ""}
+    ${eqs}
+    ${figs}
+    <div class="panel-nav">
+      <button type="button" id="prev" ${k === 0 ? "disabled" : ""}>← Previous</button>
+      <button type="button" id="next" ${k === ORDER.length - 1 ? "disabled" : ""}>Next →</button>
+    </div>`;
+  if (window.MathJax && MathJax.typesetPromise) { MathJax.typesetClear && MathJax.typesetClear(); MathJax.typesetPromise([document.getElementById("panel")]).catch(() => {}); }
+  document.getElementById("prev").onclick = () => select(ORDER[k - 1]);
+  document.getElementById("next").onclick = () => select(ORDER[k + 1]);
+  document.querySelectorAll("#panel figure img").forEach(img => img.onclick = () => {
+    const d = document.getElementById("zoom"); document.getElementById("zoom-img").src = img.src;
+    document.getElementById("zoom-img").alt = img.alt; d.showModal();
+  });
+}
+
+function refresh() {
+  document.querySelectorAll(".node").forEach(n => {
+    n.classList.toggle("visited", visited.has(n.dataset.id));
+    n.classList.toggle("current", n.dataset.id === current);
+    n.setAttribute("aria-current", n.dataset.id === current ? "step" : "false");
+  });
+  document.querySelectorAll(".phase").forEach((el, i) => {
+    const steps = PHASES[i].steps;
+    el.classList.toggle("visited", steps.every(s => visited.has(s)));
+    el.classList.toggle("active", steps.includes(current));
+  });
+  document.getElementById("progress").textContent = `${visited.size} of ${ORDER.length} steps seen`;
+}
+
+function select(id, fromHash) {
+  if (!STEPS[id]) return;
+  current = id; visited.add(id); save();
+  renderPanel(id); refresh();
+  if (!fromHash) { try { history.replaceState(null, "", "#" + id); } catch (e) {} }
+  if (window.matchMedia("(max-width: 900px)").matches) document.getElementById("panel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+flow.addEventListener("click", e => { const b = e.target.closest(".node"); if (b) select(b.dataset.id); });
+document.getElementById("btn-start").onclick = () => select(ORDER[0]);
+document.getElementById("btn-all").onclick = () => { ORDER.forEach(s => visited.add(s)); save(); refresh(); };
+document.getElementById("btn-reset").onclick = () => { visited.clear(); save(); select(ORDER[0]); };
+document.getElementById("zoom").addEventListener("click", e => e.currentTarget.close());
+document.addEventListener("keydown", e => {
+  if (e.target.closest("input, textarea") || document.getElementById("zoom").open) return;
+  const k = ORDER.indexOf(current);
+  if ((e.key === "ArrowRight" || e.key === "ArrowDown") && k < ORDER.length - 1) { e.preventDefault(); select(ORDER[k + 1]); }
+  if ((e.key === "ArrowLeft" || e.key === "ArrowUp") && k > 0) { e.preventDefault(); select(ORDER[k - 1]); }
+});
+window.addEventListener("hashchange", () => { const id = location.hash.slice(1); if (STEPS[id]) select(id, true); });
+const start = location.hash.slice(1);
+select(STEPS[start] ? start : ORDER[0], true);
+window.addEventListener("load", () => { if (window.MathJax && MathJax.startup) MathJax.startup.promise.then(() => MathJax.typesetPromise([document.getElementById("panel")])).catch(() => {}); });
+</script>
+
+</body>
+</html>
