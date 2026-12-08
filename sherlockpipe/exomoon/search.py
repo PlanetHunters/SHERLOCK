@@ -92,9 +92,9 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  follow_large_ttv=True, exclude_epochs=None, approximate_nulls=True, approximate_search=False,
                  approximate_exact=50, moving_moon=False, moving_phases=16, moving_rank_bin=0.0,
                  moving_exact_periods=300, moving_epoch_planet=True, moving_epoch_t0=False,
-                 moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1, -1), moving_timing=True,
+                 moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1,), moving_timing=True,
                  moving_timing_draws=4000, moving_timing_candidates=1, moving_joint_timing=False,
-                 moving_retro_min_speed=0.05, moving_planet_frame="measured",
+                 moving_retro_min_speed=0.05, moving_planet_frame="measured", null_templates=False,
                  ttv_quadratic=False):
         """Initialize the exomoon least-squares search.
 
@@ -343,7 +343,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         moving_max_phases : int, optional
             Largest phase count of the adaptive grid (default 128).
         moving_sense : tuple of int, optional
-            Orbital senses of the moving-moon grid, +1 prograde and -1 retrograde (default both).
+            Orbital senses of the moving-moon grid, +1 prograde and -1 retrograde (default (1,)). The projected model
+            cannot tell them apart: the offset -tau cos(alpha + s (phase + omega dt)) of sense -1 at phase alpha is that
+            of sense +1 at -alpha, which the symmetric phase grid holds, so a second sense repeats every hypothesis
+            (gains equal to 1e-13, 2026-12-08) at twice the cost. The periods run to the retrograde stability limit
+            either way; the sense of a moon found is not measured.
         moving_timing : bool, optional
             With moving_moon, check whether the moon found predicts the measured planet timing
             (`moving_timing_check`) and join that check with the photometric false-alarm probability
@@ -370,6 +374,10 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             the planet stage (none, linear or linear + sinusoid by BIC), so a smooth variation from another body is
             followed while the per-epoch departures, where a moon's wobble lives, are left to the wobble column tied
             to the moon phase. The nulls are not adapted to "model" yet: calibrate it with moonless curves.
+        null_templates : bool, optional
+            With moving_moon, also run the template search inside every null and scrambled search (default False):
+            the statistic calibrated is the moving SNR, so the template SNR of each null is only an extra record
+            (null_parts, scramble_parts, NaN when not run). Without moving_moon the template search always runs.
         moving_retro_min_speed : float, optional
             With both senses, the retrograde sense is searched only at periods where the moon's own sky velocity
             during the transit, v_m / v_p = 2 pi tau / P, reaches this value (default 0.05; 0 searches it at every
@@ -445,6 +453,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.moving_max_phases = int(moving_max_phases)
         self.moving_sense = tuple(int(sense) for sense in moving_sense)
         self.moving_retro_min_speed = float(moving_retro_min_speed or 0.0)
+        self.null_templates = bool(null_templates)
         if not self.moving_sense or any(sense not in (1, -1) for sense in self.moving_sense):
             raise ValueError(f"moving_sense must hold +1 and/or -1, got {moving_sense}")
         self.moving_timing_enabled = bool(moving_timing)

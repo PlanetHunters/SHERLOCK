@@ -18,9 +18,10 @@ and has its own depth correction (and mid-time correction with moving_epoch_t0),
 mid-time and duration correction; the moon offsets
 are measured from that planet. Without it, one depth, mid-time and duration correction for all epochs at the linear
 ephemeris (the first candidate, 2026-12-02: planet timing variations of 36 min were taken as a deep moon on top of the
-planet). Both orbital senses are searched (moving_senses): the projected positions at each epoch are the same for
-(P, alpha) prograde and (P, -alpha) retrograde, but the moon's own velocity during the transit adds to or subtracts
-from the planet's, which changes the length of its dip. The amplitudes stay within 0 <= (R_m/R_*)^2 <= (R_max/R_*)^2 and
+planet). The orbital senses searched are moving_senses (default prograde only): in this projected model the offset
+-tau cos(alpha + s (phase + omega dt)) of the retrograde sense at phase alpha is that of the prograde sense at -alpha
+at every time, the moon's motion during the transit included, so a second sense repeats every hypothesis (2026-12-08:
+gains equal to 1e-13 on PLATO curves). The amplitudes stay within 0 <= (R_m/R_*)^2 <= (R_max/R_*)^2 and
 0 <= q <= q_max (the largest searched radius at the largest moon density). The statistic is the square root of the
 chi-squared gain over the planet freedoms alone, divided by the red-noise factor, as the template SNR. Mutual
 planet-moon events are not modelled.
@@ -85,12 +86,21 @@ def _coupled_best(m00, m11, m01, v0, v1, a_max, q_max, q_per):
 
 def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_of, dt, w, r, shared, local, t0col, inv,
                  right, speed, impact, u1, u2, i_norm, a_max, q_max, q_per, sense, t_on, t_w, t_y, t_n, t_minv, t_xwy,
-                 t_scale):
+                 t_scale, use_schur, s_inv, b_mat, d_inv, inv_right):
     """For every period, the best phase: (gain, alpha index, a, q) arrays. Same model as `moving_scan_periods_numpy`.
 
     The planet design is shared columns (n, n_s) plus per-epoch columns (n, n_l): column n_s + n_l e + j of point i is
     local[i, j] if the point belongs to epoch e, else 0. sense is +1 (prograde) or -1 (retrograde).
-    With t_on, each phase also gets the joint planet-timing gain (see `moving_timing_gain`), times t_scale."""
+    With t_on, each phase also gets the joint planet-timing gain (see `moving_timing_gain`), times t_scale.
+
+    Speed (2026-12-08, same results up to rounding):
+    - the wobble sums come from phase-free moments of the planet-transit points (the wobble is linear in the cosine
+      and sine of the phase), and the moon-dip sums only from the points the moon covers; a point farther than
+      tau + 1 / speed from the planet centre cannot hold the moon for any phase and is skipped;
+    - with use_schur (one per-epoch column, n_l = 1) the projection on the planet design uses its block structure:
+      N = [[A, B], [B^T, D]] with D diagonal, so x^T N^-1 y = t_x^T S^-1 t_y + sum x_l d^-1 y_l with
+      t_x = x_s - B d^-1 x_l and S = A - B d^-1 B^T (s_inv, b_mat, d_inv; `moving_schur`), O(n_s n_e) instead of
+      O((n_s + n_e)^2) per phase; inv_right = N^-1 right."""
     n_p, n_a, n = len(periods), len(cos_alpha), len(dt)
     n_e = len(epochs)
     n_s, n_l = shared.shape[1], local.shape[1]
@@ -104,40 +114,97 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
     phase_e = np.zeros(n_e)
     two_pi = 2 * np.pi
     b2 = impact * impact
+    reach = 1.0 / speed if speed > 0 else np.inf
+    tx_m = np.zeros(n_s); tx_w = np.zeros(n_s); sx_m = np.zeros(n_s); sx_w = np.zeros(n_s)
+    wcd = np.zeros(n_c); wsd = np.zeros(n_c)
     for k in range(n_p):
         period, tau = periods[k], taus[k]
         omega = two_pi / period
         for e in range(n_e):
             phase_e[e] = ((epochs[e] - planet_t0) % period) / period * two_pi
         smm[:] = 0.0; sww[:] = 0.0; smw[:] = 0.0; smr[:] = 0.0; swr[:] = 0.0; smd[:, :] = 0.0; swd[:, :] = 0.0
+        # Wobble sums from phase-free moments: wob = -t0col tau (c0 cos(alpha) - s0 sin(alpha)) is linear in the
+        # phase's cosine and sine, so its sums over the planet-transit points (t0col != 0) are combinations of
+        # moments of c0 and s0, computed once per period instead of once per phase.
+        wcc = 0.0; wss = 0.0; wcs = 0.0; wcr = 0.0; wsr = 0.0
+        wcd[:] = 0.0; wsd[:] = 0.0
         for i in range(n):
+            ti = t0col[i]
+            if ti == 0.0:
+                continue
             theta = sense * (phase_e[epoch_of[i]] + omega * dt[i])
             c0, s0 = np.cos(theta), np.sin(theta)
-            wi, ri, ti, di = w[i], r[i], t0col[i], dt[i]
+            a2 = w[i] * ti * ti
+            wcc += a2 * c0 * c0; wss += a2 * s0 * s0; wcs += a2 * c0 * s0
+            b1 = w[i] * ti
+            bc, bs = b1 * c0, b1 * s0
+            wcr += bc * r[i]; wsr += bs * r[i]
+            base = n_s + n_l * epoch_of[i]
+            for col in range(n_s):
+                wcd[col] += bc * shared[i, col]
+                wsd[col] += bs * shared[i, col]
+            for col in range(n_l):
+                wcd[base + col] += bc * local[i, col]
+                wsd[base + col] += bs * local[i, col]
+        for j in range(n_a):
+            ca, sa = cos_alpha[j], sin_alpha[j]
+            sww[j] = tau * tau * (ca * ca * wcc + sa * sa * wss - 2 * ca * sa * wcs)
+            swr[j] = -tau * (ca * wcr - sa * wsr)
+            for col in range(n_c):
+                swd[j, col] = -tau * (ca * wcd[col] - sa * wsd[col])
+        # Moon-dip sums: only where the moon covers the star (|x| < 1); a point farther than tau + 1 / speed from the
+        # planet centre cannot hold the moon at any phase.
+        for i in range(n):
+            di = dt[i]
+            if abs(di) - tau >= reach:
+                continue
+            theta = sense * (phase_e[epoch_of[i]] + omega * di)
+            c0, s0 = np.cos(theta), np.sin(theta)
+            wi, ri, ti = w[i], r[i], t0col[i]
             base = n_s + n_l * epoch_of[i]
             for j in range(n_a):
                 c = c0 * cos_alpha[j] - s0 * sin_alpha[j]
                 x = speed * (di - tau * c)
                 r2 = x * x + b2
-                m = 0.0
-                if r2 < 1.0:
-                    mu = np.sqrt(1.0 - r2)
-                    m = -(1.0 - u1 * (1.0 - mu) - u2 * (1.0 - mu) ** 2) / i_norm
-                wob = -ti * tau * c
-                if m == 0.0 and wob == 0.0:
+                if r2 >= 1.0:
                     continue
-                wm, ww = wi * m, wi * wob
-                smm[j] += wm * m; sww[j] += ww * wob; smw[j] += wm * wob; smr[j] += wm * ri; swr[j] += ww * ri
+                mu = np.sqrt(1.0 - r2)
+                m = -(1.0 - u1 * (1.0 - mu) - u2 * (1.0 - mu) ** 2) / i_norm
+                wm = wi * m
+                smm[j] += wm * m; smr[j] += wm * ri; smw[j] -= wm * ti * tau * c
                 for col in range(n_s):
                     smd[j, col] += wm * shared[i, col]
-                    swd[j, col] += ww * shared[i, col]
                 for col in range(n_l):
                     smd[j, base + col] += wm * local[i, col]
-                    swd[j, base + col] += ww * local[i, col]
         best = -1.0
         for j in range(n_a):
             m00, m11, m01, v0, v1 = smm[j], sww[j], smw[j], smr[j], swr[j]
-            for p1 in range(n_c):
+            if use_schur:
+                for p1 in range(n_c):
+                    v0 -= smd[j, p1] * inv_right[p1]
+                    v1 -= swd[j, p1] * inv_right[p1]
+                for a1 in range(n_s):
+                    tm, tw = smd[j, a1], swd[j, a1]
+                    for e in range(n_e):
+                        tm -= b_mat[a1, e] * d_inv[e] * smd[j, n_s + e]
+                        tw -= b_mat[a1, e] * d_inv[e] * swd[j, n_s + e]
+                    tx_m[a1], tx_w[a1] = tm, tw
+                for a1 in range(n_s):
+                    sm, sw = 0.0, 0.0
+                    for a2 in range(n_s):
+                        sm += s_inv[a1, a2] * tx_m[a2]
+                        sw += s_inv[a1, a2] * tx_w[a2]
+                    sx_m[a1], sx_w[a1] = sm, sw
+                for a1 in range(n_s):
+                    m00 -= tx_m[a1] * sx_m[a1]
+                    m11 -= tx_w[a1] * sx_w[a1]
+                    m01 -= tx_m[a1] * sx_w[a1]
+                for e in range(n_e):
+                    xm, xw = smd[j, n_s + e], swd[j, n_s + e]
+                    m00 -= xm * d_inv[e] * xm
+                    m11 -= xw * d_inv[e] * xw
+                    m01 -= xm * d_inv[e] * xw
+            for p1 in range(n_c if not use_schur else 0):
                 im_p, iw_p = 0.0, 0.0
                 for p2 in range(n_c):
                     im_p += inv[p1, p2] * smd[j, p2]
@@ -171,7 +238,7 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
 
 if njit is not None:
     _coupled_best = njit(cache=True)(_coupled_best)
-    _scan_kernel = njit(cache=True)(_scan_kernel)
+    _scan_kernel = njit(cache=True, fastmath=True)(_scan_kernel)
 
 
 _MOVING_WORKER = None
@@ -459,7 +526,34 @@ class MovingMoonSearch:
             np.ascontiguousarray(prep["t0_column"]), prep["normal_inverse"],
             prep["right"], float(prep["speed"]), float(prep["impact"]), float(u1), float(u2),
             float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]),
-            float(sense), *self.moving_timing_arrays(prep))
+            float(sense), *self.moving_timing_arrays(prep), *self.moving_schur(prep))
+
+    def moving_schur(self, prep):
+        """(use_schur, S^-1, B, d^-1, N^-1 right) of the planet design N = [[A, B], [B^T, D]] (shared columns, one
+        per-epoch column, D diagonal) for the block projection of `_scan_kernel`, cached in prep; use_schur False
+        (dense projection with normal_inverse) for any other design or moving_schur False. A zero diagonal (an epoch
+        column with no weight) takes d^-1 = 0, as the pseudo-inverse does."""
+        cached = prep.get("_schur")
+        if cached is not None:
+            return cached
+        shared, local = prep["shared"], prep["local"]
+        n_s, n_e = shared.shape[1], len(prep["epochs"])
+        inv_right = np.ascontiguousarray(prep["normal_inverse"] @ prep["right"])
+        if local.shape[1] != 1 or not getattr(self, "moving_schur_projection", True):
+            result = (False, np.zeros((n_s, n_s)), np.zeros((n_s, max(n_e, 1))), np.zeros(max(n_e, 1)), inv_right)
+        else:
+            w, epoch_of, col = prep["weights"], np.asarray(prep["epoch_of"], np.int64), local[:, 0]
+            a = shared.T @ (shared * w[:, None])
+            b = np.zeros((n_s, n_e))
+            for c in range(n_s):
+                b[c] = np.bincount(epoch_of, weights=w * shared[:, c] * col, minlength=n_e)
+            d = np.bincount(epoch_of, weights=w * col * col, minlength=n_e)
+            scale = np.max(np.abs(d)) if len(d) else 0.0
+            d_inv = np.where(d > 1e-12 * scale, 1.0 / np.where(d > 1e-12 * scale, d, 1.0), 0.0)
+            s_inv = np.linalg.pinv(a - (b * d_inv) @ b.T)
+            result = (True, np.ascontiguousarray(s_inv), np.ascontiguousarray(b), np.ascontiguousarray(d_inv), inv_right)
+        prep["_schur"] = result
+        return result
 
     def moving_timing_arrays(self, prep):
         """Kernel arguments of the joint planet-timing term: (on, weights, offsets, epoch numbers, (X^T W X)^-1,

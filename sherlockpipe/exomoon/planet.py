@@ -467,7 +467,8 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
             self.planet_shape_check_inputs = (result_time, result_flux, self.planet_mid_times())
         else:
             self.warn_mask_mode_survival()
-        self.plot_ttvs()
+        if getattr(self, "stage_plots", True):
+            self.plot_ttvs()
         self.ttv_diagnostics()
         return result_time, result_flux, result_flux_err
 
@@ -798,6 +799,7 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
             pre = copy.copy(self)
             pre.epoch_offsets = None if offsets is None else {int(n): float(o) for n, o in zip(numbers, offsets)}
             pre.null_runs = 0
+            pre.stage_plots = False  # its figures went to a temporary folder: not drawn (2026-12-08, speed)
             try:
                 with tempfile.TemporaryDirectory() as plots_dir:
                     pre.object_dir = plots_dir
@@ -905,7 +907,8 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         logging.info("TTV periodogram: best P=%.4f d, power=%.4f", periods[best_idx], power[best_idx])
         if getattr(self, "keep_report_data", False):
             self.report_ttv_periodogram = (np.asarray(periods), np.asarray(power))
-        self.plot_ttv_periodogram(periods, power)
+        if getattr(self, "stage_plots", True):
+            self.plot_ttv_periodogram(periods, power)
 
     def is_skip_t0(self, time):
         """Check if a transit epoch should be skipped due to insufficient cadences.

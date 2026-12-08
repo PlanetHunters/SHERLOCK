@@ -205,6 +205,14 @@ class NullDistribution:
             (bool(getattr(self, "moving_moon", False)) and getattr(self, "moving_planet_frame", "measured") == "model")
         return timing and len(ttvs) == len(self.bary_t0s)
 
+    def null_runs_templates(self):
+        """Whether the null and scrambled searches run the template search: always without moving_moon (its SNR is the
+        statistic); with moving_moon only with null_templates True, since the statistic calibrated is then the moving
+        SNR and the template SNR of each null was only kept beside it (null_parts, scramble_parts; NaN when skipped).
+        Skipping it (default) does not change the false-alarm probability and saves a quarter to a third of a run
+        (2026-12-08, PLATO profile)."""
+        return not getattr(self, "moving_moon", False) or bool(getattr(self, "null_templates", False))
+
     def parallel_nulls(self):
         """True when the null and scrambled searches run several at once, one per process: with the approximate
         grid (each search then runs in one process), more than one CPU, and not already inside a worker process.
@@ -249,6 +257,7 @@ class NullDistribution:
         null.bary_t0s = list(epochs)
         null.null_runs = 0
         null.skip_fold_fit = True
+        null.stage_plots = False  # the planet-stage figures of a null would go to a temporary folder: not drawn
         null.red_noise_factor = self.red_noise_factor
         for name in ("planet_inc", "planet_impact_param", "planet_a_over_rstar", "planet_rp_over_rstar",
                      "planet_duration"):
@@ -270,10 +279,12 @@ class NullDistribution:
             moving = None
             if getattr(self, "moving_moon", False):
                 moving = null.moving_scan(null.moving_prepare(*before_subtraction))
-            null.build_search_templates()
-            period_grid, alpha_grid, _, residuals = null.null_grid_search()
-            best = null.select_best(period_grid, alpha_grid,
-                                    self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
+            best = None
+            if self.null_runs_templates():
+                null.build_search_templates()
+                period_grid, alpha_grid, _, residuals = null.null_grid_search()
+                best = null.select_best(period_grid, alpha_grid,
+                                        self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
         value = np.nan if best is None else best[3]
         if not getattr(self, "moving_moon", False):
             return value
@@ -649,10 +660,12 @@ class NullDistribution:
         """
         self.moon_phase_map = phase_map
         self._search_stack_cache = None
+        best = None
         try:
-            period_grid, alpha_grid, _, residuals = self.null_grid_search()
-            best = self.select_best(period_grid, alpha_grid,
-                                    self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
+            if self.null_runs_templates():
+                period_grid, alpha_grid, _, residuals = self.null_grid_search()
+                best = self.select_best(period_grid, alpha_grid,
+                                        self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
         finally:
             self.moon_phase_map = None
             self._search_stack_cache = None

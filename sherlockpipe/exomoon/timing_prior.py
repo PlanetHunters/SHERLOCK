@@ -14,10 +14,87 @@ import copy
 import logging
 import numpy as np
 from scipy.optimize import brentq
+try:
+    from numba import njit
+except ImportError:  # pragma: no cover
+    njit = None
 
 TimingModel = dict
 """A fitted timing model: name, period (days or None), coefficients, excess scatter (days),
 BIC, the epochs used and the model evaluated at every epoch (days from the linear ephemeris)."""
+
+
+def _excess_scatter_fast(residuals, precisions, dof):
+    """`TimingPrior.excess_scatter` by bisection to 1e-12 d (brentq's xtol there), for the compiled grid fit."""
+    dof = max(dof, 1)
+    total = 0.0
+    for i in range(len(residuals)):
+        total += residuals[i] ** 2 / precisions[i] ** 2
+    if total - dof <= 0:
+        return 0.0
+    upper = max(np.max(np.abs(residuals)), np.max(precisions), 1e-12)
+    while True:
+        total = 0.0
+        for i in range(len(residuals)):
+            total += residuals[i] ** 2 / (precisions[i] ** 2 + upper ** 2)
+        if total - dof <= 0:
+            break
+        upper *= 2
+    lower = 0.0
+    while upper - lower > 1e-12:
+        middle = 0.5 * (lower + upper)
+        total = 0.0
+        for i in range(len(residuals)):
+            total += residuals[i] ** 2 / (precisions[i] ** 2 + middle ** 2)
+        if total - dof > 0:
+            lower = middle
+        else:
+            upper = middle
+    return 0.5 * (lower + upper)
+
+
+def _fit_sinusoid_grid(times, numbers, oc, precisions, periods):
+    """-2 ln L, excess scatter and coefficients of the linear + sinusoid timing model at every period: the loop of
+    `TimingPrior.fit_timing_design` (weighted least squares with the excess scatter iterated, up to 50 times) compiled
+    over the whole grid (2026-12-08, speed; the same model, the root found to 1e-12 d as brentq)."""
+    n = len(oc)
+    k = 4
+    m2lnl = np.zeros(len(periods))
+    sigmas = np.zeros(len(periods))
+    coefficients = np.zeros((len(periods), k))
+    design = np.empty((n, k))
+    min_precision = np.min(precisions)
+    for q in range(len(periods)):
+        for i in range(n):
+            phase = 2 * np.pi * times[i] / periods[q]
+            design[i, 0] = 1.0
+            design[i, 1] = numbers[i]
+            design[i, 2] = np.sin(phase)
+            design[i, 3] = np.cos(phase)
+        sigma = 0.0
+        coef = np.zeros(k)
+        for _ in range(50):
+            weights = 1.0 / (precisions ** 2 + sigma ** 2)
+            normal = design.T @ (design * weights.reshape(-1, 1))
+            rhs = design.T @ (weights * oc)
+            coef = np.linalg.lstsq(normal, rhs)[0]
+            residuals = oc - design @ coef
+            new_sigma = _excess_scatter_fast(residuals, precisions, n - k)
+            if abs(new_sigma - sigma) <= 1e-4 * max(new_sigma, min_precision):
+                sigma = new_sigma
+                break
+            sigma = new_sigma
+        variance = precisions ** 2 + sigma ** 2
+        residuals = oc - design @ coef
+        m2lnl[q] = np.sum(residuals ** 2 / variance + np.log(2 * np.pi * variance))
+        sigmas[q] = sigma
+        coefficients[q] = coef
+    return m2lnl, sigmas, coefficients
+
+
+if njit is not None:
+    _excess_scatter_fast = njit(cache=True)(_excess_scatter_fast)
+    _fit_sinusoid_grid = njit(cache=True)(_fit_sinusoid_grid)
 
 
 class TimingPrior:
@@ -142,7 +219,26 @@ class TimingPrior:
                     frequencies = np.linspace(1 / baseline, 0.5 / spacing, cls.TTV_PERIOD_GRID_SIZE)
                     candidates += [("sinusoid", 1 / f) for f in frequencies]
             best = None
+            grid = [period for name, period in candidates if name == "sinusoid"]
+            if grid and njit is not None and getattr(cls, "TTV_COMPILED_GRID", True):
+                # the sinusoid grid in one compiled call (same model and order; see _fit_sinusoid_grid)
+                m2, sig, coef = _fit_sinusoid_grid(np.ascontiguousarray(t), np.ascontiguousarray(n, dtype=float),
+                                                   np.ascontiguousarray(y), np.ascontiguousarray(s),
+                                                   np.asarray(grid, float))
+                grid_fits = {i: (coef[i], sig[i], m2[i]) for i in range(len(grid))}
+            else:
+                grid_fits = None
+            grid_index = 0
             for name, period in candidates:
+                if name == "sinusoid" and grid_fits is not None:
+                    coefficients, sigma, m2lnl = grid_fits[grid_index]
+                    grid_index += 1
+                    parameters = 4 + 1 + 1
+                    bic = m2lnl + parameters * np.log(len(y))
+                    if best is None or bic < best["bic"]:
+                        best = {"name": name, "period": period, "coefficients": np.array(coefficients),
+                                "excess": float(sigma), "bic": bic}
+                    continue
                 design = cls.timing_design(t, n, name, period)
                 coefficients, sigma, m2lnl = cls.fit_timing_design(design, y, s)
                 parameters = (0 if design is None else design.shape[1]) + 1 + (1 if period else 0)
