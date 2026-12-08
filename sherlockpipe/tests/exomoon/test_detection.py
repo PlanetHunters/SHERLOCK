@@ -409,3 +409,29 @@ def guard_args(output_dir, t0s, time, flux, flux_err, duration):
             guard.PLANET_MASS, guard.PLANET_PERIOD, 0.0, duration, guard.PLANET_SEMIMAJOR_AXIS, guard.PLANET_INC, 0.5,
             0.0, 0.0, 90.0, guard.PLANET_SEMIMAJOR_AXIS * AU_TO_RSUN * np.cos(np.deg2rad(guard.PLANET_INC)), 1.0, 4.0,
             t0s, time, flux, flux_err, 5.5)
+
+
+@pytest.mark.parametrize("frame,follows", [("model", True), ("measured", False)])
+def test_null_planets_carry_the_measured_timing_on_the_timing_model(tmp_path, frame, follows):
+    """With the moving search on the timing model the null planets sit at the measured mid-times (another planet's
+    timing variations reach the nulls); with the planet at each measured mid-time they stay on the linear ephemeris."""
+    t0s, time, flux, flux_err, duration = continuous_curve(3)
+    emls = guard.build(np.ones_like(time), time, flux_err, tmp_path, t0s, duration)
+    emls.moving_moon, emls.moving_planet_frame = True, frame
+    ttvs = [0.01 * (i % 3 - 1) for i in range(len(emls.bary_t0s))]  # -14.4, 0, +14.4 min
+    emls.ttvs = list(ttvs)
+    trim = emls.trim_half_window(np.max(emls.planet_mass_grid))
+    valid = emls.null_valid_offsets(emls, trim, emls.null_offsets(trim, trim + 0.85))
+
+    assert emls.null_follows_timing() is follows
+    null_time, null_flux, _, epochs, _ = emls.null_curve(emls, np.random.default_rng(0), trim, valid)
+    planet = emls.null_planet_params()
+    model = np.ones_like(null_time)
+    for t0, ttv in zip(epochs, ttvs):
+        planet.t0 = t0 + (ttv if follows else 0.0)
+        window = np.abs(null_time - t0) < trim
+        model[window] = ExoMoonLeastSquares.transit_model(planet, null_time[window]).light_curve(planet)
+    assert list(epochs) == list(t0s)
+    assert np.all(np.abs(null_flux / model - 1) < 1e-9)
+    emls.ttvs = ttvs[:-1]  # no timing for one epoch: nothing to follow
+    assert emls.null_follows_timing() is False

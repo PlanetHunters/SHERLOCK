@@ -165,11 +165,11 @@ class NullDistribution:
         time, flux, flux_err = before_trim.time[order], before_trim.flux[order], before_trim.flux_err[order]
         params = self.null_planet_params()
         pieces, epochs = [], []
-        # With the joint planet-timing term the injected planet keeps the measured timing of each epoch, so the nulls
-        # carry the real planet timing variations (from another planet as well as from a moon) and the joint statistic
-        # is calibrated against them.
+        # When the statistic depends on the planet timing (`null_follows_timing`) the injected planet keeps the
+        # measured timing of each epoch, so the nulls carry the real planet timing variations (from another planet as
+        # well as from a moon) and the statistic is calibrated against them.
         ttvs = list(getattr(self, "ttvs", []) or [])
-        follow = bool(getattr(self, "moving_joint_timing", False)) and len(ttvs) == len(self.bary_t0s)
+        follow = self.null_follows_timing()
         for index, (t0, valid) in enumerate(zip(self.bary_t0s, valid_offsets)):
             if len(valid) == 0:
                 continue
@@ -191,6 +191,19 @@ class NullDistribution:
             else None
         return (null_time[order], np.concatenate([piece[1] for piece in pieces])[order],
                 np.concatenate([piece[2] for piece in pieces])[order], epochs, exposures)
+
+    def null_follows_timing(self):
+        """True when the null planets must carry the measured planet timing: with the joint planet-timing term, and
+        with the moving search on the timing model (moving_planet_frame='model'), whose planet sits on a timing model
+        fitted to the measured mid-times. A planet moved by another body leaves there the part of its timing that the
+        model does not follow, which the moon columns can take; clockwork null planets have none, so the false-alarm
+        probability would be too low. The null curve then also gets the timing pre-pass of the real search
+        (`measure_epoch_offsets`), so its windows follow its planet as in the real search. Needs one measured
+        timing per epoch."""
+        ttvs = list(getattr(self, "ttvs", []) or [])
+        timing = bool(getattr(self, "moving_joint_timing", False)) or \
+            (bool(getattr(self, "moving_moon", False)) and getattr(self, "moving_planet_frame", "measured") == "model")
+        return timing and len(ttvs) == len(self.bary_t0s)
 
     def parallel_nulls(self):
         """True when the null and scrambled searches run several at once, one per process: with the approximate
@@ -244,6 +257,9 @@ class NullDistribution:
         null.planet_radius = params.rp * self.star_radius / R_earth_to_R_sun
         with tempfile.TemporaryDirectory() as plots_dir:
             null.object_dir = plots_dir
+            if self.null_follows_timing():
+                # The timing pre-pass of the real search, before the detrending (see `search_run`).
+                null.measure_epoch_offsets(null.time, null.flux, null.flux_err)
             if null.detrend_window is not None:
                 null.time, null.flux, null.flux_err = null.detrend(null.time, null.flux, null.flux_err)
             null.time, null.flux, null.flux_err = null.remove_non_transit_flux(
