@@ -60,3 +60,22 @@ def test_decisions_follow_the_false_alarm_probability_alone():
     assert report.decision_level(4.0, 0.03) == "weak candidate"
     assert report.decision_level(9.0, 0.2) == "none"
     assert report.decision_level(6.0, None) == "pre-candidate" and report.decision_level(4.0, None) == "none"
+
+
+def test_a_deep_moon_does_not_change_the_weight_scale(tmp_path):
+    """The error-bar scale of the moving search comes from the data outside the moon windows, so a deep dip inside
+    them (a large moon) keeps the weights the moonless curve gets. Measured inside the windows, such a dip inflated the
+    scale and cut its own SNR by up to 2.7 times while the nulls kept theirs (2026-12-09, Kepler injections)."""
+    from sherlockpipe.tests.exomoon.test_planet_fit import curve, emls_for, planet_params, t14
+    truth = planet_params()
+    plain = curve(truth, epochs=12, noise=1e-4)
+    dip = lambda time, t0: 1 - 2e-3 * (np.abs(time - t0 - 0.12) < 0.08)   # 20 sigma, a third of the window points
+    deep = curve(truth, epochs=12, noise=1e-4, extra=dip)
+    weights = []
+    for name, data in (("plain", plain), ("deep", deep)):
+        (tmp_path / name).mkdir()
+        emls = emls_for(tmp_path / name, data, t14(truth), skip_fold_fit=True, exposure_time=None)
+        emls.subtract_planet_transit(*plain[1:])          # the same planet stage for both curves
+        weights.append(emls.moving_prepare(*data[1:])["weights"])
+    assert np.allclose(weights[0], weights[1], rtol=1e-12)
+    assert np.median(weights[0]) == pytest.approx(1e8, rel=0.1)       # 1 / noise^2: the error bars are right here

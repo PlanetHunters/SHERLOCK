@@ -138,15 +138,21 @@ def test_long_exposures_average_the_moon_dip():
     assert moon.sum() == pytest.approx(moon0.sum(), rel=0.05)   # smoothing keeps the dip's area
 
 
-def test_the_moon_moves_with_the_planet_speed_of_its_offset(tmp_path):
-    """The moon offset tau = a_m / v_p comes from `planet_speed`; the moon must cross the star at that same speed and
-    at the planet's impact parameter with e and w (2026-12-09: the circular 2 pi a / P and a cos i before, wrong by
-    27-36 per cent in speed at e = 0.3)."""
+def test_the_moon_crosses_at_the_speed_of_the_model_planet(tmp_path):
+    """The moon crosses the star along the chord and at the speed of the planet model the search subtracts (impact with
+    e and w, speed 2 sqrt((1+k)^2 - b^2) / T14 of that model), whatever the catalog duration says (2026-12-09: the
+    catalog speed with the fitted impact made the model moon 1.5 times too fast on Kepler-1808 b)."""
     from sherlockpipe.tests.exomoon import test_search_integrity as guard
     t0s, time, flux, flux_err, duration, _ = guard.planet_curve(3)
     emls = guard.build(flux, time, flux_err, tmp_path, t0s, duration, exposure_time='auto')
     emls.planet_ecc, emls.planet_arg_periastron = 0.3, 90.0
     params = emls.null_planet_params()
+    params.t0 = 0.0
     speed, impact = emls.moving_planet_geometry(params)
-    assert speed == pytest.approx(emls.planet_speed() / emls.star_radius)
     assert impact == pytest.approx(params.a * np.cos(np.deg2rad(params.inc)) * (1 - 0.3 ** 2) / (1 + 0.3))
+    dt = np.linspace(-1.0, 1.0, 400001)
+    model = emls.transit_model(params, dt, None).light_curve(params)
+    inside = dt[model < 1.0]
+    t14 = inside.max() - inside.min()
+    chord = np.sqrt((1 + params.rp) ** 2 - impact ** 2)
+    assert 2 * chord / speed == pytest.approx(t14, rel=0.01)
