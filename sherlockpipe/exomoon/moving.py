@@ -450,8 +450,10 @@ class MovingMoonSearch:
         legacy = self.moving_legacy_set()
         params = self.null_planet_params()
         speed, impact = self.moving_planet_geometry(params)
-        # The moon offsets tau = a_m / v come from `planet_speed`; scaled to the model speed so that speed * tau = a_m.
-        tau_scale = float(self.planet_speed()) / float(self.star_radius) / speed if speed > 0 else 1.0
+        # The moon offsets in time tau = a_m / v keep `planet_speed` (the input transit duration and impact), the speed
+        # that turns a moon separation into the observed time offset. Rescaled to the fitted model speed (2026-12-09
+        # round 2), the impact-duration degeneracy of the fold fit moved them and 5 of 20 PLATO moons got a wrong period.
+        tau_scale = 1.0
         if "speed" in legacy:
             speed = 2 * np.pi * params.a / self.planet_period
             impact = abs(params.a * np.cos(np.deg2rad(params.inc)))
