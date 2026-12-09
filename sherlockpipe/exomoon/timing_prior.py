@@ -104,9 +104,6 @@ class TimingPrior:
     """Fewest usable epochs to measure the timing model; with fewer, the moon TTV alone is used."""
     TTV_SINUSOID_MIN_EPOCHS = 8
     """Fewest usable epochs to try the linear plus sinusoid model."""
-    TTV_QUADRATIC_MIN_EPOCHS = 5
-    """Fewest usable epochs to try the quadratic model (with ttv_quadratic): three coefficients and the excess
-    scatter."""
     TTV_OUTLIER_SIGMA = 5.0
     """Epochs further than this from the model, in units of their precision and the robust (MAD)
     excess scatter, are refitted out."""
@@ -167,20 +164,17 @@ class TimingPrior:
 
     @staticmethod
     def timing_design(times, numbers, name, period=None):
-        """Design matrix of a timing model at the given epochs: none, linear, quadratic or sinusoid."""
+        """Design matrix of a timing model at the given epochs: none, linear or sinusoid."""
         if name == "none":
             return None
         columns = [np.ones(len(numbers)), np.asarray(numbers, float)]
-        if name == "quadratic":
-            columns.append(np.asarray(numbers, float) ** 2)
         if name == "sinusoid":
             phase = 2 * np.pi * np.asarray(times, float) / period
             columns += [np.sin(phase), np.cos(phase)]
         return np.column_stack(columns)
 
     @classmethod
-    def fit_timing_model(cls, times, numbers, oc, precisions, all_times, all_numbers, spacing_from_all=False,
-                         quadratic=False):
+    def fit_timing_model(cls, times, numbers, oc, precisions, all_times, all_numbers, spacing_from_all=False):
         """Fit the timing models and keep the one with the lowest BIC.
 
         The models are no variation, a linear ephemeris correction, and that correction plus a
@@ -189,10 +183,6 @@ class TimingPrior:
         of the measured ones: when every other epoch is missing, the median spacing of the measured
         epochs is 1.5 periods and the grid stops at 3 periods, so a 180-d TTV of an 82-d planet
         (Kepler-538 b) could not be fitted and the model was none.
-        With quadratic (experimental, 2026-12-07), a linear correction plus a curvature is tried too, from
-        TTV_QUADRATIC_MIN_EPOCHS epochs: a companion's sinusoid seen over less than about half its period is an arc
-        that a line cannot follow (5 epochs over 0.45 of a 400-d sinusoid leave 5-20 min after a line, 1.5-6 min
-        after a parabola), and the moving search on the timing model takes what is left for a moon.
         The excess scatter counts as one more parameter, and the period as another. Epochs further
         than TTV_OUTLIER_SIGMA from the chosen model are dropped and the models refitted once.
 
@@ -209,8 +199,6 @@ class TimingPrior:
             candidates = [("none", None)]
             if len(y) >= 4:
                 candidates.append(("linear", None))
-            if quadratic and len(y) >= cls.TTV_QUADRATIC_MIN_EPOCHS:
-                candidates.append(("quadratic", None))
             if len(y) >= cls.TTV_SINUSOID_MIN_EPOCHS:
                 baseline = t.max() - t.min()
                 spaced = np.asarray(all_times, float) if spacing_from_all and len(all_times) > 1 else t
@@ -319,8 +307,7 @@ class TimingPrior:
             follow = getattr(self, "follow_large_ttv", False)
             model = self.fit_timing_model(np.asarray(self.bary_t0s)[usable], numbers[usable],
                                           [offsets[i] for i in usable], [precisions[i] for i in usable],
-                                          np.asarray(self.bary_t0s), numbers, spacing_from_all=follow,
-                                          quadratic=bool(getattr(self, "ttv_quadratic", False)))
+                                          np.asarray(self.bary_t0s), numbers, spacing_from_all=follow)
             # duration_window is twice the input T14. With follow_large_ttv the centres may move by T14, which
             # keeps the whole transit and T14 / 2 of baseline inside the +-2 T14 epoch window.
             limit = duration_window / 2 if follow else duration_window / 8

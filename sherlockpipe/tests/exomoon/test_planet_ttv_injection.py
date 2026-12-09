@@ -89,9 +89,10 @@ def test_without_planet_ttv_the_curve_keeps_its_times(tmp_path):
     assert emls.injected_time is None and emls.injected_planet_ttvs is None
 
 
-def test_a_barycentre_ttv_moves_planet_and_moon_together(tmp_path):
-    """A companion's TTV moves the whole planet-moon system: the real transit and the injected moon dip
-    are both shifted by the barycentre offset of their epoch."""
+def test_a_barycentre_ttv_moves_the_system_and_the_moon_keeps_its_clock(tmp_path):
+    """A companion's TTV moves the whole planet-moon system by the barycentre offset of its epoch, while the moon keeps
+    orbiting in real time (2026-12-09; before, its orbit was delayed with the barycentre): its dip moves by the
+    offset plus the change of its own offset over that time, at most omega * shift * a_m / v_p."""
     emls = system(tmp_path, JUPITER, 11.2, 30.0)
     params = batman.TransitParams()
     params.per, params.rp, params.a = 30.0, 11.2 * R_earth_to_R_sun, emls.planet_semimajor_axis * AU_TO_RSUN
@@ -112,10 +113,18 @@ def test_a_barycentre_ttv_moves_planet_and_moon_together(tmp_path):
                      2.0, 3.7, 1e-6, barycentre_ttv=bary, **kwargs)
     moved_time, moved_moon = emls.injected_time, np.asarray(emls.injected_flux_moon_pandora)
 
+    # The same system with only the barycentre transit of each epoch moved (Pandora's moon phase runs in absolute
+    # time, 2 pi (t - tau_moon P_m) / P_m, whatever t0_bary): the injected moon must be that one.
+    import copy
+    import pandoramoon as pandora
+    base = emls.injected_pandora_params
     for t0, shift in zip(emls.bary_t0s, emls.injected_barycentre_ttvs):
         assert shift == pytest.approx(40 * MINUTE * np.sin(2 * np.pi * t0 / 100.0 + 0.3))
-        near = np.abs(time - t0) < 1
         near_moved = np.abs(moved_time - t0) < 1
-        centre = lambda t, f: np.sum(t * (1 - f)) / np.sum(1 - f)
-        assert centre(moved_time[near_moved], moved_moon[near_moved]) - centre(time[near], still[near]) == \
-            pytest.approx(shift, abs=0.2 * MINUTE)
+        moved_params = copy.copy(base)
+        moved_params.t0_bary = base.t0_bary + shift
+        expected = pandora.moon_model(moved_params).light_curve(moved_time[near_moved])[2]
+        assert moved_moon[near_moved] == pytest.approx(expected, abs=1e-9)
+    # and that differs from moving the moon with the barycentre (its orbit delayed), the convention before
+    delayed = pandora.moon_model(base).light_curve(time)[2]
+    assert not np.allclose(moved_moon[np.argsort(moved_time)], delayed, atol=1e-7)

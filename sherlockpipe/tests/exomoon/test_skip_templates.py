@@ -88,6 +88,7 @@ def test_the_report_decides_on_the_detection_statistic(reported_moving):
     assert report.derive(emls)["decision"] == report.decision_level(emls.detection_statistic, emls.fap_combined)
 
 
-def test_no_spectrum_without_figures(full_and_skipped):
-    _, skipped = full_and_skipped  # run() without plot or report: the extra scan is not run
-    assert skipped.moving_snr_spectrum is None
+def test_the_spectrum_comes_from_the_search_itself(full_and_skipped):
+    _, skipped = full_and_skipped  # run() without plot or report: every period is scored once, by the search
+    periods, snr = skipped.moving_snr_spectrum
+    assert np.nanmax(snr) == pytest.approx(skipped.moving_result["snr"], rel=1e-12)

@@ -99,13 +99,9 @@ def _scramble_worker_serial(search, item):
 
 
 def scrambled_moving_prep(prep, order):
-    """A copy of a moving-moon prepared curve whose epoch e takes the moon phase of epoch order[e] (also in its
-    binned ranking curve); the data, weights and planet columns stay."""
-    epochs = np.asarray(prep["epochs"], dtype=float)[np.asarray(order)]
-    scrambled = dict(prep, epochs=epochs)
-    if prep.get("binned") is not None:
-        scrambled["binned"] = dict(prep["binned"], epochs=epochs)
-    return scrambled
+    """A copy of a moving-moon prepared curve whose epoch e takes the moon phase of epoch order[e]; the data, weights
+    and planet columns stay."""
+    return dict(prep, epochs=np.asarray(prep["epochs"], dtype=float)[np.asarray(order)])
 
 
 class NullDistribution:
@@ -165,11 +161,6 @@ class NullDistribution:
         time, flux, flux_err = before_trim.time[order], before_trim.flux[order], before_trim.flux_err[order]
         params = self.null_planet_params()
         pieces, epochs = [], []
-        # When the statistic depends on the planet timing (`null_follows_timing`) the injected planet keeps the
-        # measured timing of each epoch, so the nulls carry the real planet timing variations (from another planet as
-        # well as from a moon) and the statistic is calibrated against them.
-        ttvs = list(getattr(self, "ttvs", []) or [])
-        follow = self.null_follows_timing()
         for index, (t0, valid) in enumerate(zip(self.bary_t0s, valid_offsets)):
             if len(valid) == 0:
                 continue
@@ -177,7 +168,7 @@ class NullDistribution:
             window = np.abs(time - (t0 + offset)) < trim_half_window
             piece_time = time[window] - offset
             piece_exposure = self.exposure_at(time[window])
-            params.t0 = t0 + (float(ttvs[index]) if follow else 0.0)
+            params.t0 = t0
             planet = self.transit_model(params, piece_time, piece_exposure).light_curve(params)
             pieces.append((piece_time, flux[window] * planet, flux_err[window],
                            np.broadcast_to(np.asarray(piece_exposure if piece_exposure is not None else 0.0,
@@ -191,19 +182,6 @@ class NullDistribution:
             else None
         return (null_time[order], np.concatenate([piece[1] for piece in pieces])[order],
                 np.concatenate([piece[2] for piece in pieces])[order], epochs, exposures)
-
-    def null_follows_timing(self):
-        """True when the null planets must carry the measured planet timing: with the joint planet-timing term, and
-        with the moving search on the timing model (moving_planet_frame='model'), whose planet sits on a timing model
-        fitted to the measured mid-times. A planet moved by another body leaves there the part of its timing that the
-        model does not follow, which the moon columns can take; clockwork null planets have none, so the false-alarm
-        probability would be too low. The null curve then also gets the timing pre-pass of the real search
-        (`measure_epoch_offsets`), so its windows follow its planet as in the real search. Needs one measured
-        timing per epoch."""
-        ttvs = list(getattr(self, "ttvs", []) or [])
-        timing = bool(getattr(self, "moving_joint_timing", False)) or \
-            (bool(getattr(self, "moving_moon", False)) and getattr(self, "moving_planet_frame", "measured") == "model")
-        return timing and len(ttvs) == len(self.bary_t0s)
 
     def null_runs_templates(self):
         """Whether the null and scrambled searches run the template search: always without moving_moon (its SNR is the
@@ -271,9 +249,6 @@ class NullDistribution:
         null.planet_radius = params.rp * self.star_radius / R_earth_to_R_sun
         with tempfile.TemporaryDirectory() as plots_dir:
             null.object_dir = plots_dir
-            if self.null_follows_timing():
-                # The timing pre-pass of the real search, before the detrending (see `search_run`).
-                null.measure_epoch_offsets(null.time, null.flux, null.flux_err)
             if null.detrend_window is not None:
                 null.time, null.flux, null.flux_err = null.detrend(null.time, null.flux, null.flux_err)
             null.time, null.flux, null.flux_err = null.remove_non_transit_flux(
@@ -430,15 +405,17 @@ class NullDistribution:
     def null_can_stop(self, snrs, observed_snr, runs=None):
         """Return whether the null searches can stop: the false-alarm probability cannot end below null_stop_fap.
 
-        True after at least MIN_NULL_RUNS nulls when k of them reach the observed SNR and
-        (k + 1) / (null_runs + 1) > null_stop_fap, the lowest empirical probability the full null_runs
-        could give (see `run_nulls`).
+        True after at least MIN_NULL_RUNS nulls when k of them reach the observed SNR and the lowest probability the
+        full null_runs could give, (k + 1) / (null_runs + 1), stays above null_stop_fap even after its combination
+        with the planet-timing check (`combined_false_alarm`; 2026-12-09: before, a target with a strong timing check
+        could stop with a photometric value near 0.1 that the combination would have brought below the threshold).
         """
         stop_fap = getattr(self, "null_stop_fap", None)
         if stop_fap is None or observed_snr is None or not np.isfinite(observed_snr) or len(snrs) < MIN_NULL_RUNS:
             return False
         reached = int(np.sum(np.asarray(snrs) >= observed_snr))
-        return (reached + 1) / ((self.null_runs if runs is None else runs) + 1) > stop_fap
+        lowest = (reached + 1) / ((self.null_runs if runs is None else runs) + 1)
+        return lowest > stop_fap and self.combined_false_alarm(lowest) > stop_fap
 
     def null_is_clear(self, snrs, observed_snr):
         """Return whether the null searches can stop because the signal is clear: the mirror of `null_can_stop`.
@@ -543,25 +520,14 @@ class NullDistribution:
 
         With a timing check p (`moving_timing_check`), the better of the photometric fap and Fisher's combination
         of fap and p, times 2 for taking the better of two (Bonferroni): a moon the photometry finds alone is kept
-        (a light moon barely moves its planet), and the wobble of a heavy one adds its evidence. When the timing
-        selected one of several photometric candidates, Fisher's combination uses that candidate's photometric
-        value and its weighted timing probability. Without a check (no moving search, fewer epochs) it is fap.
+        (a light moon barely moves its planet), and the wobble of a heavy one adds its evidence. Without a check (no
+        moving search, fewer epochs) it is fap. With a check, a target needs fap < fap_threshold / 2 when the timing
+        adds nothing.
         """
         check = getattr(self, "moving_timing", None)
         if fap is None or not check or check.get("p") is None:
             return fap
-        selected = check.get("selected")
-        if selected:
-            # The hypothesis the timing selects among the photometric candidates: its own photometric value (its
-            # SNR against the same nulls, never below the best's) and its weighted timing probability.
-            fap_selected = fap
-            if selected["index"] > 0 and np.isfinite(selected.get("snr", np.nan)):
-                upper, _ = self.false_alarm_upper(float(selected["snr"]))
-                fap_selected = max(float(fap), 1.0 if upper is None else float(upper))
-            p_time = float(selected["p_weighted"])
-        else:
-            fap_selected, p_time = float(fap), float(check["p"])
-        fisher = float(stats.combine_pvalues([max(fap_selected, 1e-300), p_time], method="fisher").pvalue)
+        fisher = float(stats.combine_pvalues([max(float(fap), 1e-300), float(check["p"])], method="fisher").pvalue)
         return float(min(1.0, 2 * min(float(fap), fisher)))
 
     def run_scrambled_nulls(self, observed_snr):

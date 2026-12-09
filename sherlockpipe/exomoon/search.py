@@ -99,12 +99,10 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                  physical_planet_bounds=True, fold_start_from_input_duration=True, moon_motion=True,
                  free_fit_inflation=True, adaptive_grid=True, grid_tolerance=0.25,
                  follow_large_ttv=True, exclude_epochs=None, approximate_nulls=True, approximate_search=False,
-                 approximate_exact=50, moving_moon=False, moving_phases=16, moving_rank_bin=0.0,
-                 moving_exact_periods=300, moving_epoch_planet=True, moving_epoch_t0=False,
+                 approximate_exact=50, moving_moon=False, moving_phases=16,
                  moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1,), moving_timing=True,
-                 moving_timing_draws=4000, moving_timing_candidates=1, moving_joint_timing=False,
-                 moving_retro_min_speed=0.05, moving_planet_frame="measured", null_templates=False, moving_device="cpu", figures=True,
-                 ttv_quadratic=False, templates=None):
+                 moving_timing_draws=4000, moving_retro_min_speed=0.05, null_templates=False, moving_device="cpu",
+                 figures=True, templates=None):
         """Initialize the exomoon least-squares search.
 
         Parameters
@@ -333,19 +331,6 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             moving-moon SNR, in the observed search and in every null search. Default False (experimental).
         moving_phases : int, optional
             Phases per period of the moving-moon grid, which also sets its period step. Default 16.
-        moving_rank_bin : float, optional
-            Bin width in days of the curve that ranks the moving-moon periods (default 0: every period scored exactly;
-            e.g. 10 / 1440 once validated). Used only when binning removes a third of the points.
-        moving_exact_periods : int, optional
-            Periods (all phases) scored exactly after the binned ranking. Default 300.
-        moving_epoch_planet : bool, optional
-            Moving-moon search with the planet of each epoch at its fitted mid-time and its own depth and mid-time
-            correction (default True); False: one planet for all epochs at the linear ephemeris (first candidate,
-            which took planet timing variations as a moon).
-        moving_epoch_t0 : bool, optional
-            With moving_epoch_planet, also a free mid-time correction per epoch (default False: one mid-time
-            correction shared by all epochs; a free one per epoch absorbs a moon dip near the planet limb and halved
-            the moon SNR of heavy or wide moons in the Kepler injections).
         moving_adaptive_phases : bool, optional
             Raise the phases of each moving-grid period (powers of 2) until one phase step moves the moon by at most
             a quarter of the transit duration, 2 pi tau / N <= T14 / 4 (default True); False: moving_phases for all.
@@ -364,25 +349,6 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             The photometry alone chooses the moon, so a timing variation from another planet cannot make one.
         moving_timing_draws : int, optional
             Random hypotheses that calibrate the planet-timing check (default 4000).
-        moving_timing_candidates : int, optional
-            Photometric hypotheses (distinct period peaks, strongest first) the timing check may choose among
-            (default 1: the best only). With more, the best keeps half of the weight of the timing probability and
-            the others share the rest (`moving_timing_check`).
-        moving_joint_timing : bool, optional
-            Experimental (default False): the moving search scores each hypothesis by its photometric gain plus the
-            gain of its barycentre wobble on the measured planet mid-times (`moving_timing_gain`, amplitude bounded by
-            the mass its dip allows), and the nulls inject the planet at the measured mid-times, so the statistic is
-            calibrated against the real planet timing variations.
-        ttv_quadratic : bool, optional
-            Experimental (default False): the timing model of the planet stage may also be a linear correction plus
-            a curvature (from 5 measured epochs), for a companion's timing variation seen over a fraction of its
-            period (`fit_timing_model`).
-        moving_planet_frame : str, optional
-            Where the moving search puts the planet of each epoch: "measured" (default), its fitted mid-time, which
-            already holds any barycentre wobble of a moon; or "model" (experimental, 2026-12-07), the timing model of
-            the planet stage (none, linear or linear + sinusoid by BIC), so a smooth variation from another body is
-            followed while the per-epoch departures, where a moon's wobble lives, are left to the wobble column tied
-            to the moon phase. The nulls are not adapted to "model" yet: calibrate it with moonless curves.
         figures : bool, optional
             Draw the figures and write the vetting report (default True). False is the fast mode for campaigns
             (injection-recovery, many targets): `run` then draws no figure (search overview, SNR map, hypotheses,
@@ -474,10 +440,6 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.approximate_exact = int(approximate_exact)
         self.moving_moon = bool(moving_moon)
         self.moving_phases = int(moving_phases)
-        self.moving_rank_bin = float(moving_rank_bin or 0.0)
-        self.moving_exact_periods = int(moving_exact_periods)
-        self.moving_epoch_planet = bool(moving_epoch_planet)
-        self.moving_epoch_t0 = bool(moving_epoch_t0)
         self.moving_adaptive_phases = bool(moving_adaptive_phases)
         if int(moving_max_phases) < 1:
             raise ValueError(f"moving_max_phases must be at least 1, got {moving_max_phases}")
@@ -500,14 +462,6 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         if int(moving_timing_draws) < 100:
             raise ValueError(f"moving_timing_draws must be at least 100, got {moving_timing_draws}")
         self.moving_timing_draws = int(moving_timing_draws)
-        if int(moving_timing_candidates) < 1:
-            raise ValueError(f"moving_timing_candidates must be at least 1, got {moving_timing_candidates}")
-        self.moving_timing_candidates = int(moving_timing_candidates)
-        self.moving_joint_timing = bool(moving_joint_timing)
-        if moving_planet_frame not in ("measured", "model"):
-            raise ValueError(f"moving_planet_frame must be 'measured' or 'model', got {moving_planet_frame!r}")
-        self.moving_planet_frame = moving_planet_frame
-        self.ttv_quadratic = bool(ttv_quadratic)
         self.moving_timing = None
         self.fap_combined = None
         self.moving_result = None
@@ -1438,16 +1392,9 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             self.moving_prep = self.moving_prepare(before_planet_fit.time, before_planet_fit.flux,
                                                    before_planet_fit.flux_err)
             self.moving_result = self.moving_scan(self.moving_prep)
-            if self.moving_result is not None and getattr(self, "figures", True) and (plot or self.keep_report_data):
-                # The spectrum of the detection statistic, for the figures and the report only (one more scan).
-                try:
-                    self.moving_snr_spectrum = self.moving_spectrum(self.moving_prep)
-                except Exception as error:  # an output only: never stop the search
-                    logging.warning("Could not compute the moving-moon SNR spectrum: %s", error)
+            self.moving_snr_spectrum = self.moving_last_spectrum  # every period scored: the detection spectrum
             if self.moving_timing_enabled:
-                candidates = self.moving_top_hypotheses(self.moving_prep, self.moving_timing_candidates) \
-                    if self.moving_timing_candidates > 1 else None
-                self.moving_timing = self.moving_timing_check(self.moving_result, candidates)
+                self.moving_timing = self.moving_timing_check(self.moving_result)
         if self.planet_shape_check_inputs is not None:
             self.planet_shape_check = self.check_planet_shape(*self.planet_shape_check_inputs,
                                                               noise_factor=self.red_noise_factor)

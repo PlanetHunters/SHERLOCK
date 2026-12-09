@@ -5,12 +5,12 @@ import pytest
 
 from sherlockpipe.exomoon import moving as mv
 from sherlockpipe.exomoon import moving_gpu
-from sherlockpipe.tests.exomoon.test_moving_joint_timing import Stub, prep_for
+from sherlockpipe.tests.exomoon.test_moving_model import Stub, prep_for
 
 
 def scan_inputs(seed=2):
     rng = np.random.default_rng(seed)
-    stub = Stub(joint=False)
+    stub = Stub()
     prep = prep_for(stub, rng)
     periods = np.linspace(1.3, 4.1, 9)
     taus = np.linspace(0.2, 0.5, 9)

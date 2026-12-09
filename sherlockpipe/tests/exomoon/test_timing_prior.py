@@ -281,6 +281,8 @@ def test_the_moving_search_puts_each_planet_at_its_fitted_mid_time(tmp_path):
     assert emls.ttv_model["name"] == "sinusoid"
 
     prep = emls.moving_prepare(*data[1:])
+    # the moon phase runs from the same planet mid-times (its own clock in real time, 2026-12-09)
+    assert np.allclose(prep["epochs"], np.asarray(emls.bary_t0s) + np.asarray(emls.ttvs))
 
     # The planet model at the fitted times leaves no timing residual: the in-transit chi-squared per point is at
     # the noise level (0.94 here; 1.55 with the planet at the linear ephemeris).
@@ -316,47 +318,3 @@ def test_planet_timing_variations_do_not_make_a_moving_moon(tmp_path, moving_snr
     best = emls.moving_scan(emls.moving_prepare(*data[1:]))
 
     assert best["snr"] < moving_snr_without_ttv + 1.5
-
-
-def test_the_model_frame_centres_each_planet_on_the_timing_model(tmp_path, moving_snr_without_ttv):
-    """moving_planet_frame="model" (2026-12-07): the planet of each epoch sits on the fitted timing model, not on its
-    own measured mid-time, so the per-epoch departures (where a moon's wobble lives) stay in the data. A smooth
-    sinusoidal TTV from another body is in the model, so it still makes no moon."""
-    truth, shifts, data = strong_ttv_fixture()
-    emls = emls_for(tmp_path, data, t14(truth), skip_fold_fit=True, ttv_prior_width=TINY_MOON_TTV,
-                    moving_moon=True, moving_planet_frame="model")
-    emls.subtract_planet_transit(*data[1:])
-    assert emls.ttv_model["name"] == "sinusoid"
-
-    prep = emls.moving_prepare(*data[1:])
-    best = emls.moving_scan(prep)
-
-    centres = np.asarray(emls.bary_t0s) + np.asarray(emls.ttv_prior_centres)
-    assert not np.allclose(emls.ttv_prior_centres, emls.ttvs)     # model and measured times differ
-    time = np.asarray(data[1], float)
-    kept = np.isin(np.round(time, 9), np.round(centres[prep["epoch_of"]] + prep["dt"], 9))
-    assert kept.sum() == len(prep["dt"])                            # dt is measured from the model centres
-    assert best["snr"] < moving_snr_without_ttv + 1.5
-
-
-def test_the_planet_frame_option_is_checked(tmp_path):
-    truth, shifts, data = strong_ttv_fixture()
-    with pytest.raises(ValueError):
-        emls_for(tmp_path, data, t14(truth), moving_planet_frame="linear")
-
-
-def test_the_quadratic_timing_model_follows_an_arc_of_a_sinusoid():
-    """ttv_quadratic (2026-12-07): 5 epochs over 0.45 of a 400-d, 30-min companion sinusoid. Without the option the
-    model is a line at most and leaves the arc; with it the quadratic is chosen and the residual drops below 3 min.
-    A straight timing trend stays linear (BIC)."""
-    numbers = np.arange(5.0); times = 45.0 * numbers
-    oc = 30 / 1440 * np.sin(2 * np.pi * times / 400 + 0.3); precisions = np.full(5, 0.5 / 1440)
-    line = ExoMoonLeastSquares.fit_timing_model(times, numbers, oc, precisions, times, numbers)
-    quad = ExoMoonLeastSquares.fit_timing_model(times, numbers, oc, precisions, times, numbers, quadratic=True)
-    assert line["name"] in ("none", "linear")
-    assert quad["name"] == "quadratic"
-    assert np.max(np.abs(oc - quad["centres"])) * 1440 < 3 < np.max(np.abs(oc - line["centres"])) * 1440
-    rng = np.random.default_rng(1)
-    trend = 2 / 1440 * numbers + rng.normal(0, 0.5 / 1440, 5)
-    assert ExoMoonLeastSquares.fit_timing_model(times, numbers, trend, precisions, times, numbers,
-                                                quadratic=True)["name"] in ("none", "linear")

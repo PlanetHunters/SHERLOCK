@@ -72,6 +72,27 @@ class MoonInjection:
             index = np.where(nearer_left, index - 1, index)
         return values[index]
 
+    def shifted_barycentre_light_curve(self, params, time, exposure, t0s, bary_shifts, moon_period):
+        """Pandora fluxes (total, planet, moon) with the barycentre of each epoch moved by bary_shifts (days).
+
+        Pandora places the barycentre on a linear ephemeris, so each epoch is evaluated at the time minus its shift;
+        the moon keeps its own clock in real time, so the moon phase of that epoch is advanced by the same shift
+        (its time of periapsis tau_moon moved back by shift / P_moon). Before 2026-12-09 the moon was shifted with the
+        barycentre, which delays its orbit by the companion timing variation, the convention the search also had."""
+        time = np.asarray(time, dtype=float)
+        epoch_index = self.nearest_epoch_values(time, t0s, np.arange(len(t0s)))
+        total, planet, moon = (np.ones(len(time)) for _ in range(3))
+        for index, shift in enumerate(bary_shifts):
+            points = epoch_index == index
+            if not np.any(points):
+                continue
+            shifted = copy.copy(params)
+            shifted.tau_moon = (params.tau_moon - float(shift) / moon_period) % 1
+            exposure_points = exposure if exposure is None or np.ndim(exposure) == 0 else np.asarray(exposure)[points]
+            total[points], planet[points], moon[points] = self.pandora_light_curve(
+                pandora.moon_model(shifted), time[points] - float(shift), exposure_points)
+        return total, planet, moon
+
     def inject_moon(self, time, flux, flux_err, t0s, planet_semimajor_axis, planet_ecc, moon_radius,
                     moon_period, moon_mass, initial_alpha=0, plot=False, inject_planet=False, inject_moon=True,
                     retrograde=False, planet_ttv=False, barycentre_ttv=None):
@@ -165,6 +186,7 @@ class MoonInjection:
         params.occult_small_threshold = 0.1  # [0..1]
         params.hill_sphere_threshold = 1
         model = pandora.moon_model(params)
+        self.injected_pandora_params = params
         self.injected_planet_ttvs = None
         self.injected_time = None
         exposure = self.exposure_at(time)
@@ -187,11 +209,12 @@ class MoonInjection:
             logging.info("Planet moved by the injection: TTV amplitude %.2f min (RMS %.2f min over %d epochs), of which "
                          "the barycentre %.2f min", np.max(np.abs(shifts)) * 1440, np.std(shifts) * 1440, len(shifts),
                          np.max(np.abs(bary_shifts)) * 1440)
-        # The moon follows the barycentre: Pandora places it on the linear ephemeris, so it is evaluated
-        # at the time minus the barycentre shift of its epoch.
-        moon_time = time - self.nearest_epoch_values(time, t0s, bary_shifts) if barycentre_ttv else time
-        injected_flux_total, injected_flux_planet, injected_flux_moon = \
-            self.pandora_light_curve(model, moon_time, exposure)
+        if barycentre_ttv:
+            injected_flux_total, injected_flux_planet, injected_flux_moon = self.shifted_barycentre_light_curve(
+                params, time, exposure, t0s, bary_shifts, moon_period)
+        else:
+            injected_flux_total, injected_flux_planet, injected_flux_moon = \
+                self.pandora_light_curve(model, time, exposure)
         self.injected_flux_moon_pandora = injected_flux_moon
         self.injected_flux_planet_pandora = injected_flux_planet
         self.injected_moon_period = moon_period

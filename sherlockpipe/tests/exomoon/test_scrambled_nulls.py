@@ -121,9 +121,9 @@ def moving_scrambled(tmp_path_factory):
 
 
 def test_scrambled_moving_prep_permutes_only_the_phase_epochs():
-    prep = {'epochs': np.array([1.0, 2.0, 3.0]), 'dt': np.arange(4.0), 'binned': {'epochs': np.array([1.0, 2.0, 3.0])}}
+    prep = {'epochs': np.array([1.0, 2.0, 3.0]), 'dt': np.arange(4.0)}
     out = exomoon.nulls.scrambled_moving_prep(prep, [2, 0, 1])
-    assert list(out['epochs']) == [3.0, 1.0, 2.0] and list(out['binned']['epochs']) == [3.0, 1.0, 2.0]
+    assert list(out['epochs']) == [3.0, 1.0, 2.0]
     assert out['dt'] is prep['dt'] and list(prep['epochs']) == [1.0, 2.0, 3.0]  # data shared, input untouched
 
 
