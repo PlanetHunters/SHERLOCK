@@ -24,7 +24,7 @@ def pdf_pages(path):
 # --- decision level ------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize('snr, fap_upper, expected', [
-    (4.99, 0.001, "none"),
+    (4.99, 0.001, "candidate"),   # no SNR floor once nulls calibrate the SNR
     (None, 0.001, "none"),
     (float('nan'), None, "none"),
     (5.0, None, "pre-candidate"),
@@ -105,7 +105,8 @@ def test_timing_scatter_and_empirical_fap():
 def fake_run(tmp_path, **kwargs):
     values = dict(object_dir=str(tmp_path), max_snr=8.0, loo_snr_min=2.0, single_event=True,
                   SINGLE_EVENT_SNR_FRACTION=0.5, bary_t0s=[0.0, 100.0], fap_upper=0.004, null_snrs=[1.0] * 20,
-                  absorbed_fraction=1.58, planet_depth_correction=-118.0, planet_rp_over_rstar=0.03)
+                  absorbed_fraction=1.58, planet_epoch_depths=[{"t0": 0.0, "depth_ppm": -118.0}],
+                  planet_rp_over_rstar=0.03)
     values.update(kwargs)
     return SimpleNamespace(**values)
 
@@ -118,7 +119,7 @@ def test_flags_warn_on_the_known_artefacts(tmp_path):
                "in_transit_fraction": 0.9, "moon_depth": 300e-6, "planet_depth": 0.0009, "edge_limit": 1.0}
     flags = {row["name"]: row for row in report.compute_flags(emls, derived)}
     for name in ("Single event (LOO SNR / SNR)", "Epochs used", "Strongest epoch / total SNR",
-                 "Moon dip near a data edge", "Flux step at gap / moon depth", "Moon template in transit (T14)",
+                 "Moon dip near a data edge", "Flux step at gap / moon depth", "Moon signal in transit (T14)",
                  "Absorbed fraction", "Depth correction / planet depth"):
         assert flags[name]["status"] == "WARN", name
     assert flags["Depth correction / moon depth"]["status"] == "OK"  # 118 of 300 ppm
@@ -194,7 +195,7 @@ def test_the_report_does_not_change_the_search(reported_run, tmp_path):
     plain = small_run(tmp_path, report=False)
     assert not os.path.exists(os.path.join(str(tmp_path), report.REPORT_NAME))
     for name in ("max_snr", "fap", "fap_upper", "recovered_period", "recovered_alpha", "best_snr_radius",
-                 "loo_snr_min", "absorbed_fraction", "planet_depth_correction", "red_noise_factor"):
+                 "loo_snr_min", "absorbed_fraction", "red_noise_factor"):
         assert getattr(plain, name) == getattr(reported_run, name), name
     assert plain.recovered_t0s == reported_run.recovered_t0s
 
@@ -206,7 +207,7 @@ def test_fast_mode_draws_nothing_and_finds_the_same(reported_run, tmp_path):
     assert not [name for name in written if name.endswith((".png", ".pdf"))]
     assert plain.report_path is None
     for name in ("max_snr", "fap", "fap_upper", "recovered_period", "recovered_alpha", "best_snr_radius",
-                 "loo_snr_min", "absorbed_fraction", "planet_depth_correction", "red_noise_factor"):
+                 "loo_snr_min", "absorbed_fraction", "red_noise_factor"):
         assert getattr(plain, name) == getattr(reported_run, name), name
 
 

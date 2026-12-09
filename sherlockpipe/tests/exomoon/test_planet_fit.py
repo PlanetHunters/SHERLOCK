@@ -43,7 +43,7 @@ def emls_for(tmp_path, data, duration, inc=90.0, impact=0.0, sma=SMA, **kwargs):
     t0s, time, flux, flux_err = data
     return ExoMoonLeastSquares(
         str(tmp_path), 1, 1.0, 1.0, LD, PLANET_RADIUS, 0.5, 300.0, PERIOD, 0.0, duration, sma, inc, 0.5, 0.0, 0.0,
-        90.0, impact, 1.0, 4.0, t0s, time, flux, flux_err, 5.5, period_grid_size=40, radius_grid_size=4, **kwargs)
+        90.0, impact, 1.0, 4.0, t0s, time, flux, flux_err, 5.5, **kwargs)
 
 
 def t14(params):
@@ -318,31 +318,6 @@ def absorbed_fraction(tmp_path, offset_t14, radius_err, moon_radius=3.0, impact=
     return emls.measure_absorbed_fraction(before, hypothesis, moon_times(emls, hypothesis))
 
 
-def test_planet_fit_absorbs_a_close_moon_more_than_a_wide_one(tmp_path):
-    close = absorbed_fraction(tmp_path, 0.3, 0.5)
-    wide = absorbed_fraction(tmp_path, 1.5, 0.5)
-
-    assert 0.2 < close < 1.0
-    assert wide < 0.5 * close
-
-
-def test_absorbed_fraction_does_not_depend_on_the_catalog_geometry(tmp_path):
-    (tmp_path / 'known').mkdir()
-    (tmp_path / 'central').mkdir()
-    known = absorbed_fraction(tmp_path / 'known', 0.3, 0.5, impact=0.6)
-    central = absorbed_fraction(tmp_path / 'central', 0.3, 0.5, impact=0.6, catalog_impact=0.0)
-
-    # Measured 0.782 / 0.757 before the timing pre-pass and the planet frame (2026-11-17), 0.750-0.751 /
-    # 0.721-0.723 after (the fold fit varies a little between runs): the gap was already 0.025.
-    assert central == pytest.approx(known, abs=0.04)
-
-
-def test_tighter_radius_bound_absorbs_less(tmp_path):
-    tight = absorbed_fraction(tmp_path, 0.3, 0.05)
-    loose = absorbed_fraction(tmp_path, 0.3, 2.0)
-
-    assert tight < loose
-
 
 def test_coverage_drops_are_listed_with_their_reason(tmp_path):
     truth = planet_params()
@@ -355,16 +330,6 @@ def test_coverage_drops_are_listed_with_their_reason(tmp_path):
     assert len(emls.epochs_dropped_coverage) == 12
     assert all(epoch['points'] < epoch['expected'] for epoch in emls.epochs_dropped_coverage)
 
-
-def test_absorbed_fraction_run_does_not_log_its_own_fit(tmp_path, caplog):
-    import logging
-    with caplog.at_level(logging.INFO):
-        absorbed_fraction(tmp_path, 1.5, 0.5)
-
-    messages = [record.getMessage() for record in caplog.records]
-    start = next(i for i, message in enumerate(messages) if message.startswith('Absorbed-fraction test: repeating'))
-    assert messages[start + 1].startswith('Absorbed-fraction test: fold fit')
-    assert logging.root.manager.disable == logging.NOTSET
 
 
 def test_coverage_counts_points_inside_t14_not_the_smeared_model(tmp_path):

@@ -266,19 +266,22 @@ def test_command_finds_a_moon_in_a_sherlock_directory(tmp_path, monkeypatch):
 
     results = run_command(tmp_path, monkeypatch, '--candidate', '1', '--mask_candidates', '2', '--planet_mass', '300',
                           '--min_moon_radius', '1', '--max_moon_radius', '4',
-                          '--period_grid_size', str(guard.PERIOD_GRID), '--radius_grid_size', '4', '--cpus', '2')
+                          '--cpus', '2')
 
     assert results['masked_candidates'] == [2]
     assert results['epochs_used'] == results['epochs_kept'] == len(t0s)
     assert results['epochs_skipped'] == []
-    assert abs(results['best_period'] - guard.moon_period()) / guard.moon_period() < 0.01
+    # The test moon is injected with the frozen-phase model, so the moving search may pick its mirror alias, within
+    # 1 SNR of the period (audit item H9): the period or a low-order alias.
+    match, alias, k, *_ = ExoMoonLeastSquares.classify_recovered_period(guard.moon_period(), guard.PLANET_PERIOD,
+                                                                        results['best_period'])
+    assert match or (alias and abs(k) <= 10)
     assert results['max_snr'] > 10
     # The fixture has data only around the transits, so no pseudo-epochs and no false-alarm probability.
     assert results['null_runs_requested'] == 100 and results['null_runs_completed'] == 0
     assert results['fap'] is None and results['detected'] is None
     assert results['single_event'] is False
     assert len(results['epoch_stats']) == results['epochs_used']
-    assert results['sde'] > 0
     assert results['sherlockpipe_version']
     assert results['red_noise_factor'] >= 1
     assert results['alias_family'][0]['period'] == pytest.approx(results['best_period'], rel=1e-9)
@@ -295,7 +298,7 @@ def test_command_without_a_moon_stays_quiet(tmp_path, monkeypatch):
 
     results = run_command(tmp_path, monkeypatch, '--candidate', '1', '--mask_candidates', '2', '--planet_mass', '300',
                           '--min_moon_radius', '1', '--max_moon_radius', '4',
-                          '--period_grid_size', str(guard.PERIOD_GRID), '--radius_grid_size', '4', '--cpus', '2')
+                          '--cpus', '2')
 
     assert results['max_snr'] < 5
     assert results['sources']['inc'].startswith('no fit')
@@ -342,8 +345,8 @@ def test_fold_fit_recovers_the_impact_parameter_from_a_short_search_duration(tmp
     write_star(tmp_path, ld=guard.LIMB_DARKENING)
     write_lc(tmp_path / 'lc_1.csv', time, flux, np.full(len(time), 1e-4))
 
-    with mock.patch.object(exomoon.search, 'Pool', CapturePool), pytest.raises(StopAtSearch):
-        exomoon_run.run_emls(str(tmp_path), 1, planet_mass=300.0, period_grid_size=40, radius_grid_size=4, cpus=1,
+    with mock.patch.object(exomoon.search.ExoMoonLeastSquares, 'moving_scan', CapturePool.scan), pytest.raises(StopAtSearch):
+        exomoon_run.run_emls(str(tmp_path), 1, planet_mass=300.0, cpus=1,
                              exposure_time='auto')
 
     log = (tmp_path / 'emls_1.partial' / 'emls.log').read_text().splitlines()
@@ -436,9 +439,8 @@ def test_sparse_epoch_is_reported_with_its_point_count(tmp_path):
         closest = in_epoch[np.argsort(np.abs(lc['time'].to_numpy()[in_epoch] - t0s[3]))]
         lc.drop(index=closest[5:]).to_csv(tmp_path / name, index=False)
 
-    with mock.patch.object(exomoon.search, 'Pool', CapturePool), pytest.raises(StopAtSearch):
-        exomoon_run.run_emls(str(tmp_path), 1, mask=[2], planet_mass=300.0, period_grid_size=40, radius_grid_size=4,
-                             exposure_time='auto',
+    with mock.patch.object(exomoon.search.ExoMoonLeastSquares, 'moving_scan', CapturePool.scan), pytest.raises(StopAtSearch):
+        exomoon_run.run_emls(str(tmp_path), 1, mask=[2], planet_mass=300.0, exposure_time='auto',
                              cpus=1)
 
     log = (tmp_path / 'emls_1.partial' / 'emls.log').read_text()

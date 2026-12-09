@@ -226,13 +226,10 @@ class MoonOrbits:
     def check_model_validity(self):
         """Log where the screening moon model stops holding (audit items G3, G4, G14, G16).
 
-        The moon model is coplanar and circular, with no sense of rotation (the sky x of a retrograde
-        moon at alpha is that of a prograde one at alpha + pi), a planet-only (not barycentric) moon
-        orbit and no mutual planet-moon events. With moon_motion off (the frozen paper model) the moon
-        phase is also frozen at the planet mid-transit, with one transit duration; with moon_motion on
-        the moon keeps moving (`moon_crossing_offsets`) and epsilon below only describes how far the
-        frozen model would be off. A photodynamical fit (Pandora) should confirm and refine a
-        candidate. This logs, for the widest searched moons:
+        The moving-moon model is coplanar and circular, with the moon followed through each transit, a
+        planet-only (not barycentric) moon orbit and no mutual planet-moon events; epsilon below describes how
+        much the moon moves during its offset, which the model follows. A photodynamical fit (Pandora) should
+        confirm and refine a candidate. This logs, for the widest searched moons:
 
         - epsilon = tau v_m / (v_p T), the scale of the timing and duration errors in units of the
           planet duration T (G3, G4): small up to Neptune mass, about 0.5 for wide moons of
@@ -252,15 +249,10 @@ class MoonOrbits:
         q = forecast_moon_mass(self.max_radius, self.max_moon_density) / planet_mass
         offset_error = float(1 - (1 + q) ** (-2 / 3))
         self.model_validity = {"epsilon": epsilon, "q": float(q), "offset_error": offset_error}
-        if epsilon > 0.1 and getattr(self, "moon_motion", False):
+        if epsilon > 0.1:
             logging.info("Moon timing model: for the widest searched moons (P = %.2f d) the moon moves during the "
                          "planet-moon offset by up to about %.2f planet durations (tau v_m / (v_p T), audit items G3, "
-                         "G4); moon_motion follows it", widest, epsilon)
-        elif epsilon > 0.1:
-            logging.warning("Moon timing model: for the widest searched moons (P = %.2f d) the moon moves during the "
-                            "planet-moon offset, so moon transit times and durations can be off by up to about %.2f "
-                            "planet durations (tau v_m / (v_p T), audit items G3, G4). Confirm candidates with a "
-                            "photodynamical fit", widest, epsilon)
+                         "G4); the moving-moon model follows it", widest, epsilon)
         else:
             logging.info("Moon timing model valid for the searched moons: tau v_m / (v_p T) = %.3f", epsilon)
         if q > 0.01:
@@ -268,30 +260,6 @@ class MoonOrbits:
                             "planet-only moon orbit puts their offsets %.1f%% too far (audit item G14)", q,
                             offset_error * 100)
 
-    def assess_planet_overlap(self, moon_t0s, half_orbit_duration, half_moon_duration):
-        """Measure how much the best moon window sits on the planet transit (audit item G17).
-
-        Sets planet_overlap_fraction, the share of epochs whose moon window overlaps the planet
-        transit at all, planet_overlap_mean, the mean fraction of the moon window inside it, best_tau, the largest moon offset of the best period, and
-        period_constrained, False when that offset is below T/4: then the moon window barely
-        moves between periods, the signal rests on the planet subtraction, and the period is not
-        constrained by the data even if the dip is detected.
-        """
-        overlaps = []
-        for t0, moon_t0 in zip(self.bary_t0s, moon_t0s):
-            start = max(moon_t0 - half_moon_duration, t0 - self.planet_duration / 2)
-            end = min(moon_t0 + half_moon_duration, t0 + self.planet_duration / 2)
-            overlaps.append(max(0.0, end - start) / (2 * half_moon_duration) if half_moon_duration > 0 else 1.0)
-        self.planet_overlap_fraction = float(np.mean(np.array(overlaps) > 0)) if overlaps else None
-        self.planet_overlap_mean = float(np.mean(overlaps)) if overlaps else None
-        self.best_tau = float(half_orbit_duration - half_moon_duration)
-        self.period_constrained = bool(self.best_tau >= self.planet_duration / 4)
-        logging.log(logging.INFO if self.period_constrained else logging.WARNING,
-                    "Best moon window: overlaps the planet transit in %.0f%% of the epochs (%.0f%% of the window on "
-                    "average), offset up to %.3f d (T14 %.3f d)%s", 100 * (self.planet_overlap_fraction or 0),
-                    100 * (self.planet_overlap_mean or 0), self.best_tau, self.planet_duration,
-                    "" if self.period_constrained else "; below T14/4, so the period is not constrained by the "
-                    "data and the signal rests on the planet subtraction (audit item G17)")
 
     SPEED_MISMATCH = 0.1
 
@@ -523,146 +491,7 @@ class MoonOrbits:
                                                                  planet_period)
         return 2 * max_offset + moon_transit_duration
 
-    @staticmethod
-    def compute_moon_period_grid(min, max, mode="lin", samples=10000):
-        """Generate a grid of moon orbital periods.
 
-        Parameters
-        ----------
-        min : float
-            Minimum period in days.
-        max : float
-            Maximum period in days.
-        mode : str, optional
-            Grid spacing mode, "lin" or "log", default "lin".
-        samples : int, optional
-            Number of grid samples, default 10000.
-
-        Returns
-        -------
-        numpy.ndarray
-            Array of period values.
-        """
-        if min >= max:
-            raise ValueError(f"No valid moon period range: minimum {min} d is not below maximum {max} d")
-        if "log" == mode:
-            return np.logspace(math.log(min, 10), math.log(max, 10), samples, base=10)
-        else:
-            return np.linspace(min, max, samples)
-
-    # Adaptive grid (adaptive_grid True, see `adaptive_moon_grid`).
-    GRID_DLNP_MAX = 0.01
-    GRID_MIN_PHASES = 4
-    GRID_MAX_PHASES = 64
-    GRID_FINE_SAMPLES = 20001
-
-    @staticmethod
-    def adaptive_moon_grid(min_period, max_period, tau, duration, span, tolerance=0.25, moon_motion=True,
-                           dlnp_max=0.01, min_phases=4, max_phases=64, min_periods=31, fine_samples=20001):
-        """Return the moon period and phase grid that the physical scenario needs.
-
-        A hypothesis (P, alpha) puts the moon at Delta_e = tau cos(alpha + 2 pi (T_e - t0) / P) from
-        the planet at epoch e, tau = a_m / v_p. Two neighbouring hypotheses differ only when they move
-        the moon by a sizeable part of its transit duration D, so the grid keeps the nearest point,
-        half a step away, within tolerance x D in the worst epoch:
-
-        - phase: dalpha <= 2 tolerance D / tau, i.e. at least pi tau / (tolerance D) phases;
-        - period: dlnP <= 2 tolerance D P / (2 pi tau T), T the span of the epochs;
-        - when 2 tau <= tolerance D the moon never leaves the planet by more than tolerance D: one
-          phase is enough and the period step is dlnp_max, which follows the slow change of tau.
-
-        With moon_motion the moon transit can be shorter than D: by 1 / (1 + 2 pi tau / P) at most
-        (the moon moving with the planet at its orbital speed 2 pi a_m / P), and never below D - 2 tau
-        (the moon moves at most 2 a_m with respect to the planet, which matters when its orbit is
-        shorter than the transit). That shortest duration is used, so the criterion is conservative. The period step is never above dlnp_max,
-        and the grid keeps min_periods periods at least (the running median of the spectra).
-
-        The phase grid is one rectangle of N = 2^k phases (the largest need, between min_phases and
-        max_phases); each period evaluates a subset of it with an even stride, 2^j phases (1 where
-        the moon is unresolvable, else between min_phases and N), the smallest that meets the need.
-
-        Parameters
-        ----------
-        min_period, max_period : float
-            Moon period range in days, kept as the first and last grid points.
-        tau : callable
-            tau(periods) -> largest moon offset a_m / v_p in days, vectorised.
-        duration : float
-            Moon transit duration D at the planet speed, days.
-        span : float
-            Time between the first and the last epoch with data, days.
-        tolerance : float, optional
-            Largest moon shift, as a fraction of D, that the nearest grid point may leave.
-
-        Returns
-        -------
-        tuple
-            (period_grid, alpha_grid, phase_counts, info): the phases evaluated at each period
-            are alpha_grid[::len(alpha_grid) // phase_counts[j]].
-        """
-        if min_period >= max_period:
-            raise ValueError(f"No valid moon period range: minimum {min_period} d is not below maximum {max_period} d")
-        if not tolerance > 0:
-            raise ValueError(f"grid_tolerance must be positive, got {tolerance}")
-
-        def need(periods):
-            periods = np.asarray(periods, dtype=float)
-            taus = np.asarray(tau(periods), dtype=float)
-            shortest = np.maximum(duration / (1 + 2 * np.pi * taus / periods), duration - 2 * taus) if moon_motion \
-                else np.full(len(periods), duration)
-            resolvable = 2 * taus > tolerance * shortest
-            with np.errstate(divide="ignore", invalid="ignore"):
-                dlnp = np.where(resolvable & (span > 0), 2 * tolerance * shortest * periods / (2 * np.pi * taus * span),
-                                np.inf)
-                phases = np.where(resolvable, np.ceil(np.pi * taus / (tolerance * shortest)), 1)
-            return taus, shortest, resolvable, np.minimum(dlnp, dlnp_max), phases
-
-        ln_fine = np.linspace(np.log(min_period), np.log(max_period), fine_samples)
-        _, _, _, step, _ = need(np.exp(ln_fine))
-        # Steps needed up to each fine point; the larger of the two ends of each cell keeps the step
-        # below the need where it changes fast (the edge of the unresolvable regime).
-        inverse = 1 / step
-        cumulative = np.concatenate([[0.0], np.cumsum(np.maximum(inverse[1:], inverse[:-1]) * np.diff(ln_fine))])
-        steps = max(int(np.ceil(cumulative[-1] - 1e-9)), min_periods - 1, 1)
-        period_grid = np.exp(np.interp(np.linspace(0, cumulative[-1], steps + 1), cumulative, ln_fine))
-        period_grid[0], period_grid[-1] = min_period, max_period
-        taus, shortest, resolvable, _, phases = need(period_grid)
-        pow2 = lambda n: 2 ** np.ceil(np.log2(np.maximum(n, 1))).astype(int)
-        largest_need = int(np.max(phases))
-        size = int(np.clip(pow2(largest_need), min_phases, max_phases))
-        size = 2 ** int(np.floor(np.log2(size)))
-        counts = np.where(resolvable, np.clip(pow2(phases), min(min_phases, size), size), 1).astype(int)
-        alpha_grid = np.linspace(0, 2 * np.pi - 2 * np.pi / size, size)
-        info = {"periods": int(len(period_grid)), "phases": size, "hypotheses": int(np.sum(counts)),
-                "rectangle": int(len(period_grid) * size), "tolerance": float(tolerance),
-                "tau_min": float(taus[0]), "tau_max": float(taus[-1]), "duration": float(duration),
-                "shortest_duration": float(np.min(shortest)), "span": float(span),
-                "unresolvable_below": float(period_grid[np.argmax(resolvable)]) if np.any(resolvable) else None,
-                "all_unresolvable": bool(not np.any(resolvable)), "phases_needed_max": largest_need,
-                "phases_capped": bool(largest_need > size), "phase_counts_range": [int(counts.min()), int(counts.max())]}
-        return period_grid, alpha_grid, counts, info
-
-    @staticmethod
-    def compute_moon_ts(planet_t0, half_moon_orbit_transit_duration, half_moon_transit_duration):
-        """Compute the maximum moon T0 offset (tau) for a given transit.
-
-        Parameters
-        ----------
-        planet_t0 : float
-            Planet transit epoch.
-        half_moon_orbit_transit_duration : float
-            Half the moon orbit transit duration in days.
-        half_moon_transit_duration : float
-            Half the moon transit duration in days.
-
-        Returns
-        -------
-        float
-            Maximum moon T0 tau offset in days.
-        """
-        # Half the orbit span is the maximum offset plus half a moon transit, see
-        # compute_moon_orbit_transit_duration.
-        return half_moon_orbit_transit_duration - half_moon_transit_duration
 
     @staticmethod
     def compute_moon_t0(planet_first_t0, planet_t0, moon_period, moon_initial_alpha, max_moon_t0_tau):
@@ -692,169 +521,33 @@ class MoonOrbits:
         moon_t0 = planet_t0 + moon_tau * max_moon_t0_tau
         return moon_t0, moon_phase
 
+
+    @staticmethod
+    def compute_moon_ts(planet_t0, half_moon_orbit_transit_duration, half_moon_transit_duration):
+        """Compute the maximum moon T0 offset (tau) for a given transit.
+
+        Parameters
+        ----------
+        planet_t0 : float
+            Planet transit epoch.
+        half_moon_orbit_transit_duration : float
+            Half the moon orbit transit duration in days.
+        half_moon_transit_duration : float
+            Half the moon transit duration in days.
+
+        Returns
+        -------
+        float
+            Maximum moon T0 tau offset in days.
+        """
+        # Half the orbit span is the maximum offset plus half a moon transit, see
+        # compute_moon_orbit_transit_duration.
+        return half_moon_orbit_transit_duration - half_moon_transit_duration
+
+
     # Root tolerance of the implicit moon offsets, in days (0.01 s).
     MOON_OFFSET_TOLERANCE = 1e-7
 
-    @classmethod
-    def solve_moon_offset(cls, phase, tau, omega, level=0.0, pick="nearest", guess=None):
-        """Solve Delta - tau cos(phase + omega Delta) = level for each epoch, vectorised.
-
-        The moon sits at x = -a_m cos(phase + omega t) from the planet on the sky (x along the
-        planet motion, t from the planet mid-transit; Pandora's convention, see
-        `moon_crossing_offsets`) and the planet at x = v_p t, so the moon reaches x = level v_p at
-        the roots. Every root lies in [level - tau, level + tau]. With kappa = tau omega =
-        v_m / v_p < 1 the left side grows monotonically and the root is unique. With kappa >= 1 the
-        moon can move backwards on the sky faster than the planet moves forwards, and up to about
-        2 kappa / pi + 1 roots exist: the interval is split at the turning points of the left side
-        (where 1 + kappa sin(phase + omega Delta) = 0, known in closed form), every monotonic piece
-        with a sign change holds one root, all are refined, and pick chooses the root, 'nearest' the
-        one nearest guess (default the frozen offset level + tau cos(phase + omega level)), 'first'
-        the earliest, 'last' the latest. Roots are refined by Newton steps kept inside their bracket
-        (bisection when a step leaves it) to MOON_OFFSET_TOLERANCE.
-
-        Parameters
-        ----------
-        phase : array_like
-            Moon phase at each planet mid-transit, radians.
-        tau : float
-            Largest offset a_m / v_p, days.
-        omega : float
-            Moon angular velocity 2 pi / P, rad per day.
-        level : float or array_like, optional
-            Target position over v_p, days: 0 for the centre line, -/+ half the moon transit
-            duration for the first and last contacts.
-        pick : str or array_like of str, optional
-            'nearest', 'first' or 'last', for all epochs or each.
-        guess : array_like, optional
-            Reference offset of 'nearest'.
-
-        Returns
-        -------
-        numpy.ndarray
-            Offset of each epoch in days.
-        """
-        phase = np.atleast_1d(np.asarray(phase, dtype=float))
-        level = np.broadcast_to(np.asarray(level, dtype=float), phase.shape)
-        if tau <= 0 or len(phase) == 0:
-            return level.copy()
-        kappa = tau * omega
-        if guess is None:
-            guess = level + tau * np.cos(phase + omega * level)
-        guess = np.broadcast_to(np.asarray(guess, dtype=float), phase.shape)
-        lo, hi = level - tau, level + tau
-        if kappa < 1:
-            return cls._refine_moon_offset(phase, tau, omega, kappa, level, lo, hi, guess)
-        # The left side turns where its slope 1 + kappa sin(psi) is zero, psi = phase + omega Delta at
-        # -asin(1 / kappa) and pi + asin(1 / kappa) (mod 2 pi): between consecutive turning points it is
-        # monotonic, so those segments bracket every root exactly once.
-        turns = np.array([-np.arcsin(1 / kappa), np.pi + np.arcsin(1 / kappa)])
-        count = int(np.ceil(2 * kappa / (2 * np.pi))) + 1
-        psi_lo = phase + omega * lo
-        start = np.floor((psi_lo[:, None] - turns[None, :]) / (2 * np.pi))
-        cycles = start[:, :, None] + np.arange(count + 1)[None, None, :]
-        points = ((turns[None, :, None] + 2 * np.pi * cycles) - phase[:, None, None]) / omega
-        points = points.reshape(len(phase), -1)
-        points = np.where((points > lo[:, None]) & (points < hi[:, None]), points, hi[:, None])
-        grid = np.sort(np.column_stack([lo, points, hi]), axis=1)
-        values = grid - tau * np.cos(phase[:, None] + omega * grid) - level[:, None]
-        # g(lo) <= 0 <= g(hi) holds exactly, but g(hi) = tau (1 - cos(psi_hi)) rounds to 0 or -1e-16 when the moon
-        # turns exactly at hi; the end is then forced strictly positive so the last bracket, which holds that
-        # root, is not lost (a lost root left an epoch without an offset).
-        values[:, 0] = np.minimum(values[:, 0], 0.0)
-        values[:, -1] = np.maximum(values[:, -1], np.finfo(float).tiny)
-        # Every bracket is refined; each epoch has at least one (g(lo) <= 0 <= g(hi)).
-        epochs, columns = np.nonzero((values[:, :-1] <= 0) != (values[:, 1:] <= 0))
-        roots = cls._refine_moon_offset(phase[epochs], tau, omega, kappa, level[epochs], grid[epochs, columns],
-                                        grid[epochs, columns + 1], guess[epochs])
-        picks = np.broadcast_to(np.asarray(pick), phase.shape)[epochs]
-        key = np.where(picks == "first", roots, np.where(picks == "last", -roots, np.abs(roots - guess[epochs])))
-        order = np.lexsort((key, epochs))
-        chosen = order[np.r_[True, epochs[order][1:] != epochs[order][:-1]]]
-        return roots[chosen]
-
-    @classmethod
-    def _refine_moon_offset(cls, phase, tau, omega, kappa, level, lo, hi, guess):
-        """Refine the roots of `solve_moon_offset` inside sign-change brackets [lo, hi], vectorised.
-
-        Newton steps from the guess (clipped into the bracket), kept inside the shrinking bracket,
-        with bisection when a step leaves it, to MOON_OFFSET_TOLERANCE.
-        """
-        def g(delta):
-            return delta - tau * np.cos(phase + omega * delta) - level
-
-        lo, hi = np.array(lo, dtype=float), np.array(hi, dtype=float)
-        g_lo = g(lo)
-        delta = np.clip(guess, lo, hi)
-        for _ in range(200):
-            value = g(delta)
-            same = np.sign(value) == np.sign(g_lo)
-            lo = np.where(same, delta, lo)
-            g_lo = np.where(same, value, g_lo)
-            hi = np.where(same, hi, delta)
-            slope = 1 + kappa * np.sin(phase + omega * delta)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                newton = delta - value / slope
-            inside = np.isfinite(newton) & (newton > lo) & (newton < hi)
-            new = np.where(inside, newton, 0.5 * (lo + hi))
-            # Converged when the Newton step or the bracket is below the tolerance.
-            done = (np.abs(value) < cls.MOON_OFFSET_TOLERANCE * np.abs(slope)) | (hi - lo < cls.MOON_OFFSET_TOLERANCE)
-            delta = np.where(done, delta, new)
-            if np.all(done):
-                break
-        return delta
-
-    def moon_crossing_offsets(self, moon_period, moon_alpha, tau, half_moon_transit_duration, phase_epochs):
-        """Return the moon centre-line crossing, window centre and duration scale of each epoch.
-
-        The moon phase at the planet mid-transit T_e is phi_e = alpha + 2 pi ((T_e - t0) mod P) / P
-        (as `compute_moon_t0`), and the moon keeps moving during the offset: relative to the
-        planet it sits at x = -a_m cos(phi_e + 2 pi t / P), t from T_e, which is the sky-plane x of
-        Pandora's moon to the precision of its barycentre wobble (checked in the tests). The same
-        function describes both orbit senses: a retrograde Pandora moon at alpha has the sky x of a
-        prograde one at alpha + pi, so the sense is not in the transit times or durations. The moon
-        crosses the stellar centre line at Delta_e = tau cos(phi_e + 2 pi Delta_e / P), tau = a_m / v_p
-        (`solve_moon_offset`, the root nearest the frozen offset tau cos(phi_e) when the moon is
-        faster than the planet and crosses more than once), and the star limb at the first and last
-        contacts Delta_1, Delta_4, the roots for x = -/+ v_p h, h half the moon transit at the planet
-        speed. The window is [Delta_1, Delta_4]: its centre and its half-width over h, the factor
-        by which the moon transit is longer than at the planet speed (shorter when the moon moves
-        with the planet), are returned with the crossing. With moon_motion off (the frozen paper
-        model) all three are tau cos(phi_e), tau cos(phi_e) and 1.
-
-        Parameters
-        ----------
-        moon_period, moon_alpha : float
-            Hypothesis.
-        tau : float
-            Largest offset a_m / v_p, days (`compute_moon_ts`).
-        half_moon_transit_duration : float
-            h, days.
-        phase_epochs : array_like
-            The times that set the moon phase of each epoch (the epochs themselves, or another
-            epoch's in the scrambled nulls).
-
-        Returns
-        -------
-        tuple of numpy.ndarray
-            (crossing, centre, scale), offsets from the epoch in days and the duration factor.
-        """
-        phase_epochs = np.asarray(phase_epochs, dtype=float)
-        phase = moon_alpha + (((phase_epochs - self.planet_t0) % moon_period) / moon_period) * 2 * np.pi
-        frozen = np.cos(phase) * tau
-        if not getattr(self, "moon_motion", False):
-            return frozen, frozen, np.ones(len(frozen))
-        omega = 2 * np.pi / moon_period
-        n = len(phase)
-        # The crossing and the two contacts in one vectorised solve; the crossing guess is the frozen offset.
-        levels = np.repeat([0.0, -half_moon_transit_duration, half_moon_transit_duration], n)
-        phases = np.tile(phase, 3)
-        picks = np.repeat(["nearest", "first", "last"], n)
-        roots = self.solve_moon_offset(phases, tau, omega, levels, picks,
-                                       guess=levels + tau * np.cos(phases + omega * levels))
-        crossing, first, last = roots[:n], roots[n:2 * n], roots[2 * n:]
-        scale = (last - first) / (2 * half_moon_transit_duration) if half_moon_transit_duration > 0 \
-            else np.ones(len(frozen))
-        return crossing, 0.5 * (first + last), scale
 
     @staticmethod
     def impact_parameter(a_over_rstar, inc, ecc, arg_periastron):
@@ -940,24 +633,6 @@ class MoonOrbits:
             return self.planet_a_over_rstar * self.star_radius
         return self.planet_semimajor_axis * AU_TO_RSUN
 
-    def moon_template_params(self):
-        """Return the batman parameters that define the moon transit templates.
-
-        Returns
-        -------
-        batman.TransitParams
-            Planet geometry with no radius set.
-        """
-        params = batman.TransitParams()
-        params.t0 = 10  # time of inferior conjunction
-        params.per = self.planet_period
-        params.a = self.transit_semimajor_axis() / self.star_radius  # in stellar radii
-        params.inc = self.planet_inc
-        params.ecc = self.planet_ecc
-        params.w = self.planet_arg_periastron
-        params.u = self.ab
-        params.limb_dark = "quadratic"
-        return params
 
     def search_input(self, moon_period, moon_alpha, planet_mass, max_moon_period, impact_param):
         """Build the search hypothesis for one moon period and initial phase.
@@ -965,6 +640,8 @@ class MoonOrbits:
         See `search_inputs` for the parameters.
         """
         return self.search_inputs(moon_period, [moon_alpha], planet_mass, max_moon_period, impact_param)[0]
+
+
 
     def search_inputs(self, moon_period, moon_alphas, planet_mass, max_moon_period, impact_param):
         """Build the search hypotheses for one moon period and several initial phases.

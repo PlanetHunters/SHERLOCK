@@ -45,32 +45,11 @@ def null_search(tmp_path, moon_radius=None, null_runs=30, **kwargs):
 
 # --- H7 / H8: one hypothesis -------------------------------------------------------------------------------------
 
-def test_best_hypothesis_is_the_grid_maximum(tmp_path):
-    t0s, time, flux, flux_err, duration, _ = guard.planet_curve(3)
-    emls = guard.build(flux, time, flux_err, tmp_path, t0s, duration)
-    periods, alphas = np.array([1.0, 2.0, 3.0]), np.array([0.0, 1.0])
-    matrix = np.array([[1.0, np.nan, 2.0], [0.5, 4.0, 1.0]])
-    emls.search = lambda search_input, return_lc=False: (0, 0, 0, -np.inf, False)  # refinement never wins
-
-    assert emls.select_best(periods, alphas, matrix) == (1, 2.0, 1.0, 4.0)
-    assert emls.select_best(periods, alphas, np.full((2, 3), np.nan)) is None
-
 
 @pytest.fixture(scope='module')
 def moon_run(tmp_path_factory):
     return guard.execute(tmp_path_factory.mktemp('moon'), moon_radius=3.0, exposure_time='auto')  # module scope: old default
 
-
-def test_reported_statistics_come_from_one_search(moon_run):
-    emls = moon_run
-    # The selected (P, alpha) reproduces the reported SNR and radius in a single search call.
-    grid_max = emls.max_moon_period(emls.planet_mass)
-    best = emls.search_input(emls.recovered_period, emls.recovered_alpha, emls.planet_mass, grid_max,
-                             emls.planet_impact_param)
-    result = emls.search(best, return_lc=True)
-    assert result[3] == pytest.approx(emls.max_snr, rel=1e-9)
-    assert result[2] == pytest.approx(emls.best_snr_radius, rel=1e-9)
-    assert emls.sde is not None and emls.sde > 0
 
 
 # --- H10: false-alarm probability --------------------------------------------------------------------------------

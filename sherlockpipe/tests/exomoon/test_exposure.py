@@ -57,18 +57,6 @@ def test_two_minute_data_stay_instantaneous():
     np.testing.assert_array_equal(model, batman.TransitModel(params, time).light_curve(params))
 
 
-def test_moon_templates_match_the_integrated_moon_at_30_minutes():
-    params = planet_params()
-    radii = np.array([1.0, 2.0, 4.0])
-
-    templates = ExoMoonLeastSquares.build_moon_templates(params, radii, 1.0, 0.3, THIRTY_MINUTES)
-
-    for radius, template_time, flux in templates:
-        params.rp = radius * R_earth_to_R_sun
-        truth = integrated(params, params.t0 + template_time, THIRTY_MINUTES)
-        depth = 1 - np.min(truth)
-        assert np.max(np.abs(flux - truth)) < 0.01 * depth, f"radius {radius}"
-
 
 def subtract_30_minute_transits(tmp_path, exposure):
     """Run the planet fit on 30-minute data; return the in-transit residual RMS, the noise and the fit."""

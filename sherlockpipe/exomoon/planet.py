@@ -13,7 +13,6 @@ from scipy import stats
 from scipy.signal import lombscargle
 from sherlockpipe.exomoon.constants import AU_TO_RSUN, MIN_RP_OVER_RSTAR, M_earth_to_M_sun, NoUsableEpochsError
 from sherlockpipe.exomoon.orbits import forecast_moon_mass
-from sherlockpipe.exomoon.planet_derivatives import PlanetDerivatives
 from sherlockpipe.exomoon.planet_figures import PlanetFigures
 from sherlockpipe.exomoon.timing_prior import TimingPrior
 from sherlockpipe.exomoon.transit_fits import TransitFits
@@ -22,7 +21,7 @@ Fold = namedtuple('Fold', ['time', 'flux', 'flux_err', 'exposure'])
 """The epochs of the planet folded on t0: times from t0, fluxes, errors (or None) and exposures."""
 
 
-class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
+class PlanetModel(TransitFits, TimingPrior, PlanetFigures):
     """The planet stage: fold fit of the transit shape, per-epoch mid-times, the planet
     subtraction and the derivatives of the subtracted model that the joint fit corrects.
     """

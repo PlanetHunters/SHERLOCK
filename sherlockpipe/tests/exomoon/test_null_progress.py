@@ -21,6 +21,12 @@ class StubNulls(NullDistribution):
     def trim_half_window(self, mass):
         return 1.0
 
+    def max_moon_period(self, mass):
+        return 2.0
+
+    def moving_use_gpu(self, prep=None):
+        return False
+
     def search_input(self, *args):
         class Window:
             half_moon_max_orbit_transit_duration = 1.0
@@ -49,7 +55,7 @@ def progress_lines(caplog):
 
 def test_null_loop_logs_progress_about_every_tenth(caplog):
     caplog.set_level(logging.INFO)
-    snrs = StubNulls().run_nulls(None, np.array([1.0, 2.0]))
+    snrs = StubNulls().run_nulls(None)
     lines = progress_lines(caplog)
     # Every ceil(25 / 10) = 3 runs, not at the last one, which the summary line reports.
     assert [int(line.split()[2].split('/')[0]) for line in lines] == [3, 6, 9, 12, 15, 18, 21, 24]
@@ -64,7 +70,7 @@ def test_progress_is_silent_when_logging_was_off_before(caplog):
     previous = logging.root.manager.disable
     logging.disable(logging.INFO)
     try:
-        StubNulls().run_nulls(None, np.array([1.0, 2.0]))
+        StubNulls().run_nulls(None)
     finally:
         logging.disable(previous)
     assert progress_lines(caplog) == []

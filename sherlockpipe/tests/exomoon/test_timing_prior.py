@@ -217,24 +217,6 @@ def test_the_shift_can_be_switched_off(tmp_path):
     assert np.max(np.abs(np.array(emls.planet_mid_times()) - np.array(emls.bary_t0s))) > 20 * MINUTE
 
 
-def test_the_planet_columns_follow_the_shifted_epochs(tmp_path):
-    """The depth, mid-time and shape columns the joint fit uses are centred on the planet in the shifted
-    frame (the mid-time column was once left on the unshifted times, and the joint fit then took 16 % of
-    a moon on KOI-94.01 with a 60-min TTV)."""
-    truth, shifts, data = strong_ttv_fixture()
-    emls = emls_for(tmp_path, data, t14(truth), skip_fold_fit=True, ttv_prior_width=TINY_MOON_TTV)
-    time = emls.subtract_planet_transit(*data[1:])[0]
-
-    depth = np.abs(emls.planet_depth_derivative(time))
-    t0_column, epoch_index = emls.planet_t0_derivative(time)
-    shape = np.abs(emls.planet_shape_derivatives(time)).sum(axis=1)
-    for index, t0 in enumerate(emls.bary_t0s):
-        near = np.abs(time - t0) < 1
-        for column in (depth[near], np.abs(t0_column[near]), shape[near]):
-            centre = np.sum(time[near] * column) / np.sum(column)
-            assert abs(centre - t0) < 5 * MINUTE  # the bug put them up to 30 min off
-        assert np.all(epoch_index[near & (np.abs(t0_column) > 0)] == index)
-
 
 def test_the_pre_pass_keeps_the_timing_of_the_planet_itself(tmp_path):
     """ttv_timing_model is fitted after the windows follow the pre-pass offsets, so it only holds the
@@ -275,8 +257,7 @@ def test_the_moving_search_puts_each_planet_at_its_fitted_mid_time(tmp_path):
     ephemeris once a timing model is fitted). It once did the latter and took 30-240 min companion TTVs for moons
     of SNR 14-38 (2026-12-05)."""
     truth, shifts, data = strong_ttv_fixture()
-    emls = emls_for(tmp_path, data, t14(truth), skip_fold_fit=True, ttv_prior_width=TINY_MOON_TTV,
-                    moving_moon=True)
+    emls = emls_for(tmp_path, data, t14(truth), skip_fold_fit=True, ttv_prior_width=TINY_MOON_TTV)
     emls.subtract_planet_transit(*data[1:])
     assert emls.ttv_model["name"] == "sinusoid"
 
@@ -298,7 +279,7 @@ def moving_snr_without_ttv(tmp_path_factory):
     noise = np.sqrt(t14(truth) / CADENCE) * truth.rp ** 2 / 30
     data = curve(truth, epochs=20, noise=noise, shifts=np.zeros(20), seed=5)
     emls = emls_for(tmp_path_factory.mktemp("no_ttv"), data, t14(truth), skip_fold_fit=True,
-                    ttv_prior_width=TINY_MOON_TTV, moving_moon=True, exposure_time=None)  # module scope: no conftest default
+                    ttv_prior_width=TINY_MOON_TTV, exposure_time=None)  # module scope: no conftest default
     emls.subtract_planet_transit(*data[1:])
     return emls.moving_scan(emls.moving_prepare(*data[1:]))["snr"]
 
@@ -311,7 +292,7 @@ def test_planet_timing_variations_do_not_make_a_moving_moon(tmp_path, moving_snr
     SNR 14-38 and 11 of the 13 catalog candidates came from planets with a fitted timing model)."""
     truth, shifts, data = strong_ttv_fixture()
     emls = emls_for(tmp_path, data, t14(truth), skip_fold_fit=True, ttv_prior_width=TINY_MOON_TTV,
-                    moving_moon=True, moon_windows_follow_ttv=follow)
+                    moon_windows_follow_ttv=follow)
     emls.subtract_planet_transit(*data[1:])
     assert emls.ttv_model["name"] == "sinusoid"
 

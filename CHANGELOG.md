@@ -4,46 +4,60 @@
 
 ### Added
 
-- EMLS figures and report with the moving-moon search show its SNR spectrum, the detection statistic
-  (`moving_spectrum`: the best SNR at every period, scored exactly once more, only when figures or a report are
-  drawn), with the SNR at the false-alarm threshold of its nulls; the template spectrum and map are labelled as
-  diagnostics.
+- EMLS is now the moving-moon search alone. For each hypothesis (moon period, phase) the moon is followed through
+  every transit (its sky position from its orbit, the planet at each measured mid-time) and one amplitude, the moon's
+  (R_m/R_*)^2, is fitted over all epochs together with the planet wobble and the planet freedoms (a depth per epoch;
+  offset, mid-time, a/R*, b^2 and limb darkening shared). The statistic is the square root of the chi-squared gain over
+  the planet freedoms, divided by the red-noise factor, calibrated by the same search on pseudo-epochs (nulls) and
+  vetted by scrambled moon phases. `run_emls` and the command line run it; `moving_device` / `--moving_device` choose
+  the CPU or the GPU.
+- The diagnostics of the selected hypothesis come from the moving model (`moving_fit_best`): radius, moon mid-time and
+  depth per epoch, the SNR of each epoch alone and without it (`epoch_stats`, `single_event`), the share of the moon
+  signal within the planet transit, the planet corrections fitted with the moon (`planet_epoch_depths`,
+  `planet_shape_corrections`) and the share of the moon the planet fit absorbs (`moving_absorbed_fraction`). Aliases
+  come from the moving SNR spectrum, which every run keeps (every period is scored exactly).
+- Figures and report on the moving model: the moving SNR spectrum with the SNR at the false-alarm threshold
+  (`search_overview.png`), the data of every epoch stacked at its moon mid-time (`hypothesis_1.png`), each transit with
+  the moving model (`epochs/`), and the vetting report decides on the detection statistic and `fap_combined`.
 - EMLS moving-moon search on the GPU, optional: `moving_device` ('cpu', the default; 'gpu'; 'auto'). It needs
   numba-cuda and a CUDA GPU (`pip install "numba-cuda[cu13]"`); without a usable GPU, or after a GPU error, the
-  compiled CPU kernel runs, which gives the same results (agreement 1e-13). With the GPU the null and scrambled
-  searches run in the search process; run several targets at once to use the CPUs. On 180 PLATO-like light curves
-  (100 nulls and 100 scrambled searches each) it gave the same detections as the CPU code, in about a tenth of the time.
+  compiled CPU kernel runs, which gives the same results. With the GPU the null and scrambled searches run in the
+  search process; run several targets at once to use the CPUs.
 - EMLS fast mode without figures: `figures=False` (`run_emls(figures=False)`, command line `--no_figures`): no figure
   and no report, the same results and result files.
-- EMLS `templates` (default False with the moving-moon search, True without it): with `templates=False` the real
-  search scores the template grid only at the moving-moon period, at its phases, instead of the whole grid. The detection statistic is
-  the moving SNR, so the detection, the nulls and the false-alarm probabilities do not change; the template
-  diagnostics (template SNR, planet corrections, radius and moon times) then describe the moving hypothesis, the
-  template SNR spectrum is NaN elsewhere and `max_sde` is null. New result key `template_grid_skipped`. The whole
-  template grid was the slowest step of the real search on 1-min light curves (about 17 min of a Kepler injection on
-  one core, with the moving scan on the GPU). `templates=True` scores the whole grid for its spectrum and aliases;
-  `templates=False` requires `moving_moon`.
-- EMLS `null_templates` (default False): with the moving-moon search, the null and scrambled searches no longer run the
-  template search, whose SNR was only kept beside the moving SNR they calibrate (`null_parts` and `scramble_parts`
-  hold NaN for it). This does not change the false-alarm probability and saves a quarter to a third of a run.
-- Experimental, off by default and not part of the validated method: `moving_planet_frame='model'` (the planet of the
-  moving search on the fitted timing model, with nulls that carry the measured planet timing), `ttv_quadratic` (a line
-  plus a curvature among the timing models) and `moving_joint_timing` (a joint photometry and planet-timing term).
-  The timing-model frame lost 18 of 52 moons on the PLATO-like held-out test (the nulls inherit the wobble of a heavy
-  moon from the measured times), so the planet stays at each measured mid-time.
-- EMLS moving-moon search: a planet-timing check of the moon found (`moving_timing`, default on with
-  `moving_moon`). The search takes the moon from the photometry alone, with each planet at its measured mid-time, so a
-  timing variation from another planet cannot make a moon; but then the barycentre wobble of a heavy moon is absorbed
-  by the timing. The check asks whether the moon found predicts the measured planet timing (share of the timing
-  variance its wobble pattern explains, ranked against `moving_timing_draws` random hypotheses on the same times, so
-  it is calibrated without nulls) and `fap_combined` (the better of the photometric `fap_upper` and Fisher's
-  combination with the check, times 2) decides `detected`. A moon the photometry finds alone is never lost. New result
-  keys `fap_combined` and `moving_timing`. Experimental `moving_timing_candidates` (default 1, off): the check may
-  choose among the strongest photometric hypotheses (weighted Bonferroni, the best keeps half of the weight); on 18
-  heavy Kepler moons it recovered 1 at 0.01, with no false alarm on 46 moonless light curves.
+- EMLS planet-timing check of the moon found (`moving_timing`, default on): whether the moon predicts the measured
+  planet timing (share of the timing variance its wobble pattern explains, ranked against `moving_timing_draws` random
+  hypotheses on the same times). `fap_combined` (the better of the photometric `fap_upper` and Fisher's combination
+  with the check, times 2) decides `detected`. New result keys `fap_combined` and `moving_timing`.
+
+### Fixed
+
+- EMLS moving-moon model (from an independent review): the moon crosses the star at the planet speed its offset uses
+  and at the planet's impact parameter with e and w (the circular 2 pi a / P and a cos i before, 27-36 % off in speed at
+  e = 0.3); the moon keeps its own clock in real time instead of being delayed by the planet timing variation (also in
+  injections with a barycentre shift, now equal to Pandora with only t0_bary moved); the planet design has the shared
+  b^2 and limb-darkening columns (the nulls inject the exact planet, so a shape mismatch could pass into the moon); the
+  wobble column is the change of the planet displacement during the transit (the planet already sits at its measured
+  mid-time); the moon dip is averaged over the exposure; the bounded two-amplitude fit finds its exact maximum
+  (`_bounded_best`); a warning when moving_max_phases caps the phase grid; the null early stop accounts for the
+  planet-timing check.
+- EMLS vetting report: the decision, the empirical false alarm and the null panel used the template SNR against the
+  nulls of the moving SNR; the decision is now by the false-alarm probability alone once nulls exist (no SNR floor).
 
 ### Removed
 
+- EMLS template search and everything only it used: the template grid (fixed, adaptive and approximate), the moon
+  templates, the window stacking, the joint template fit with its physical bounds, the SDE spectra, the frozen-moon
+  timing, and the options `period_grid_size`, `radius_grid_size`, `min_orbit_window`, `adaptive_grid`,
+  `grid_tolerance`, `approximate_nulls`, `approximate_search`, `approximate_exact`, `moon_motion`,
+  `physical_planet_bounds`, `free_fit_inflation`, `moving_moon` (always on), `templates`, `null_templates` (and the
+  command-line `--period_grid_size`, `--radius_grid_size`, `--fixed_grid`, `--grid_tolerance`, `--exact_nulls`,
+  `--approximate_search`, `--approximate_exact`), the result keys `sde`, `max_sde`, `null_parts`, `scramble_parts`,
+  `planet_depth_correction_ppm`, `planet_t0_shifts` and the planet-bound keys. The moving search decided the
+  detection since 2026-12-04; the template grid gave only diagnostics and was the slowest step on 1-min data.
+- EMLS experimental options that were rejected or never validated: `moving_planet_frame` (the timing-model frame lost
+  18 of 52 moons on the PLATO-like held-out test), `ttv_quadratic`, `moving_joint_timing`, `moving_timing_candidates`,
+  `moving_epoch_t0`, `moving_epoch_planet`, `moving_rank_bin`, `moving_exact_periods`.
 - The SPOCK stability calculator, which was never used (it was not wired into `run_stability`, `spock` was not
   installed and it used `DataFrame.append`), and `StabilityCalculator.plot_simulation`, which could not run.
 
@@ -313,9 +327,6 @@
 
 ### Fixed
 
-- EMLS report with the moving-moon search: the decision level, the empirical false alarm, the null panel and
-  the null figure used the template SNR (`max_snr`), a diagnostic since the moving SNR became the detection
-  statistic, against nulls of the moving SNR; they now use the detection statistic and `fap_combined`, as `detected`.
 
 - The target info report was not written in a real search: Sherlock passes the window lengths as a numpy array and
   `self.window_lengths or ...` raised `ValueError` (the guard kept the search alive, but the PDF was missing).

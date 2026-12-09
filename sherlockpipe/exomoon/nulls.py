@@ -183,35 +183,16 @@ class NullDistribution:
         return (null_time[order], np.concatenate([piece[1] for piece in pieces])[order],
                 np.concatenate([piece[2] for piece in pieces])[order], epochs, exposures)
 
-    def null_runs_templates(self):
-        """Whether the null and scrambled searches run the template search: always without moving_moon (its SNR is the
-        statistic); with moving_moon only with null_templates True, since the statistic calibrated is then the moving
-        SNR and the template SNR of each null was only kept beside it (null_parts, scramble_parts; NaN when skipped).
-        Skipping it (default) does not change the false-alarm probability and saves a quarter to a third of a run
-        (2026-12-08, PLATO profile)."""
-        return not getattr(self, "moving_moon", False) or bool(getattr(self, "null_templates", False))
-
     def parallel_nulls(self):
-        """True when the null and scrambled searches run several at once, one per process: with the approximate
-        grid (each search then runs in one process), more than one CPU, and not already inside a worker process.
-        The curves (and scrambled phases) are drawn in the same order as in series and the sequential stops are
-        applied in that order, so the SNRs and the stopping point are those of the serial run; a batch can only
-        compute a few searches past the stop, which are discarded."""
+        """True when the null and scrambled searches run several at once, one per process: more than one CPU, not
+        already inside a worker process, and the moving scan on the CPU. The curves (and scrambled phases) are drawn
+        in the same order as in series and the sequential stops are applied in that order, so the SNRs and the
+        stopping point are those of the serial run; a batch can only compute a few searches past the stop, which are
+        discarded. With the moving scan on the GPU the nulls run in this process: a forked worker cannot use the CUDA
+        context of its parent, and spawned workers would rerun the caller's script; run several targets at once to
+        use the CPUs."""
         cpus = getattr(self, "cpus", 1) or 1
-        if getattr(self, "moving_moon", False) and self.moving_use_gpu():
-            # With the moving scan on the GPU the nulls run in this process: a forked worker cannot use the CUDA
-            # context of its parent, and spawned workers would rerun the caller's script. The scans, most of the
-            # cost, are on the GPU; run several targets at once to use the CPUs.
-            return False
-        return bool(getattr(self, "approximate_nulls", False) and cpus > 1
-                    and not multiprocessing.current_process().daemon)
-
-    def null_grid_search(self):
-        """The grid search of the null and scrambled searches: `approximate_grid_search` with approximate_nulls
-        (default), else the exact `grid_search`."""
-        if getattr(self, "approximate_nulls", False):
-            return self.approximate_grid_search(progress=False)
-        return self.grid_search(progress=False)
+        return bool(cpus > 1 and not multiprocessing.current_process().daemon and not self.moving_use_gpu())
 
     def null_planet_params(self):
         """Return the fitted planet model that the null searches inject and subtract."""
@@ -254,26 +235,11 @@ class NullDistribution:
             null.time, null.flux, null.flux_err = null.remove_non_transit_flux(
                 null.time, null.flux, null.flux_err, null.bary_t0s, np.max(null.planet_mass_grid))
             before_subtraction = (null.time, null.flux, null.flux_err)
-            null.time, null.flux, null.flux_err = null.subtract_planet_transit(null.time, null.flux, null.flux_err,
-                                                                               mode=self.subtract_mode)
-            moving = None
-            if getattr(self, "moving_moon", False):
-                moving = null.moving_scan(null.moving_prepare(*before_subtraction))
-            best = None
-            if self.null_runs_templates():
-                null.build_search_templates()
-                period_grid, alpha_grid, _, residuals = null.null_grid_search()
-                best = null.select_best(period_grid, alpha_grid,
-                                        self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
-        value = np.nan if best is None else best[3]
-        if not getattr(self, "moving_moon", False):
-            return value
-        # With the moving-moon search: (detection statistic, template SNR, moving SNR), so `run_nulls` can keep the
-        # two parts (null_parts) besides the statistic it calibrates, the moving SNR (see `search_run`).
-        moving_snr = np.nan if moving is None else float(moving["snr"])
-        return (moving_snr, float(value), moving_snr)
+            null.subtract_planet_transit(null.time, null.flux, null.flux_err, mode=self.subtract_mode)
+            moving = null.moving_scan(null.moving_prepare(*before_subtraction))
+        return np.nan if moving is None else float(moving["snr"])
 
-    def run_nulls(self, before_trim, period_grid, observed_snr=None):
+    def run_nulls(self, before_trim, observed_snr=None):
         """Return the null distribution of the detection SNR from null_runs pseudo-epoch searches (audit item H10).
 
         Each null search uses windows of this light curve placed away from the planet transits
@@ -292,8 +258,6 @@ class NullDistribution:
         ----------
         before_trim : ExoMoonLeastSquares
             Copy of this search before the epochs were trimmed.
-        period_grid : numpy.ndarray
-            Moon period grid of the real search.
         observed_snr : float, optional
             SNR of the real search, needed for the sequential stop.
 
@@ -305,7 +269,8 @@ class NullDistribution:
         self.null_stopped_early = False
         self.null_stopped_clear = False
         trim_half_window = self.trim_half_window(np.max(self.planet_mass_grid))
-        search_half_window = self.search_input(period_grid[-1], 0.0, self.planet_mass, period_grid[-1],
+        max_period = self.max_moon_period(np.max(self.planet_mass_grid))
+        search_half_window = self.search_input(max_period, 0.0, self.planet_mass, max_period,
                                                self.planet_impact_param).half_moon_max_orbit_transit_duration
         exclusion = trim_half_window + search_half_window
         offsets = self.null_offsets(trim_half_window, exclusion)
@@ -319,9 +284,6 @@ class NullDistribution:
                             "moon, so no false-alarm probability is given", trim_half_window, search_half_window,
                             self.planet_period)
             return []
-        logging.info("Null searches scored %s", "with the approximate grid (exact fit of the %d best ranked "
-                     "hypotheses and the phases of the best period)" % self.approximate_exact
-                     if getattr(self, "approximate_nulls", False) else "exactly on every hypothesis")
         logging.info("Null distribution: %d searches on pseudo-epochs offset %.2f-%.2f d from each transit "
                      "(%d independent offsets with data per epoch)", self.null_runs, offsets[0], offsets[-1],
                      self.null_independent_offsets)
@@ -332,7 +294,6 @@ class NullDistribution:
             return []
         rng = np.random.default_rng(self.null_seed)
         snrs, failed = [], 0
-        self.null_parts = []  # [statistic, template SNR, moving SNR] per null with moving_moon
         previous_disable = logging.root.manager.disable
         start = clock.monotonic()
         logging.disable(logging.WARNING)
@@ -361,9 +322,6 @@ class NullDistribution:
                             results.append(np.nan)
                 for snr in results:
                     run += 1
-                    if isinstance(snr, tuple):
-                        self.null_parts.append(list(snr))
-                        snr = snr[0]
                     if snr is None:
                         failed += 1
                         log_progress("Null searches", run, self.null_runs, failed, snrs, start, previous_disable)
@@ -558,7 +516,6 @@ class NullDistribution:
         """
         self.scramble_stopped_early = False
         self.scramble_stopped_clear = False
-        self.scramble_parts = []  # [statistic, template SNR, moving SNR] per scrambled search with moving_moon
         epochs = [float(t0) for t0 in self.bary_t0s]
         if len(epochs) < MIN_SCRAMBLE_EPOCHS:
             logging.warning("No scrambled nulls: %d epochs, fewer than %d, leave too few distinct phase permutations",
@@ -590,13 +547,10 @@ class NullDistribution:
                     results = pool.map(_scramble_worker, maps, chunksize=1)
                 else:
                     results = [_scramble_worker_serial(self, item) for item in maps]
-                for value in results:
+                for snr in results:
                     run += 1
-                    snr = value[0] if isinstance(value, tuple) else value
                     if np.isfinite(snr):
                         snrs.append(float(snr))
-                        if isinstance(value, tuple):
-                            self.scramble_parts.append([float(v) for v in value])
                     log_progress("Scrambled nulls", run, self.scramble_runs, run - len(snrs), snrs, start,
                                  previous_disable)
                     if self.null_can_stop(snrs, observed_snr, self.scramble_runs):
@@ -611,8 +565,6 @@ class NullDistribution:
             if pool is not None:
                 pool.terminate()
                 pool.join()
-            self.moon_phase_map = None
-            self._search_stack_cache = None
             logging.disable(previous_disable)
         if snrs:
             logging.info("Scrambled-null SNR over %d runs%s: median %.2f, 95th percentile %.2f, largest %.2f",
@@ -622,31 +574,12 @@ class NullDistribution:
         return snrs
 
     def scrambled_statistic(self, phase_map, order):
-        """Detection statistic of one scrambled-phase search: the template SNR, or with moving_moon the tuple
-        (statistic = moving SNR, template SNR, moving SNR) as `null_statistic`.
-
-        The template search takes the phases through moon_phase_map; the moving-moon search through its prepared
-        curve (moving_prep) with the epochs that set the moon phase permuted by order, the same permutation, so
-        the planet columns and the data of every epoch stay and only the moon orbit loses its coherence.
-        """
-        self.moon_phase_map = phase_map
-        self._search_stack_cache = None
-        best = None
-        try:
-            if self.null_runs_templates():
-                period_grid, alpha_grid, _, residuals = self.null_grid_search()
-                best = self.select_best(period_grid, alpha_grid,
-                                        self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
-        finally:
-            self.moon_phase_map = None
-            self._search_stack_cache = None
-        template = np.nan if best is None else float(best[3])
-        if not getattr(self, "moving_moon", False):
-            return template
+        """Detection statistic of one scrambled-phase search: the moving SNR on the prepared curve (moving_prep) with
+        the epochs that set the moon phase permuted by order, so the planet columns and the data of every epoch stay
+        and only the moon orbit loses its coherence. phase_map is kept for the record of the permutation."""
         prep = getattr(self, "moving_prep", None)
         moving = None if prep is None else self.moving_scan(scrambled_moving_prep(prep, order))
-        moving_snr = np.nan if moving is None else float(moving["snr"])
-        return (moving_snr, float(template), moving_snr)
+        return np.nan if moving is None else float(moving["snr"])
 
     def assess_scrambled_false_alarm(self, snr):
         """Set scramble_fap, scramble_fap_empirical, scramble_fap_upper and scramble_passed for an SNR.

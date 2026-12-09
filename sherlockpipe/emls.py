@@ -30,15 +30,6 @@ def parse_args(argv=None):
                     help="Smallest moon radius in Earth radii. Default: planet radius / 20.")
     ap.add_argument('--max_moon_radius', type=float, default=None,
                     help="Largest moon radius in Earth radii. Default: planet radius / 2.")
-    ap.add_argument('--period_grid_size', type=int, default=10000,
-                    help="Number of moon periods searched with --fixed_grid.")
-    ap.add_argument('--fixed_grid', action='store_true',
-                    help="Search period_grid_size log-spaced periods x 25 phases instead of the grid set by the "
-                         "physical scenario of the target.")
-    ap.add_argument('--grid_tolerance', type=float, default=0.25,
-                    help="Largest moon shift, as a fraction of the moon transit duration, that the nearest point of "
-                         "the adaptive grid may leave.")
-    ap.add_argument('--radius_grid_size', type=int, default=20, help="Number of moon radius templates.")
     ap.add_argument('--curve', type=int, default=None,
                     help="SHERLOCK curve number (lc_<curve>.csv), used as is unless 0. Default: lc_0.csv, the curve "
                          "before SHERLOCK detrending, detrended by EMLS with the moon windows masked.")
@@ -92,16 +83,9 @@ def parse_args(argv=None):
     ap.add_argument('--null_clear_fap', type=float, default=1e-3,
                     help="Stop the null and scrambled searches once the signal is clear: none of at least 20 reaches "
                          "the observed SNR and the upper false-alarm probability is below this value. 0 runs them all.")
-    ap.add_argument('--exact_nulls', action='store_true',
-                    help="Score every hypothesis of every null and scrambled search exactly. By default the nulls use "
-                         "the approximate grid: all hypotheses ranked by an approximate joint fit, the best ranked "
-                         "ones scored exactly (same maximum SNR whenever the exact best is among them).")
-    ap.add_argument('--approximate_search', action='store_true',
-                    help="Use the approximate grid in the real search too (the selected hypothesis and its SNR stay "
-                         "exact; the spectra are approximate outside the exactly scored cells). Default: every "
-                         "hypothesis of the real search scored exactly.")
-    ap.add_argument('--approximate_exact', type=int, default=50,
-                    help="Best ranked hypotheses the approximate grid scores exactly, default 50.")
+    ap.add_argument('--moving_device', default='cpu', choices=['cpu', 'gpu', 'auto'],
+                    help="Where the moving-moon scan runs: cpu (default), gpu (needs numba-cuda and a CUDA GPU; the CPU "
+                         "when none is usable) or auto. The results agree up to rounding.")
     ap.add_argument('--no_figures', action='store_true',
                     help="Fast mode: draw no figure and write no report (same results and emls_results.json).")
     ap.add_argument('--exclude_epochs', type=float, nargs='+', default=None,
@@ -113,12 +97,10 @@ def parse_args(argv=None):
 if __name__ == '__main__':
     args = parse_args()
     run_emls(args.object_dir, args.candidate, args.mask_candidates, args.planet_mass, args.min_moon_radius,
-             args.max_moon_radius, args.period_grid_size, args.radius_grid_size, args.cpus, args.curve, args.lc_file,
+             args.max_moon_radius, args.cpus, args.curve, args.lc_file,
              args.use_fit, args.max_moon_density, args.subtract_mode, args.exposure_time, args.ttv_prior_minutes,
              args.null_runs, args.fap_threshold, args.detrend_window, args.detrend_mask, args.impact_param,
              args.fix_impact_param, args.null_stop_fap or None, args.scramble_runs,
-             args.scramble_trigger_fap or None, adaptive_grid=False if args.fixed_grid else None,
-             grid_tolerance=args.grid_tolerance, exclude_epochs=args.exclude_epochs,
-             null_clear_fap=args.null_clear_fap or None, approximate_nulls=not args.exact_nulls,
-             approximate_search=args.approximate_search, approximate_exact=args.approximate_exact,
+             args.scramble_trigger_fap or None, exclude_epochs=args.exclude_epochs,
+             null_clear_fap=args.null_clear_fap or None, moving_device=args.moving_device,
              figures=not args.no_figures)

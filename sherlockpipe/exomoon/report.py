@@ -17,7 +17,7 @@ It gathers on a few dense pages what a vetter needs to judge the selected moon h
 Everything comes from the state the run leaves on the `ExoMoonLeastSquares` object (the ``report_*``
 attributes the stages keep when `run` is asked for the report) and from its results; the report computes
 no search quantity again, it only measures the vetting flags below. The moon model is always drawn as the
-batman template that EMLS fits, never as a box.
+moving-moon model EMLS fits (the moon followed through each transit, with the planet wobble), never as a box.
 
 The report must never break a run: `write_report_safely` (and `ExoMoonLeastSquares.write_report`) catch
 everything but KeyboardInterrupt, each page is drawn in its own guard and replaced by a short note when it
@@ -133,10 +133,7 @@ def _ppm(flux):
 # ======================================================================================================================
 
 def detection_snr(emls):
-    """The SNR the decision is made on: the detection statistic (the moving-moon SNR with moving_moon), else max_snr.
-
-    With moving_moon the template SNR (max_snr) is only a diagnostic; the nulls calibrate the moving SNR, so the
-    decision, the empirical false alarm and the null figure use this one."""
+    """The SNR the decision is made on: the detection statistic, the moving-moon SNR the nulls calibrate."""
     value = getattr(emls, "detection_statistic", None)
     return value if _finite(value) else getattr(emls, "max_snr", None)
 
@@ -151,14 +148,15 @@ def detection_fap(emls):
 def decision_level(snr, fap_upper, snr_floor=SNR_PRE_CANDIDATE, fap_candidate=FAP_CANDIDATE, fap_weak=FAP_WEAK):
     """Return the decision level of a search: 'candidate', 'weak candidate', 'pre-candidate' or 'none'.
 
-    A pre-candidate has SNR >= snr_floor. With nulls (fap_upper given) it is a candidate when
-    fap_upper < fap_candidate, a weak candidate when fap_candidate <= fap_upper < fap_weak, and 'none'
-    otherwise; without nulls it stays a 'pre-candidate', whose significance is not measured.
+    With nulls (a false-alarm probability given) the probability alone decides: a candidate below fap_candidate, a
+    weak candidate below fap_weak, 'none' otherwise (the SNR floor of the template search, 2026-12-09, no longer
+    applies: the nulls calibrate the SNR). Without nulls a search with SNR >= snr_floor is a 'pre-candidate', whose
+    significance is not measured.
     """
-    if not _finite(snr) or float(snr) < snr_floor:
+    if not _finite(snr):
         return "none"
     if not _finite(fap_upper):
-        return "pre-candidate"
+        return "pre-candidate" if float(snr) >= snr_floor else "none"
     if float(fap_upper) < fap_candidate:
         return "candidate"
     if float(fap_upper) < fap_weak:
@@ -270,14 +268,6 @@ def _planet_mid_times(emls):
         return [float(t) for t in getattr(emls, "bary_t0s", [])]
 
 
-def moon_template(emls, time, moon_t0):
-    """The EMLS moon template (batman, at the selected radius) at these times, centred on moon_t0."""
-    moon = emls.report_moon
-    params = moon["moon_params"]
-    params.t0 = moon_t0
-    return emls.transit_model(params, time, emls.exposure_at(time)).light_curve(params)
-
-
 def derive(emls):
     """Measure the vetting quantities of a finished run; every entry is None when it cannot be measured."""
     out = {"epochs": [], "in_transit_fraction": None, "moon_depth": None, "template_depth": None,
@@ -288,52 +278,35 @@ def derive(emls):
     out["empirical"] = empirical_false_alarm(snr, getattr(emls, "null_snrs", None))
     if _finite(getattr(emls, "planet_rp_over_rstar", None)):
         out["planet_depth"] = float(emls.planet_rp_over_rstar) ** 2
-    stacks = getattr(emls, "report_stacks", None) or []
-    if stacks:
-        stack = stacks[0]
-        if len(stack["it_flux"]) and len(stack["oot_flux"]):
-            out["moon_depth"] = float(np.mean(stack["oot_flux"]) - np.mean(stack["it_flux"]))
-        if len(stack["model"]):
-            out["template_depth"] = float(1 - np.min(stack["model"]))
+    moving = getattr(emls, "report_moving", None)
+    if moving is not None and len(moving["model"]):
+        # The deepest point of the fitted moon model (moon and wobble) over all epochs.
+        out["moon_depth"] = out["template_depth"] = float(1 - np.min(moving["model"]))
     input_curve = getattr(emls, "report_input_curve", None)
     if input_curve is not None:
         out["gaps"] = data_gaps(input_curve[0])
-    moon_duration = 2 * state.get("half_moon_duration", 0.0)
+    moon_duration = 2 * (state.get("half_moon_duration") or 0.0)
     near_limit = max(EDGE_MIN_DAYS, moon_duration)
     out["edge_limit"] = near_limit
-    mids = _planet_mid_times(emls)
-    frame_t0s = state.get("frame_t0s") or []
-    real_t0s = list(getattr(emls, "recovered_t0s", None) or [])
-    shifts = getattr(emls, "barycentre_shifts", None) or [0.0] * len(emls.bary_t0s)
-    stats_by_t0 = {round(s["t0"], 6): s for s in (getattr(emls, "epoch_stats", None) or [])}
-    moon = getattr(emls, "report_moon", None)
-    templates_time, templates_model = [], []
-    half_window = max(state.get("half_max_orbit_duration", 0.0), 1.5 * emls.planet_duration)
+    centres = list(moving["centres"]) if moving is not None else _planet_mid_times(emls)
+    moon_t0s = list(getattr(emls, "recovered_t0s", None) or [])
+    stats_list = list(getattr(emls, "epoch_stats", None) or [])
     for i, t0 in enumerate(emls.bary_t0s):
-        entry = {"t0": float(t0), "planet_mid": mids[i] if i < len(mids) else float(t0),
-                 "moon_t0": frame_t0s[i] if i < len(frame_t0s) else None,
-                 "moon_t0_real": real_t0s[i] if i < len(real_t0s) else None,
-                 "shift": float(shifts[i]) if i < len(shifts) else 0.0, "edge": None, "edge_kind": None,
+        moon_t0 = moon_t0s[i] if i < len(moon_t0s) else None
+        entry = {"t0": float(t0), "planet_mid": float(centres[i]) if i < len(centres) else float(t0),
+                 "moon_t0": moon_t0, "moon_t0_real": moon_t0, "shift": 0.0, "edge": None, "edge_kind": None,
                  "step": None, "step_error": None, "in_transit_fraction": None}
-        epoch_stat = stats_by_t0.get(round(float(t0), 6), {})
-        entry.update(snr=epoch_stat.get("snr"), loo_snr=epoch_stat.get("loo_snr"), depth=epoch_stat.get("depth"))
-        if input_curve is not None and entry["moon_t0_real"] is not None:
-            distance, kind, gap = edge_distance(entry["moon_t0_real"], input_curve[0])
+        stat = stats_list[i] if i < len(stats_list) else {}
+        entry.update(snr=stat.get("snr"), loo_snr=stat.get("loo_snr"),
+                     depth=None if stat.get("depth") is None else stat["depth"] / 1e6,
+                     in_transit_fraction=stat.get("in_transit_fraction"))
+        if input_curve is not None and moon_t0 is not None:
+            distance, kind, gap = edge_distance(moon_t0, input_curve[0])
             entry.update(edge=float(distance), edge_kind=kind, near_edge=bool(distance < near_limit))
             if gap is not None:
                 entry["step"], entry["step_error"] = flux_step(input_curve[0], input_curve[1], gap)
-        if moon is not None and entry["moon_t0"] is not None:
-            window = np.abs(emls.time - t0) < half_window
-            if np.any(window):
-                model = moon_template(emls, emls.time[window], entry["moon_t0"])
-                entry["in_transit_fraction"] = in_transit_fraction(emls.time[window], model, [entry["planet_mid"]],
-                                                                   emls.planet_duration)
-                templates_time.append(emls.time[window])
-                templates_model.append(model)
         out["epochs"].append(entry)
-    if templates_time:
-        out["in_transit_fraction"] = in_transit_fraction(np.concatenate(templates_time),
-                                                         np.concatenate(templates_model), mids, emls.planet_duration)
+    out["in_transit_fraction"] = getattr(emls, "planet_overlap_fraction", None)
     return out
 
 
@@ -391,16 +364,10 @@ def compute_flags(emls, derived):
 
     def in_transit():
         fraction = derived.get("in_transit_fraction")
-        return _flag("Moon template in transit (T14)", _fmt(fraction, ".2f"), f"<= {IN_TRANSIT_WARN:g}",
+        return _flag("Moon signal in transit (T14)", _fmt(fraction, ".2f"), f"<= {IN_TRANSIT_WARN:g}",
                      None if fraction is None else fraction > IN_TRANSIT_WARN,
                      "signal rests on the planet subtraction" if fraction is not None and fraction > IN_TRANSIT_WARN
                      else "")
-
-    def overlap():
-        value = getattr(emls, "planet_overlap_fraction", None)
-        mean = getattr(emls, "planet_overlap_mean", None)
-        return _flag("Epochs: moon window on transit", _fmt(value, ".2f") + f" (mean {_fmt(mean, '.2f')})",
-                     f"<= {OVERLAP_WARN:g}", None if value is None else value > OVERLAP_WARN)
 
     def absorbed():
         value = getattr(emls, "absorbed_fraction", None)
@@ -410,8 +377,13 @@ def compute_flags(emls, derived):
         return _flag("Absorbed fraction", _fmt(value, ".2f"), f"0-{ABSORBED_WARN:g}", warn,
                      note)
 
+    def mean_depth_correction():
+        """The mean planet depth correction per epoch fitted with the best moon (ppm), or None."""
+        depths = [d["depth_ppm"] for d in (getattr(emls, "planet_epoch_depths", None) or []) if _finite(d["depth_ppm"])]
+        return float(np.mean(depths)) if depths else None
+
     def depth_correction_moon():
-        value = getattr(emls, "planet_depth_correction", None)
+        value = mean_depth_correction()
         if not _finite(value) or not _finite(moon_depth) or moon_depth <= 0:
             return _flag("Depth correction / moon depth", f"{_fmt(value, '+.0f')} ppm", "", None)
         ratio = abs(float(value)) / (moon_depth * 1e6)
@@ -419,7 +391,7 @@ def compute_flags(emls, derived):
                      f"<= {DEPTH_CORRECTION_MOON_WARN:g}", ratio > DEPTH_CORRECTION_MOON_WARN)
 
     def depth_correction_planet():
-        value = getattr(emls, "planet_depth_correction", None)
+        value = mean_depth_correction()
         depth = derived.get("planet_depth")
         if not _finite(value) or not _finite(depth) or depth <= 0:
             return _flag("Depth correction / planet depth", "n/a", "", None)
@@ -558,7 +530,7 @@ def compute_flags(emls, derived):
             return _flag("Warnings logged by EMLS", "n/a", "0", None)
         return _flag("Warnings logged by EMLS", str(len(messages)), "0", bool(messages), "listed on page 1")
 
-    for builder in (single_event, epoch_count, strongest_epoch, edges, steps, in_transit, overlap, absorbed,
+    for builder in (single_event, epoch_count, strongest_epoch, edges, steps, in_transit, absorbed,
                     depth_correction_moon, depth_correction_planet, shape_correction, shape_check, fold_fit, rms_flags,
                     timing, coverage, period_constrained, aliases, red_noise, radius_range, gumbel_fit, scrambled,
                     model_validity, logged_warnings):
@@ -717,25 +689,23 @@ def summary_page(emls, derived):
         ("Moon period P_m", f"{_fmt(emls.recovered_period, '.4f')} d"),
         ("Phase alpha", f"{_fmt(emls.recovered_alpha, '.2f')} rad"),
         ("Radius", f"{_fmt(emls.best_snr_radius, '.2f')} R_earth (range {emls.min_radius:.2f}-{emls.max_radius:.2f})"),
-        ("Depth box / template", f"{_fmt((derived['moon_depth'] or np.nan) * 1e6, '.0f')} / "
-                                 f"{_fmt((derived['template_depth'] or np.nan) * 1e6, '.0f')} ppm"),
+        ("Moon depth (model)", f"{_fmt((derived['moon_depth'] or np.nan) * 1e6, '.0f')} ppm"),
         ("Moon duration", f"{_fmt(moon_duration * 24, '.2f')} h"),
         ("Max offset tau", f"{_fmt(emls.best_tau, '.3f')} d"),
-        ("SNR (beta-corrected)", f"{_fmt(detection_snr(emls), '.2f')}" + (
-            f" (template {_fmt(emls.max_snr, '.2f')}, diagnostic)" if getattr(emls, "moving_moon", False) else "")),
+        ("SNR (beta-corrected)", f"{_fmt(detection_snr(emls), '.2f')}"),
         ("beta (measured)", f"{_fmt(emls.red_noise_factor, '.2f')} ({_fmt(emls.red_noise_measured, '.2f')})"),
-        ("SDE (diagnostic)", f"{_fmt(emls.sde, '.2f')}"),
-        ("Planet depth corr.", f"{_fmt(emls.planet_depth_correction, '+.0f')} ppm"),
-        ("Grid", f"{len(state.get('period_grid', []))} periods "
-                 f"{_fmt(state['period_grid'][0] if len(state.get('period_grid', [])) else None, '.3f')}-"
-                 f"{_fmt(state['period_grid'][-1] if len(state.get('period_grid', [])) else None, '.2f')} d, "
-                 f"{len(state.get('alpha_grid', []))} phases"),
+        ("Mass ratio q", _fmt(None if emls.moving_fit is None else emls.moving_fit["q"], '.3g')),
+        ("Grid", "n/a" if not emls.moving_result else
+         f"{emls.moving_result['periods']} periods {emls.moving_result['period_range'][0]:.3f}-"
+         f"{emls.moving_result['period_range'][1]:.2f} d, {emls.moving_result['hypotheses']} hypotheses"),
     ]
     _kv_block(fig.add_subplot(grid[0, 1]), "Selected moon hypothesis", search_rows, value_x=0.47)
     k, n, empirical, largest = derived["empirical"]
     significance = [
         ("Decision", derived['decision']),
-        ("Rule", f"SNR >= {SNR_PRE_CANDIDATE:g}; FAP_up < {FAP_CANDIDATE:g} / {FAP_WEAK:g}"),
+        ("Rule", f"FAP < {FAP_CANDIDATE:g} candidate, < {FAP_WEAK:g} weak (combined with timing)"),
+        ("FAP combined (timing)", f"{_fmt(emls.fap_combined, '.3g')} (timing p "
+                                  f"{_fmt((emls.moving_timing or {}).get('p'), '.3g')})"),
         ("FAP (Gumbel fit)", _fmt(emls.fap, '.3g')),
         ("FAP upper (boot. 95%)", _fmt(emls.fap_upper, '.3g')),
         ("FAP empirical", f"{_fmt(empirical, '.3g')} (k = {_fmt(k, '.0f')}, N = {n})"),
@@ -762,7 +732,7 @@ def summary_page(emls, derived):
                  transform=warn_ax.transAxes, linespacing=1.15)
     _flag_table(fig.add_subplot(bottom[0]), compute_flags(emls, derived))
     right = GridSpecFromSubplotSpec(2, 1, subplot_spec=grid[1, 3], hspace=0.45)
-    for draw, spec in ((_null_panel, grid[0, 3]), (_spectrum_panel, right[0]), (_map_panel, right[1])):
+    for draw, spec in ((_null_panel, grid[0, 3]), (_spectrum_panel, right[0]), (_epoch_snr_panel, right[1])):
         ax = fig.add_subplot(spec)
         try:
             draw(ax, emls, derived)
@@ -798,58 +768,24 @@ def _null_panel(ax, emls, derived):
 
 
 def _spectrum_panel(ax, emls, derived):
-    state = emls.report_state
-    moving = state.get("moving_spectrum")
-    if moving is not None:
-        # The moving-moon SNR is the detection statistic: its spectrum, the SNR at the false-alarm threshold of
-        # its nulls and the aliases of its period.
-        ax.plot(moving["periods"], moving["snr"], color=REFERENCE_COLOR, linewidth=0.6, rasterized=True)
-        ax.axvline(moving["period"], color=MODEL_COLOR, linewidth=1.2, label=f"selected {moving['period']:.3f} d")
-        for i, alias in enumerate(moving.get("aliases", [])[:6]):
-            ax.axvline(alias, color=MODEL_COLOR, linestyle=':', linewidth=0.9, label="sampling aliases" if i == 0 else None)
-        nulls = np.array([v for v in (getattr(emls, "null_snrs", None) or []) if _finite(v)], dtype=float)
-        if len(nulls) >= 3:
-            threshold = stats.gumbel_r.isf(emls.fap_threshold, *stats.gumbel_r.fit(nulls))
-            ax.axhline(threshold, color=NOISE_COLOR, linestyle='-.', linewidth=0.9,
-                       label=f"SNR at FAP {emls.fap_threshold:g}")
-        ax.set_xscale('log')
-        ax.set_xlabel("Moon period (d)")
-        ax.set_ylabel("Best SNR over phase")
-        ax.set_title("Moving-moon SNR spectrum (detection statistic)")
-        ax.legend(loc='upper left', fontsize=5.8)
-        _style(ax)
+    moving = (getattr(emls, "report_state", None) or {}).get("moving_spectrum")
+    if moving is None:
+        _note_axis(ax, "No moving-moon spectrum.")
         return
-    periods, spectrum = state["period_grid"], state["snr_spectrum"]
-    ax.plot(periods, spectrum, color=REFERENCE_COLOR, linewidth=0.6, rasterized=True)
-    ax.axvline(state["best_period"], color=MODEL_COLOR, linewidth=1.2, label=f"selected {state['best_period']:.3f} d")
-    for i, alias in enumerate([a for a in (emls.aliases or []) if a["k"] != 0 or a["mirror"]][:6]):
-        ax.axvline(alias["period"], color=MODEL_COLOR, linestyle=':', linewidth=0.9,
-                   label="aliases (sampling, mirror)" if i == 0 else None)
-    if _finite(emls.max_snr):
-        ax.axhline(SNR_PRE_CANDIDATE, color=NOISE_COLOR, linestyle='-.', linewidth=0.9,
-                   label=f"pre-candidate SNR {SNR_PRE_CANDIDATE:g}")
+    ax.plot(moving["periods"], moving["snr"], color=REFERENCE_COLOR, linewidth=0.6, rasterized=True)
+    ax.axvline(moving["period"], color=MODEL_COLOR, linewidth=1.2, label=f"selected {moving['period']:.3f} d")
+    for i, alias in enumerate(moving.get("aliases", [])[:6]):
+        ax.axvline(alias, color=MODEL_COLOR, linestyle=':', linewidth=0.9, label="sampling aliases" if i == 0 else None)
+    nulls = np.array([v for v in (getattr(emls, "null_snrs", None) or []) if _finite(v)], dtype=float)
+    if len(nulls) >= 3:
+        threshold = stats.gumbel_r.isf(emls.fap_threshold, *stats.gumbel_r.fit(nulls))
+        ax.axhline(threshold, color=NOISE_COLOR, linestyle='-.', linewidth=0.9, label=f"SNR at FAP {emls.fap_threshold:g}")
     ax.set_xscale('log')
     ax.set_xlabel("Moon period (d)")
-    ax.set_ylabel("Best SNR over alpha")
-    ax.set_title("SNR spectrum")
+    ax.set_ylabel("Best SNR over phase")
+    ax.set_title("Moving-moon SNR spectrum (detection statistic)")
     ax.legend(loc='upper left', fontsize=5.8)
     _style(ax)
-
-
-def _map_panel(ax, emls, derived):
-    state = emls.report_state
-    mesh = ax.pcolormesh(state["period_grid"], state["alpha_grid"], np.ma.masked_invalid(state["snr_matrix"]),
-                         cmap=COLORMAP, shading='nearest', rasterized=True)
-    ax.figure.colorbar(mesh, ax=ax, pad=0.01, label="SNR")
-    ax.scatter([state["best_period"]], [state["best_alpha"]], s=40, facecolors='none', edgecolors='white',
-               linewidths=2.2)
-    ax.scatter([state["best_period"]], [state["best_alpha"]], s=40, facecolors='none', edgecolors=MODEL_COLOR,
-               linewidths=1.1)
-    ax.set_xscale('log')
-    ax.set_xlabel("Moon period (d)")
-    ax.set_ylabel("alpha (rad)")
-    ax.set_title("Template SNR over period and phase (diagnostic)" if getattr(emls, "moving_moon", False)
-                 else "SNR over period and phase")
 
 
 def _binned_overlay(ax, x, y, bins, label=None):
@@ -954,20 +890,19 @@ EPOCH_ROWS_PER_PAGE = 4
 
 
 def _moon_window_half(emls):
-    state = emls.report_state
-    return max(state["half_max_orbit_duration"], 1.5 * emls.planet_duration)
+    """Half width of the shown window: the widest moon window, at least 1.5 planet durations."""
+    return max(emls.moon_window_half_width(), 1.5 * emls.planet_duration)
 
 
 def epoch_rows(emls, derived):
     """One entry per planet epoch the planet stage fitted (rejected ones included), real (data) times.
 
-    Each entry has the planet record (data, per-epoch planet model), and for the searched epochs the moon window:
-    the planet-subtracted flux, the moon template at the selected time, and the planet part (data minus the
-    planet-subtracted flux: the per-epoch model plus the corrections fitted with the best moon).
+    Each entry has the planet record (data, per-epoch planet model), and for the searched epochs the points of the
+    moving search: the data after the planet model and the corrections fitted with the best moon (shown), the
+    moving-moon model (moon and wobble), and the planet part (the planet model with those corrections, minus 1).
     """
     records = getattr(emls, "report_planet_epochs", None) or []
-    moon = getattr(emls, "report_moon", None)
-    state = getattr(emls, "report_state", None)
+    moving = getattr(emls, "report_moving", None)
     reasons = dict(_epoch_lists(emls))
     used = {round(float(t0), 6): i for i, t0 in enumerate(emls.bary_t0s)}
     precisions = getattr(emls, "ttv_precisions", None)
@@ -983,19 +918,13 @@ def epoch_rows(emls, derived):
                 row["error_minutes"] = float(precisions[index]) * 1440
             if index < len(derived["epochs"]):
                 row["epoch"] = derived["epochs"][index]
-        if index is not None and moon is not None and state is not None and row["epoch"] is not None \
-                and row["epoch"].get("moon_t0") is not None:
-            epoch = row["epoch"]
-            window = np.abs(emls.time - record["t0"]) < _moon_window_half(emls)
-            frame_time = emls.time[window]
-            shown = moon["shown_flux"][window]
-            template = moon_template(emls, frame_time, epoch["moon_t0"])
-            planet_part = np.zeros(len(frame_time))
-            # The planet-stage points moved to the moon-stage frame by the same subtraction, so they match exactly.
-            _, mine, theirs = np.intersect1d(frame_time, record["time"] - epoch["shift"], return_indices=True)
-            planet_part[mine] = record["flux"][theirs] - shown[mine]
-            row["moon"] = {"time": frame_time + epoch["shift"], "shown": shown, "template": template,
-                           "planet_part": planet_part}
+        if index is not None and moving is not None and row["epoch"] is not None:
+            points = moving["epoch_of"] == index
+            if np.any(points):
+                order = np.argsort(moving["time"][points])
+                row["moon"] = {"time": moving["time"][points][order], "shown": moving["shown"][points][order],
+                               "template": moving["model"][points][order],
+                               "planet_part": moving["planet_part"][points][order]}
         rows.append(row)
     return rows
 
@@ -1094,8 +1023,8 @@ def folded_page(emls, derived):
         except Exception as error:
             _note_axis(ax, f"panel failed: {error}")
             rax.set_axis_off()
-    fig.text(0.05, 0.015, textwrap.fill("Grey: points; black: binned means; green: planet model; vermillion: EMLS moon "
-             "template (batman); residual = data - model. Planet and combined panels are folded on the fitted planet "
+    fig.text(0.05, 0.015, textwrap.fill("Grey: points; black: binned means; green: planet model; vermillion: EMLS moving-moon "
+             "model (moon and planet wobble); residual = data - model. Planet and combined panels are folded on the fitted planet "
              "mid-times, the moon panel on the selected moon mid-times; the green band is the planet transit (T14).",
              190), fontsize=6.5, color=MUTED)
     return [fig]
@@ -1128,20 +1057,22 @@ def _fold_planet_panel(ax, rax, emls, derived, moon_hours):
 
 
 def _fold_moon_panel(ax, rax, emls, derived, moon_hours):
-    stacks = getattr(emls, "report_stacks", None) or []
-    if not stacks:
-        _note_axis(ax, "No stacked moon data.")
+    moving = getattr(emls, "report_moving", None)
+    moon_t0s = list(getattr(emls, "recovered_t0s", None) or [])
+    if moving is None or not any(t is not None for t in moon_t0s):
+        _note_axis(ax, "No moon data.")
         rax.set_axis_off()
         return
-    stack = stacks[0]
-    time = np.concatenate([stack["it_time"], stack["oot_time"]]).astype(float) * 24
-    flux = np.concatenate([stack["it_flux"], stack["oot_flux"]]).astype(float)
-    model = np.concatenate([np.asarray(stack["model"], dtype=float), np.ones(len(stack["oot_time"]))])
+    parts = [(moving["time"][moving["epoch_of"] == e] - t, moving["shown"][moving["epoch_of"] == e],
+              moving["model"][moving["epoch_of"] == e]) for e, t in enumerate(moon_t0s) if t is not None]
+    time = np.concatenate([p[0] for p in parts]) * 24
+    flux = np.concatenate([p[1] for p in parts])
+    model = np.concatenate([p[2] for p in parts])
     _data_model(ax, rax, time, flux, model, _bins_for(time, max(moon_hours / 4, 0.25)), MODEL_COLOR,
-                xlabel="Hours from the moon mid-transit", label="moon template")
-    ax.set_title(f"(b) Moon alone (planet subtracted), {len(emls.bary_t0s)} epochs stacked:\nP_m {stack['period']:.3f} d,"
-                 f" SNR {stack['snr']:.2f}, R {stack['radius']:.2f} R_earth, template depth "
-                 f"{_fmt((derived['template_depth'] or np.nan) * 1e6, '.0f')} ppm")
+                binned_model=True, xlabel="Hours from the moon mid-transit", label="moving-moon model (binned)")
+    ax.set_title(f"(b) Moon alone (planet and its corrections subtracted), {len(parts)} epochs at their moon "
+                 f"mid-times:\nP_m {moving['period']:.3f} d, SNR {moving['snr']:.2f}, R {moving['radius']:.2f} R_earth, "
+                 f"model depth {_fmt((derived['template_depth'] or np.nan) * 1e6, '.0f')} ppm")
     ax.set_ylabel("Flux (ppm)")
     rax.set_ylabel("Residual")
 
@@ -1164,7 +1095,7 @@ def _fold_combined_panel(ax, rax, emls, derived, moon_hours):
                 xlabel="Hours from the fitted planet mid-transit", label="planet + moon (binned model)")
     ax.axvspan(-emls.planet_duration * 12, emls.planet_duration * 12, color=PLANET_COLOR, alpha=0.1, linewidth=0)
     ax.set_title(f"(c) Planet + moon on the same data: planet with the corrections fitted\nwith the best moon, plus the "
-                 f"moon template of each epoch (in transit {_fmt(derived.get('in_transit_fraction'), '.2f')})")
+                 f"moving-moon model of each epoch (in transit {_fmt(derived.get('in_transit_fraction'), '.2f')})")
     ax.set_ylabel("Flux (ppm)")
     rax.set_ylabel("Residual")
     ax.legend(loc='lower left', fontsize=5.8)

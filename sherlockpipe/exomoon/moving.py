@@ -36,8 +36,9 @@ template search). The amplitudes stay within 0 <= (R_m/R_*)^2 <= (R_max/R_*)^2 a
 over the planet mass and q_per (R_m/R_*)^3 the mass of a moon of that radius at the largest moon density, so a wobble
 needs a moon dip of a matching size. `_bounded_best` finds the exact maximum over that region.
 
-The statistic is the square root of the chi-squared gain over the planet freedoms alone, divided by the red-noise
-factor beta: with one column it is the fitted amplitude over its error, a matched filter in which every epoch weighs
+The statistic is the square root of the chi-squared gain over the planet freedoms alone (the error bars rescaled to the
+robust scatter of the data, so their scale does not matter), divided by the red-noise factor beta: with one column
+it is the fitted amplitude over its error, a matched filter in which every epoch weighs
 by the moon signal it holds. Its false-alarm probability comes from the same search on pseudo-epochs of the light
 curve (`nulls`). The orbital senses searched are moving_senses (default prograde only): in this projected model the
 retrograde sense at phase alpha is the prograde one at -alpha at every time, so a second sense repeats every hypothesis
@@ -50,13 +51,15 @@ the same times, is joined with the photometric false-alarm probability (`combine
 The period grid keeps the moon phase at the last epoch within one phase step of every hypothesis between neighbours:
 P_{k+1} = P_k (1 + P_k / (N T)), T the epoch baseline, with N phases per period (`moving_phase_count`).
 """
+import copy
 import logging
 import multiprocessing
+import tempfile
 from multiprocessing import Pool
 
 import numpy as np
 
-from sherlockpipe.exomoon.constants import R_earth_to_R_sun
+from sherlockpipe.exomoon.constants import M_earth_to_M_sun, R_earth_to_R_sun
 from sherlockpipe.exomoon.orbits import forecast_moon_mass
 
 
@@ -367,6 +370,15 @@ class MovingMoonSearch:
         centres = self.moving_centres()
         planet_mass = float(np.max(self.planet_mass_grid))
         max_period = self.max_moon_period(planet_mass)
+        min_period = self.compute_min_moon_period(self.max_moon_density, planet_mass, self.planet_radius,
+                                                  self.max_radius)
+        logging.info("Minimum moon period: %s d (largest of Roche limit and planet contact)", min_period)
+        a_max = self.max_moon_semimajor_axis(self.star_mass, planet_mass * M_earth_to_M_sun,
+                                             self.planet_semimajor_axis, self.planet_ecc,
+                                             retrograde=self.search_retrograde)
+        hill = self.compute_hill_radius(self.star_mass, planet_mass * M_earth_to_M_sun, self.planet_semimajor_axis)
+        logging.info("Outer moon limit: a = %.3f r_H (Domingos et al. 2006, %s, e_p = %.2f), P = %.4f d",
+                     a_max / hill, "retrograde" if self.search_retrograde else "prograde", self.planet_ecc, max_period)
         widest = self.search_input(max_period, 0.0, self.planet_mass, max_period, self.planet_impact_param)
         tau_max = self.compute_moon_ts(0.0, widest.half_moon_orbit_transit_duration, widest.half_moon_transit_duration)
         reach = self.planet_duration / 2 + tau_max + widest.half_moon_transit_duration
@@ -417,6 +429,16 @@ class MovingMoonSearch:
         design = self.moving_dense_design(shared, local, epoch_of, len(centres))
         weights = 1.0 / flux_err ** 2
         residual = flux / model - 1.0
+        # The error bars set the relative weights; their scale comes from the data, so the SNR does not depend on
+        # it (2026-12-09: errors three times too large lowered the SNR threefold, since the red-noise factor is never
+        # below 1). The robust scale is the median of the weighted squared residuals over that of a chi-squared with
+        # one degree of freedom (0.4549), which a moon dip in a few points does not move.
+        # Measured after the planet freedoms (offset, depths, shape), so a flux offset or a planet mismatch does not
+        # count as scatter.
+        planet_fit = design @ (np.linalg.pinv(design.T @ (design * weights[:, None])) @ (design.T @ (weights * residual)))
+        scale_squared = float(np.median(weights * (residual - planet_fit) ** 2) / 0.454936)
+        if np.isfinite(scale_squared) and scale_squared > 0:
+            weights = weights / scale_squared
         normal_inverse = np.linalg.pinv(design.T @ (design * weights[:, None]))
         right = design.T @ (weights * residual)
         k2_max = (self.max_radius * R_earth_to_R_sun / self.star_radius) ** 2
@@ -431,6 +453,7 @@ class MovingMoonSearch:
                 "epoch_of": epoch_of, "dt": dt, "expo": expo, "nsub": nsub, "weights": weights, "residual": residual,
                 "design": design, "shared": np.ascontiguousarray(shared), "local": np.ascontiguousarray(local),
                 "normal_inverse": normal_inverse, "right": right, "t0_column": t0_column, "time": time,
+                "planet_model": model,
                 "speed": speed, "impact": impact, "u": tuple(u), "k2_max": k2_max, "q_max": q_max,
                 "q_per_k15": q_per_k15, "max_period": max_period,
                 "chi2_planet": float(np.sum(weights * residual ** 2) - right @ normal_inverse @ right)}
@@ -777,3 +800,161 @@ class MovingMoonSearch:
                      "of %d epochs (wobble amplitude %.1f min), p = %.3g against %d random hypotheses",
                      100 * r2, len(ttvs), amplitude * 1440, p, draws)
         return {"r2": r2, "p": p, "epochs": int(len(ttvs)), "amplitude_minutes": amplitude * 1440, "draws": draws}
+
+    def moving_tau(self, prep, period):
+        """The largest moon offset tau (days) of one period (`moving_taus` for one value)."""
+        si = self.search_input(period, 0.0, self.planet_mass, prep["max_period"], self.planet_impact_param)
+        return float(self.compute_moon_ts(0.0, si.half_moon_orbit_transit_duration, si.half_moon_transit_duration))
+
+    @staticmethod
+    def _projected_gain(design, weights, residual, moon, wobble, k2_max, q_max, q_per):
+        """Bounded gain and amplitudes of one hypothesis on a subset of the curve (dense projection)."""
+        if len(residual) == 0 or not np.any(weights > 0):
+            return None
+        inv = np.linalg.pinv(design.T @ (design * weights[:, None]))
+        right = design.T @ (weights * residual)
+        cm, cw = (moon * weights) @ design, (wobble * weights) @ design
+        m00 = float(np.sum(weights * moon * moon) - cm @ inv @ cm)
+        m11 = float(np.sum(weights * wobble * wobble) - cw @ inv @ cw)
+        m01 = float(np.sum(weights * moon * wobble) - cm @ inv @ cw)
+        v0 = float((moon * weights) @ residual - cm @ inv @ right)
+        v1 = float((wobble * weights) @ residual - cw @ inv @ right)
+        if m00 <= 0:
+            return None
+        return _bounded_best(m00, m11, m01, v0, v1, k2_max, q_max, q_per)
+
+    def moving_fit_best(self, prep, result):
+        """The fit of the selected moving-moon hypothesis and its diagnostics: dict or None.
+
+        The moon and wobble amplitudes of `result` are kept and the planet freedoms refitted with them, so the
+        planet corrections, the moon flux and the per-epoch quantities describe the hypothesis that decides:
+
+        - k2, q, radius (R_earth), tau and the moon and wobble flux of every prepared point; radius_measured from
+          the amplitude of the moon column alone without the bounds (a dip deeper than the searched range shows);
+        - planet: the shared corrections (offset, mid-time in minutes, a/R* and limb-darkening changes, b^2) and the
+          depth correction of every epoch (ppm);
+        - epochs: per epoch its planet mid-time, the moon mid-time (deepest point of the moon model, None when the
+          moon does not cross the star in the data), the moon depth (ppm), the SNR of that epoch alone and without
+          it (the same bounded fit on those points, planet freedoms included), and the share of its moon signal
+          within the planet transit;
+        - in_transit_fraction (all epochs), loo_snr_min and single_event (leaving one epoch out keeps less than
+          SINGLE_EVENT_SNR_FRACTION of the SNR, or one epoch only).
+        """
+        if prep is None or result is None or not np.isfinite(result.get("snr", np.nan)):
+            return None
+        period, alpha, sense = float(result["period"]), float(result["alpha"]), int(result.get("sense", 1))
+        tau = self.moving_tau(prep, period)
+        moon, wobble = self.moving_columns(prep, period, np.array([alpha]), sense, tau)
+        moon, wobble = moon[0], wobble[0]
+        k2, q = float(result["k2"]), float(result["q"])
+        w, r, design = prep["weights"], prep["residual"], prep["design"]
+        target = r - k2 * moon - q * wobble
+        coefficients = prep["normal_inverse"] @ (design.T @ (w * target))
+        n_s = prep["shared"].shape[1]
+        names = ["offset", "duration", "t0"] + (["impact_squared"] if n_s == 6 else []) + ["u1", "u2"]
+        steps = {"duration": self.MOVING_SCALE_STEP, "impact_squared": self.MOVING_IMPACT_STEP,
+                 "u1": self.MOVING_LD_STEP, "u2": self.MOVING_LD_STEP}
+        shared = {}
+        for name, value in zip(names, coefficients[:n_s]):
+            shared[name] = float(value) * steps.get(name, 1.0)
+        shared["t0_minutes"] = shared.pop("t0") * 1440
+        shared["a_over_rstar_fraction"] = shared.pop("duration")
+        rp2 = self.null_planet_params().rp ** 2
+        epoch_depths = [float(c) * 2 * self.MOVING_SCALE_STEP * rp2 * 1e6 for c in coefficients[n_s:]]
+        noise = float(getattr(self, "red_noise_factor", 1.0) or 1.0)
+        bounds = (float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]))
+        epoch_of, dt = prep["epoch_of"], prep["dt"]
+        centres = np.asarray(prep["epochs"], float)
+        moon_flux = k2 * moon
+        inside = np.abs(dt) < self.planet_duration / 2
+        epochs = []
+        n_e = len(centres)
+        for e in range(n_e):
+            points = epoch_of == e
+            covered = points & (moon < 0)
+            entry = {"t0": float(centres[e]), "moon_t0": None, "moon_depth_ppm": None, "snr": None, "loo_snr": None,
+                     "in_transit_fraction": None, "planet_depth_correction_ppm": epoch_depths[e]}
+            if np.any(covered):
+                deepest = np.flatnonzero(covered)[np.argmin(moon[covered])]
+                entry["moon_t0"] = float(centres[e] + dt[deepest])
+                entry["moon_depth_ppm"] = float(-moon_flux[deepest] * 1e6)
+                total = float(np.sum(-moon[covered]))
+                entry["in_transit_fraction"] = float(np.sum(-moon[covered & inside]) / total) if total > 0 else None
+                columns = np.r_[np.arange(n_s), n_s + e]
+                alone = self._projected_gain(design[points][:, columns], w[points], r[points], moon[points],
+                                             wobble[points], *bounds)
+                entry["snr"] = None if alone is None else float(np.sqrt(max(alone[0], 0.0))) / noise
+            if n_e > 1:
+                others = ~points
+                columns = np.r_[np.arange(n_s), n_s + np.delete(np.arange(n_e), e)]
+                rest = self._projected_gain(design[others][:, columns], w[others], r[others], moon[others],
+                                            wobble[others], *bounds)
+                entry["loo_snr"] = None if rest is None else float(np.sqrt(max(rest[0], 0.0))) / noise
+            epochs.append(entry)
+        loos = [e["loo_snr"] for e in epochs if e["loo_snr"] is not None and e["moon_t0"] is not None]
+        loo_min = float(min(loos)) if loos else None
+        snr = float(result["snr"])
+        fraction = getattr(self, "SINGLE_EVENT_SNR_FRACTION", 0.5)
+        single = bool(n_e < 2 or loo_min is None or loo_min < fraction * snr) if snr > 0 else None
+        total = float(np.sum(-moon[moon < 0]))
+        in_transit = float(np.sum(-moon[(moon < 0) & inside]) / total) if total > 0 else None
+        radius = float(np.sqrt(max(k2, 0.0)) * self.star_radius / R_earth_to_R_sun)
+        # The measured amplitude: the moon column alone, planet freedoms projected out, without the bounds (audit item
+        # H15: a dip deeper than the searched range is reported as measured and flagged, not limited to it).
+        cross = (moon * w) @ design
+        m00 = float(np.sum(w * moon * moon) - cross @ prep["normal_inverse"] @ cross)
+        v0 = float((moon * w) @ r - cross @ prep["normal_inverse"] @ prep["right"])
+        k2_free = max(v0 / m00, 0.0) if m00 > 0 else 0.0
+        radius_measured = float(np.sqrt(k2_free) * self.star_radius / R_earth_to_R_sun)
+        return {"period": period, "alpha": alpha, "sense": sense, "tau": tau, "k2": k2, "q": q, "radius": radius,
+                "k2_measured": k2_free, "radius_measured": radius_measured,
+                "snr": snr, "moon_flux": moon_flux, "wobble_flux": q * wobble,
+                "planet_correction_flux": design @ coefficients, "planet": {"shared": shared,
+                                                                            "epoch_depths_ppm": epoch_depths},
+                "epochs": epochs, "in_transit_fraction": in_transit, "loo_snr_min": loo_min, "single_event": single}
+
+    def moving_absorbed_fraction(self, before_planet_fit, prep, fit):
+        """Share of the selected moon that the planet fit absorbs: float or None (audit item B3, moving model).
+
+        The fitted moon (its flux at the prepared points) is added to the curve before the planet fit and the planet
+        stage is repeated on that copy; the moon amplitude the moving fit then finds at the same hypothesis, minus
+        the one of the real data, over the added amplitude, is what the planet left to the moon. One minus it is the
+        absorbed share. Linear in the moon, so a moon already in the data does not change it to first order."""
+        if fit is None or prep is None or fit["k2"] <= 0:
+            return None
+        try:
+            time = np.asarray(before_planet_fit.time, float)
+            index = np.searchsorted(time, prep["time"])
+            index = np.clip(index, 0, len(time) - 1)
+            matched = np.abs(time[index] - prep["time"]) < 1e-9
+            flux = np.array(before_planet_fit.flux, dtype=float)
+            flux[index[matched]] = flux[index[matched]] + fit["moon_flux"][matched]
+            copy_search = copy.copy(before_planet_fit)
+            previous = logging.root.manager.disable
+            logging.disable(logging.WARNING)
+            try:
+                with tempfile.TemporaryDirectory() as plots_dir:
+                    copy_search.object_dir = plots_dir
+                    copy_search.stage_plots = False
+                    copy_search.subtract_planet_transit(time, flux, before_planet_fit.flux_err)
+                    injected = copy_search.moving_prepare(time, flux, before_planet_fit.flux_err)
+            finally:
+                logging.disable(previous)
+            if injected is None:
+                return None
+
+            def amplitude(p):
+                """The moon amplitude of the linear fit (no bounds, no wobble), planet freedoms projected out."""
+                moon = copy_search.moving_columns(p, fit["period"], np.array([fit["alpha"]]), fit["sense"],
+                                                  fit["tau"])[0][0]
+                w, design, inv = p["weights"], p["design"], p["normal_inverse"]
+                cross = (moon * w) @ design
+                m00 = float(np.sum(w * moon * moon) - cross @ inv @ cross)
+                v0 = float((moon * w) @ p["residual"] - cross @ inv @ p["right"])
+                return v0 / m00 if m00 > 0 else 0.0
+
+            gained = amplitude(injected) - amplitude(prep)
+            return float(np.clip(1 - gained / fit["k2"], -1.0, 2.0))
+        except Exception as error:  # a diagnostic only: never stop the search
+            logging.warning("Absorbed-fraction test failed: %s", error)
+            return None

@@ -10,7 +10,7 @@ The six panels:
    the planet reference transit (x = -a_m cos(phase) along the planet motion), a_m = best_tau * v_p;
 2. best_tau: the sky view, best_tau = a_m / v_p, the largest moon-planet transit time offset;
 3. best_radius: a schematic transit of one epoch, planet plus moon, the moon depth (R_moon / R_star)^2;
-4. the moon offset of every used epoch (the crossing time EMLS fits, `moon_crossing_offsets`), inside +-best_tau;
+4. the moon offset of every used epoch (the moon mid-time of the moving-moon model), inside +-best_tau;
 5. alias_family: the periods with nearly the same SNR, 1 / P_alias = 1 / P_moon + k / P_planet;
 6. tidal_survival: the largest moons that survive tides on a prograde and on a retrograde orbit, with best_radius.
 
@@ -61,7 +61,8 @@ def moon_parameter_values(emls):
     dict
         Planet: period, duration (d), depth ((Rp/R*)^2), star_radius (R_sun), speed (R_sun/d). Moon: period,
         alpha (rad), tau (d), semimajor_axis (R_sun, tau * speed), radius (R_earth), depth, half_duration (d).
-        epochs (number of each used epoch from the first), offsets (d, the fitted moon crossing of each epoch),
+        epochs (number of each used epoch from the first), offsets (d, the moon mid-time of the moving-moon model
+        in each epoch from the planet mid-time, NaN where the moon does not cross the star in the data),
         aliases (list of {k, mirror, period, snr}), tidal (largest surviving radius, prograde and retrograde,
         R_earth), max_snr, moon_motion.
     """
@@ -75,14 +76,17 @@ def moon_parameter_values(emls):
     rp = _float(getattr(emls, "planet_rp_over_rstar", None))
     if rp is None:
         rp = float(emls.planet_radius) * R_earth_to_R_sun / star_radius
-    state = getattr(emls, "report_state", None) or {}
-    half_duration = _float(state.get("half_moon_duration")) or float(emls.planet_duration) / 2
-    t0s = np.asarray(emls.bary_t0s, dtype=float)
+    half_duration = float(emls.planet_duration) / 2
+    if period is not None:
+        half_duration = float(emls.search_input(period, 0.0, emls.planet_mass, period,
+                                                emls.planet_impact_param).half_moon_transit_duration)
+    t0s = np.asarray(emls.moving_centres(), dtype=float) if len(emls.bary_t0s) else np.zeros(0)
     epochs = np.rint((t0s - t0s[0]) / planet_period).astype(int).tolist() if len(t0s) else []
     offsets = None
-    if None not in (tau, period, alpha) and len(t0s):
-        crossing, _, _ = emls.moon_crossing_offsets(period, alpha, tau, half_duration, t0s)
-        offsets = [float(value) for value in crossing]
+    moon_t0s = list(getattr(emls, "recovered_t0s", None) or [])
+    if len(moon_t0s) == len(t0s) and len(t0s):
+        # the moon mid-time of the moving-moon model in each epoch (deepest point), from the planet mid-time
+        offsets = [float("nan") if moon_t0 is None else float(moon_t0 - t0) for moon_t0, t0 in zip(moon_t0s, t0s)]
     aliases = [{"k": int(a["k"]), "mirror": bool(a.get("mirror", False)), "period": float(a["period"]),
                 "snr": _float(a.get("snr"))} for a in (getattr(emls, "aliases", None) or [])[:ALIASES_SHOWN]]
     return {
@@ -96,7 +100,7 @@ def moon_parameter_values(emls):
         "tidal": {"prograde": _float(getattr(emls, "max_surviving_moon_radius", None)),
                   "retrograde": _float(getattr(emls, "max_surviving_moon_radius_retrograde", None))},
         "max_snr": _float(getattr(emls, "max_snr", None)),
-        "moon_motion": bool(getattr(emls, "moon_motion", False)),
+        "moon_motion": True,
     }
 
 
@@ -184,7 +188,7 @@ def _trapezoid(t, centre, duration, depth, ingress):
 def _transit_panel(ax, values):
     moon, planet = values["moon"], values["planet"]
     offsets = values.get("offsets") or []
-    index = int(np.argmax(np.abs(offsets))) if offsets else None
+    index = int(np.nanargmax(np.abs(offsets))) if offsets and np.any(np.isfinite(offsets)) else None
     offset = offsets[index] * 24 if index is not None else moon["tau"] * 24 * np.cos(moon["alpha"])
     epoch = values["epochs"][index] if index is not None and index < len(values["epochs"]) else None
     duration_p = planet["duration"] * 24

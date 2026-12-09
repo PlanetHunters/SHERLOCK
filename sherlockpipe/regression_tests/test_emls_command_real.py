@@ -189,4 +189,3 @@ def test_inputs_follow_the_no_fit_path(runs):
     assert runs['moon']['exposure_time_s'] == pytest.approx(KEPLER_LONG_CADENCE, abs=1)
     assert sources['exposure_time'] == 'median point spacing of lc_0.csv'
     assert runs['moon']['detrending']['by'] == 'emls'
-    assert runs['moon']['period_grid_size'] == 10000

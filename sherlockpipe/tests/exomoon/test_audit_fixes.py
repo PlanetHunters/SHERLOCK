@@ -51,7 +51,7 @@ def system(tmp_path, curve=None, radius_err=0.5, inc=89.9, ecc=0.0, w=90.0, grid
     t0s, time, flux, flux_err, duration = curve if curve is not None else light_curve()
     return ExoMoonLeastSquares(
         str(tmp_path), 1, 1.0, 1.0, LD, PLANET_RADIUS, radius_err, 300.0, PERIOD, 0.0, duration, SMA, inc, 0.5, ecc,
-        0.0, w, 0.0, 1.0, 4.0, t0s, time, flux, flux_err, 5.5, period_grid_size=grid, radius_grid_size=4, **kwargs)
+        0.0, w, 0.0, 1.0, 4.0, t0s, time, flux, flux_err, 5.5, **kwargs)
 
 
 class StopAtSearch(Exception):
@@ -59,26 +59,28 @@ class StopAtSearch(Exception):
 
 
 class CapturePool:
-    """Stand-in for multiprocessing.Pool that keeps the search inputs and stops the run."""
+    """Stops a run where the moving-moon search starts and keeps the search object and the geometry of its widest
+    hypothesis (`search_input`): inputs = [SearchInput], search = the ExoMoonLeastSquares that reached the search."""
     inputs = None
+    search = None
 
-    def __init__(self, *args, **kwargs):
-        pass
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
-
-    def imap(self, function, inputs, chunksize=1):
-        CapturePool.inputs = list(inputs)
+    @staticmethod
+    def scan(search, prep):
+        max_period = search.max_moon_period(float(max(search.planet_mass_grid)))
+        CapturePool.search = search
+        CapturePool.inputs = [search.search_input(max_period, 0.0, search.planet_mass, max_period,
+                                                  search.planet_impact_param)]
         raise StopAtSearch
 
 
+_stop = CapturePool.scan
+
+
 def run_to_search(emls):
-    """Run all the setup of EMLS and return the search inputs it builds."""
-    with mock.patch.object(exomoon.search, 'Pool', CapturePool), pytest.raises(StopAtSearch):
+    """Run all the setup of EMLS (detrending, planet fit) and stop where the moving-moon search starts; return the
+    geometry of its widest hypothesis (see `CapturePool`)."""
+    with mock.patch.object(exomoon.search.ExoMoonLeastSquares, 'moving_scan', CapturePool.scan), \
+            pytest.raises(StopAtSearch):
         emls.run()
     return CapturePool.inputs
 
@@ -100,91 +102,8 @@ def scenario_arguments(emls, search_input):
             search_input.half_moon_max_orbit_transit_duration, search_input.half_moon_transit_duration)
 
 
-def test_each_epoch_enters_a_scenario_once(tmp_path):
-    emls = system(tmp_path)
-    inputs = run_to_search(emls)
-
-    scenarios = ExoMoonLeastSquares.compute_moon_transit_scenarios(*scenario_arguments(emls, inputs[0]))
-
-    assert len(scenarios) == EPOCHS
-    pooled = np.concatenate([scenario[2] for scenario in scenarios])
-    assert len(np.unique(pooled)) == len(pooled)
-
-
-def test_no_epoch_with_data_gives_an_empty_scenario_list():
-    empty = np.array([])
-
-    scenarios = ExoMoonLeastSquares.compute_moon_transit_scenarios(
-        empty, empty, empty, 0.0, 0.0, 5.0, [0.0], 0.1, 0.2, 0.05)
-
-    assert scenarios == []
-
-
-def test_search_scores_a_hypothesis_without_data_as_no_detection(tmp_path):
-    emls = system(tmp_path)
-    inputs = run_to_search(emls)
-    emls.time, emls.flux, emls.flux_err = np.array([]), np.array([]), np.array([])
-
-    residual, baseline, _, snr, unusable = emls.search(inputs[0])
-
-    assert residual == baseline == ExoMoonLeastSquares.MAX_RESIDUAL
-    assert np.isnan(snr)
-    assert not unusable
-
-
-def test_same_dip_counts_the_same_in_the_first_and_last_epoch(tmp_path):
-    def snr(epoch):
-        t0s, time, flux, flux_err, duration = light_curve(noise=2e-4)
-        flux = flux.copy()
-        flux[np.abs(time - t0s[epoch]) < 0.15] -= 3e-3
-        emls = system(tmp_path, (t0s, time, flux, flux_err, duration), skip_fold_fit=True)
-        inputs = run_to_search(emls)
-        # The dip covers the whole planet transit of one epoch, which is a change of that epoch's
-        # depth: the per-epoch depth takes it, in proportion to how the moon window falls on that
-        # transit, which differs between the two epochs. The epoch weighting is tested with the
-        # shared depth.
-        emls.fit_planet_epoch_depth = False
-        return emls.search(inputs[0])[3]
-
-    assert snr(0) == pytest.approx(snr(EPOCHS - 1), rel=0.25)
-
 
 # --- H16, H17: alpha refinement ----------------------------------------------------------------------------------
-
-@pytest.mark.parametrize('alpha0', [1.1, 3.0, 3.05, 5.0])
-def test_refine_alpha_finds_an_interior_minimum(alpha0):
-    refined = ExoMoonLeastSquares.refine_alpha(ALPHA_GRID, well(alpha0))[0, 0]
-
-    assert angular_error(refined, alpha0) < 0.01
-
-
-def test_refine_alpha_does_not_depend_on_the_constant_level():
-    low = ExoMoonLeastSquares.refine_alpha(ALPHA_GRID, well(3.05))[0, 0]
-    high = ExoMoonLeastSquares.refine_alpha(ALPHA_GRID, well(3.05) - 20.0)[0, 0]
-
-    assert high == pytest.approx(low, abs=1e-9)
-
-
-@pytest.mark.parametrize('alpha0', [0.1, -0.1, 2 * np.pi - 0.2])
-def test_refine_alpha_works_across_the_seam(alpha0):
-    refined = ExoMoonLeastSquares.refine_alpha(ALPHA_GRID, well(alpha0))[0, 0]
-
-    assert angular_error(refined, alpha0) < 0.01
-
-
-def test_refine_alpha_stays_on_the_grid_without_a_minimum():
-    flat = np.ones((len(ALPHA_GRID), 1))
-
-    assert ExoMoonLeastSquares.refine_alpha(ALPHA_GRID, flat)[0, 0] == ALPHA_GRID[0]
-
-
-def test_refine_alpha_moves_at_most_one_grid_step():
-    column = np.ones(len(ALPHA_GRID))
-    column[10:13] = [0.5, 0.2, 0.2000001]
-
-    refined = ExoMoonLeastSquares.refine_alpha(ALPHA_GRID, column[:, None])[0, 0]
-
-    assert abs(refined - ALPHA_GRID[11]) <= ALPHA_GRID[1]
 
 
 # --- H2: null and moon objectives --------------------------------------------------------------------------------
@@ -201,43 +120,8 @@ def residuals_on_template(depth):
         [(1.0, template_time, template)], 0.1, 100.0, 1.0, 1), it_flux, oot_flux
 
 
-def test_null_and_moon_models_use_the_same_data_weights():
-    (_, baseline, *_), it_flux, oot_flux = residuals_on_template(1e-3)
-
-    expected = np.sum(((it_flux - 1) / 1e-3) ** 2) + np.sum(((oot_flux - 1) / 1e-3) ** 2)
-
-    assert baseline == pytest.approx(expected)
-
-
-@pytest.mark.parametrize('depth', [3e-4, 1e-3, 1e-2])
-def test_a_perfect_template_beats_the_null_at_any_depth(depth):
-    (residual, baseline, *_), _, _ = residuals_on_template(depth)
-
-    assert residual / baseline < 1
-
 
 # --- H5: spectrum kernel -----------------------------------------------------------------------------------------
-
-def test_spectrum_uses_the_stated_kernel():
-    chi2 = 1000 + np.linspace(0, 200, 2000)
-
-    power = ExoMoonLeastSquares.spectra(chi2, 1, 31)[2]
-
-    assert abs(np.corrcoef(power, np.arange(2000))[0, 1]) < 0.2
-
-
-def test_run_passes_the_kernel_as_kernel_size(tmp_path):
-    calls = []
-    original = ExoMoonLeastSquares.spectra
-
-    def spy(chi2, oversampling_factor=1, kernel_size=30):
-        calls.append(oversampling_factor * kernel_size)
-        return original(chi2, oversampling_factor, kernel_size)
-
-    with mock.patch.object(ExoMoonLeastSquares, 'spectra', staticmethod(spy)):
-        system(tmp_path).run()
-
-    assert calls == [31]
 
 
 # --- E1: mask mode errors ----------------------------------------------------------------------------------------
@@ -272,7 +156,7 @@ def test_injection_does_not_fit_the_planet(tmp_path):
         return original(self, *args, **kwargs)
 
     with mock.patch.object(ExoMoonLeastSquares, 'subtract_planet_transit', spy), \
-            mock.patch.object(exomoon.search, 'Pool', CapturePool), pytest.raises(StopAtSearch):
+            mock.patch.object(ExoMoonLeastSquares, 'moving_scan', _stop), pytest.raises(StopAtSearch):
         emls.run(inject_params=MOON)
 
     assert len(calls) == 1
@@ -305,10 +189,6 @@ def test_inner_limit_stays_at_roche_for_a_dense_planet():
 
     assert period == ExoMoonLeastSquares.compute_roche_period(5.5)
 
-
-def test_reversed_period_grid_is_rejected():
-    with pytest.raises(ValueError, match='moon period'):
-        ExoMoonLeastSquares.compute_moon_period_grid(0.2235, 0.1443, mode='log', samples=10)
 
 
 # --- A4: planet radius errors ------------------------------------------------------------------------------------
@@ -372,11 +252,6 @@ def test_all_epochs_rejected_gives_the_same_error(tmp_path):
         emls.run()
 
 
-@pytest.mark.parametrize('grid', [20, 30])
-def test_too_small_period_grid_is_rejected_at_construction(tmp_path, grid):
-    with pytest.raises(ValueError, match='period_grid_size'):
-        system(tmp_path, grid=grid)
-
 
 # --- I3, I4: alias search ----------------------------------------------------------------------------------------
 
@@ -408,31 +283,8 @@ def template_duration(params):
     return np.ptp(time[flux < 1])
 
 
-@pytest.mark.parametrize('w', [90.0, 270.0])
-def test_moon_template_uses_the_planet_periastron(tmp_path, w):
-    emls = system(tmp_path, ecc=0.3, w=w)
-    truth = batman.TransitParams()
-    truth.t0, truth.per, truth.a, truth.inc = 10, PERIOD, SMA * AU_TO_RSUN, 89.9
-    truth.ecc, truth.w, truth.u, truth.limb_dark = 0.3, w, LD, 'quadratic'
-
-    assert template_duration(emls.moon_template_params()) == pytest.approx(template_duration(truth), rel=0.01)
-
 
 # --- G13: planet mass grid ---------------------------------------------------------------------------------------
-
-def test_moon_orbit_follows_the_mass_in_the_grid(tmp_path):
-    emls = system(tmp_path)
-    emls.planet_mass_grid = [300.0, 37.5]
-
-    inputs = run_to_search(emls)
-
-    light = inputs[len(inputs) // 2]
-    a_moon = ExoMoonLeastSquares.compute_semimajor_axis(37.5 * M_earth_to_M_sun, light.moon_period) * AU_TO_RSUN
-    expected = ExoMoonLeastSquares.compute_moon_orbit_transit_duration(1.0, SMA * AU_TO_RSUN, PERIOD, a_moon,
-                                                                       4.0 * R_earth_to_R_sun, light.impact_param,
-                                                                       emls.transit_semimajor_axis())
-    # The offsets use the chord over the input T14, within 1e-3 of the circular speed here.
-    assert light.half_moon_orbit_transit_duration == pytest.approx(expected / 2, rel=1e-3)
 
 
 # --- B10, B9: grazing geometry -----------------------------------------------------------------------------------
@@ -492,22 +344,6 @@ def test_fold_bounds_contain_the_guess_and_reach_grazing(tmp_path):
 
 
 # --- H6, J1, J2: diagnostics -------------------------------------------------------------------------------------
-
-def test_sde_plot_title_shows_the_sde(tmp_path):
-    titles = []
-    original = matplotlib.axes.Axes.set_title
-
-    def spy(self, text, *args, **kwargs):
-        titles.append(text)
-        return original(self, text, *args, **kwargs)
-
-    emls = system(tmp_path)
-    with mock.patch.object(matplotlib.axes.Axes, 'set_title', spy):
-        emls.run()
-
-    first = next(t for t in titles if 'residual peak' in t)
-    assert float(first.split('residual peak ')[1].rstrip(')')) == pytest.approx(emls.max_sde, abs=0.005)
-    assert float(first.split('(')[1].split(' at the selected period')[0]) == pytest.approx(emls.sde, abs=0.005)
 
 
 def test_late_transit_has_positive_timing_variation(tmp_path):

@@ -50,8 +50,7 @@ def emls_for(t0s, time, flux, t14, planet_mass=3000.0, detrend_mask='moon_window
     # A heavy planet, so the widest moon window (+-0.46 d) holds a moon at 1.5 T14.
     return ExoMoonLeastSquares(tempfile.mkdtemp(), 1, 1.0, 1.0, [0.4, 0.2], PLANET_RADIUS, 0.5, planet_mass, PERIOD,
                                0.0, t14, A_AU, 90.0, 0.5, 0.0, 0.0, 90.0, 0.0, 0.25, 2.5, list(t0s), time, flux,
-                               np.full(len(time), 1e-3), 5.5, period_grid_size=40, radius_grid_size=4,
-                               detrend_window=3 * t14 if detrend_window is None else detrend_window,
+                               np.full(len(time), 1e-3), 5.5, detrend_window=3 * t14 if detrend_window is None else detrend_window,
                                detrend_mask=detrend_mask, retrograde=retrograde)
 
 
