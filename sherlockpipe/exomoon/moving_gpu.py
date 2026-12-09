@@ -147,8 +147,45 @@ def _build_kernels():
             best_g, best_a, best_q = h_best, a, q_per * a ** 1.5
         return best_g, best_a, best_q
 
+    @cuda.jit(device=True)
+    def coupled_best(m00, m11, m01, v0, v1, a_max, q_max, q_per):
+        """Device version of the legacy `moving._coupled_best` (stepwise rebuild)."""
+        best_gain = 0.0
+        best_a = 0.0
+        best_q = 0.0
+        det = m00 * m11 - m01 * m01
+        for case in range(3):
+            if case == 0:
+                if det > 0:
+                    a = (v0 * m11 - v1 * m01) / det
+                    q = (v1 * m00 - v0 * m01) / det
+                else:
+                    a = 0.0
+                    q = 0.0
+            elif case == 1:
+                a = v0 / m00 if m00 > 0 else 0.0
+                q = 0.0
+            else:
+                a = v0 / m00 if m00 > 0 else 0.0
+                a = min(max(a, 0.0), a_max)
+                q = 1e300
+            a = min(max(a, 0.0), a_max)
+            q_cap = min(q_max, q_per * a ** 1.5)
+            q = min(max(q, 0.0), q_cap)
+            a = min(max((v0 - m01 * q) / m00, 0.0), a_max) if m00 > 0 else 0.0
+            q_cap = min(q_max, q_per * a ** 1.5)
+            q = min(max(q, 0.0), q_cap)
+            g = 2 * (a * v0 + q * v1) - (a * a * m00 + 2 * a * q * m01 + q * q * m11)
+            if g != g:
+                g = 0.0
+            if g > best_gain:
+                best_gain = g
+                best_a = a
+                best_q = q
+        return best_gain, best_a, best_q
+
     @cuda.jit
-    def wobble_moments(periods, epochs, planet_t0, epoch_of, dt, w, r, shared, local, t0col, tr_idx, sense,
+    def wobble_moments(periods, epochs, planet_t0, epoch_of, dt, w, r, shared, local, t0col, tr_idx, sense, wob_rel,
                        scalars, wcd_s, wsd_s, wcd_e, wsd_e):
         k = cuda.grid(1)
         if k >= periods.shape[0]:
@@ -172,8 +209,8 @@ def _build_kernels():
             e = epoch_of[i]
             theta_e = sense * (((epochs[e] - planet_t0) % period) / period * 2 * math.pi)
             theta = theta_e + sense * omega * dt[i]
-            c0 = math.cos(theta) - math.cos(theta_e)
-            s0 = math.sin(theta) - math.sin(theta_e)
+            c0 = math.cos(theta) - wob_rel * math.cos(theta_e)
+            s0 = math.sin(theta) - wob_rel * math.sin(theta_e)
             ti = t0col[i]
             a2 = w[i] * ti * ti
             wcc += a2 * c0 * c0
@@ -197,7 +234,7 @@ def _build_kernels():
     @cuda.jit
     def scan(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, order, ep_start, dt, expo, nsub, w, r, shared,
              local, t0col, s_inv, b_mat, d_inv, inv_right, speed, b2, u1, u2, i_norm, a_max, q_max, q_per, sense,
-             scalars, wcd_s, wsd_s, wcd_e, wsd_e, out_gain, out_a, out_q):
+             wob_rel, exact, scalars, wcd_s, wsd_s, wcd_e, wsd_e, out_gain, out_a, out_q):
         h = cuda.grid(1)
         n_a = cos_alpha.shape[0]
         n_p = periods.shape[0]
@@ -251,7 +288,7 @@ def _build_kernels():
                     continue
                 m /= ns
                 theta = theta_e + sense * omega * di
-                c_wob = math.cos(theta) * ca - math.sin(theta) * sa - c_e
+                c_wob = math.cos(theta) * ca - math.sin(theta) * sa - wob_rel * c_e
                 wm = w[i] * m
                 smm += wm * m
                 smr += wm * r[i]
@@ -291,7 +328,10 @@ def _build_kernels():
             m00 -= tm[a1] * sm
             m11 -= tw[a1] * sw
             m01 -= tm[a1] * sw
-        g, amp_a, amp_q = bounded_best(m00, m11, m01, v0, v1, a_max, q_max, q_per)
+        if exact:
+            g, amp_a, amp_q = bounded_best(m00, m11, m01, v0, v1, a_max, q_max, q_per)
+        else:
+            g, amp_a, amp_q = coupled_best(m00, m11, m01, v0, v1, a_max, q_max, q_per)
         out_gain[k, j] = g
         out_a[k, j] = amp_a
         out_q[k, j] = amp_q
@@ -301,7 +341,7 @@ def _build_kernels():
 
 def scan_kernel_gpu(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_of, dt, expo, nsub, w, r, shared,
                     local, t0col, speed, impact, u1, u2, i_norm, a_max, q_max, q_per, sense, s_inv, b_mat, d_inv,
-                    inv_right):
+                    inv_right, wob_rel=1.0, exact=1):
     """GPU version of `moving._scan_kernel` (one per-epoch column, the block projection): (gain, alpha index, a, q)
     per period, the best phase of each (the first of equal gains, as on the CPU)."""
     from numba import cuda
@@ -331,14 +371,15 @@ def scan_kernel_gpu(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoc
     wcd_e, wsd_e = cuda.device_array((n_p, max(n_e, 1))), cuda.device_array((n_p, max(n_e, 1)))
     wobble_moments[(n_p + THREADS - 1) // THREADS, THREADS](
         d["periods"], d["epochs"], float(planet_t0), d["epoch_of"], d["dt"], d["w"], d["r"], d["shared"], d["local"],
-        d["t0col"], d["tr_idx"], float(sense), scalars, wcd_s, wsd_s, wcd_e, wsd_e)
+        d["t0col"], d["tr_idx"], float(sense), float(wob_rel), scalars, wcd_s, wsd_s, wcd_e, wsd_e)
     out_gain, out_a, out_q = (cuda.device_array((n_p, n_a)) for _ in range(3))
     total = n_p * n_a
     scan[(total + THREADS - 1) // THREADS, THREADS](
         d["periods"], d["taus"], d["ca"], d["sa"], d["epochs"], float(planet_t0), d["order"], d["ep_start"], d["dt"],
         d["expo"], d["nsub"], d["w"], d["r"], d["shared"], d["local"], d["t0col"], d["s_inv"], d["b_mat"],
         d["d_inv"], d["inv_right"], float(speed), float(impact) ** 2, float(u1), float(u2), float(i_norm),
-        float(a_max), float(q_max), float(q_per), float(sense), scalars, wcd_s, wsd_s, wcd_e, wsd_e, out_gain,
+        float(a_max), float(q_max), float(q_per), float(sense), float(wob_rel), int(exact), scalars, wcd_s, wsd_s,
+        wcd_e, wsd_e, out_gain,
         out_a, out_q)
     gains, amps_a, amps_q = out_gain.copy_to_host(), out_a.copy_to_host(), out_q.copy_to_host()
     best = np.argmax(gains, axis=1)
