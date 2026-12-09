@@ -4,6 +4,10 @@
 
 ### Added
 
+- EMLS figures and report with the moving-moon search show its SNR spectrum, the detection statistic
+  (`moving_spectrum`: the best SNR at every period, scored exactly once more, only when figures or a report are
+  drawn), with the SNR at the false-alarm threshold of its nulls; the template spectrum and map are labelled as
+  diagnostics.
 - EMLS moving-moon search on the GPU, optional: `moving_device` ('cpu', the default; 'gpu'; 'auto'). It needs
   numba-cuda and a CUDA GPU (`pip install "numba-cuda[cu13]"`); without a usable GPU, or after a GPU error, the
   compiled CPU kernel runs, which gives the same results (agreement 1e-13). With the GPU the null and scrambled
@@ -308,6 +312,10 @@
   Outputs go to `emls_N/`, including `emls_results.json`.
 
 ### Fixed
+
+- EMLS report with the moving-moon search: the decision level, the empirical false alarm, the null panel and
+  the null figure used the template SNR (`max_snr`), a diagnostic since the moving SNR became the detection
+  statistic, against nulls of the moving SNR; they now use the detection statistic and `fap_combined`, as `detected`.
 
 - The target info report was not written in a real search: Sherlock passes the window lengths as a numpy array and
   `self.window_lengths or ...` raised `ValueError` (the guard kept the search alive, but the PDF was missing).

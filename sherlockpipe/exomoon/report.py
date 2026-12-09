@@ -132,6 +132,22 @@ def _ppm(flux):
 # Measurements: pure functions, tested without the search.
 # ======================================================================================================================
 
+def detection_snr(emls):
+    """The SNR the decision is made on: the detection statistic (the moving-moon SNR with moving_moon), else max_snr.
+
+    With moving_moon the template SNR (max_snr) is only a diagnostic; the nulls calibrate the moving SNR, so the
+    decision, the empirical false alarm and the null figure use this one."""
+    value = getattr(emls, "detection_statistic", None)
+    return value if _finite(value) else getattr(emls, "max_snr", None)
+
+
+def detection_fap(emls):
+    """The false-alarm probability the decision is made on: fap_combined (photometry or the planet-timing check,
+    as `detected`) when there is one, else fap_upper."""
+    value = getattr(emls, "fap_combined", None)
+    return value if _finite(value) else getattr(emls, "fap_upper", None)
+
+
 def decision_level(snr, fap_upper, snr_floor=SNR_PRE_CANDIDATE, fap_candidate=FAP_CANDIDATE, fap_weak=FAP_WEAK):
     """Return the decision level of a search: 'candidate', 'weak candidate', 'pre-candidate' or 'none'.
 
@@ -267,8 +283,8 @@ def derive(emls):
     out = {"epochs": [], "in_transit_fraction": None, "moon_depth": None, "template_depth": None,
            "planet_depth": None, "decision": None, "empirical": (None, 0, None, None), "gaps": []}
     state = getattr(emls, "report_state", None) or {}
-    snr = getattr(emls, "max_snr", None)
-    out["decision"] = decision_level(snr, getattr(emls, "fap_upper", None))
+    snr = detection_snr(emls)
+    out["decision"] = decision_level(snr, detection_fap(emls))
     out["empirical"] = empirical_false_alarm(snr, getattr(emls, "null_snrs", None))
     if _finite(getattr(emls, "planet_rp_over_rstar", None)):
         out["planet_depth"] = float(emls.planet_rp_over_rstar) ** 2
@@ -705,7 +721,8 @@ def summary_page(emls, derived):
                                  f"{_fmt((derived['template_depth'] or np.nan) * 1e6, '.0f')} ppm"),
         ("Moon duration", f"{_fmt(moon_duration * 24, '.2f')} h"),
         ("Max offset tau", f"{_fmt(emls.best_tau, '.3f')} d"),
-        ("SNR (beta-corrected)", f"{_fmt(emls.max_snr, '.2f')}"),
+        ("SNR (beta-corrected)", f"{_fmt(detection_snr(emls), '.2f')}" + (
+            f" (template {_fmt(emls.max_snr, '.2f')}, diagnostic)" if getattr(emls, "moving_moon", False) else "")),
         ("beta (measured)", f"{_fmt(emls.red_noise_factor, '.2f')} ({_fmt(emls.red_noise_measured, '.2f')})"),
         ("SDE (diagnostic)", f"{_fmt(emls.sde, '.2f')}"),
         ("Planet depth corr.", f"{_fmt(emls.planet_depth_correction, '+.0f')} ppm"),
@@ -756,7 +773,7 @@ def summary_page(emls, derived):
 
 def _null_panel(ax, emls, derived):
     nulls = np.array([v for v in (emls.null_snrs or []) if _finite(v)], dtype=float)
-    snr = emls.max_snr
+    snr = detection_snr(emls)
     if len(nulls) < 3:
         _note_axis(ax, "No null searches: the false-alarm probability is not measured (pre-candidate only).")
         return
@@ -782,6 +799,26 @@ def _null_panel(ax, emls, derived):
 
 def _spectrum_panel(ax, emls, derived):
     state = emls.report_state
+    moving = state.get("moving_spectrum")
+    if moving is not None:
+        # The moving-moon SNR is the detection statistic: its spectrum, the SNR at the false-alarm threshold of
+        # its nulls and the aliases of its period.
+        ax.plot(moving["periods"], moving["snr"], color=REFERENCE_COLOR, linewidth=0.6, rasterized=True)
+        ax.axvline(moving["period"], color=MODEL_COLOR, linewidth=1.2, label=f"selected {moving['period']:.3f} d")
+        for i, alias in enumerate(moving.get("aliases", [])[:6]):
+            ax.axvline(alias, color=MODEL_COLOR, linestyle=':', linewidth=0.9, label="sampling aliases" if i == 0 else None)
+        nulls = np.array([v for v in (getattr(emls, "null_snrs", None) or []) if _finite(v)], dtype=float)
+        if len(nulls) >= 3:
+            threshold = stats.gumbel_r.isf(emls.fap_threshold, *stats.gumbel_r.fit(nulls))
+            ax.axhline(threshold, color=NOISE_COLOR, linestyle='-.', linewidth=0.9,
+                       label=f"SNR at FAP {emls.fap_threshold:g}")
+        ax.set_xscale('log')
+        ax.set_xlabel("Moon period (d)")
+        ax.set_ylabel("Best SNR over phase")
+        ax.set_title("Moving-moon SNR spectrum (detection statistic)")
+        ax.legend(loc='upper left', fontsize=5.8)
+        _style(ax)
+        return
     periods, spectrum = state["period_grid"], state["snr_spectrum"]
     ax.plot(periods, spectrum, color=REFERENCE_COLOR, linewidth=0.6, rasterized=True)
     ax.axvline(state["best_period"], color=MODEL_COLOR, linewidth=1.2, label=f"selected {state['best_period']:.3f} d")
@@ -811,7 +848,8 @@ def _map_panel(ax, emls, derived):
     ax.set_xscale('log')
     ax.set_xlabel("Moon period (d)")
     ax.set_ylabel("alpha (rad)")
-    ax.set_title("SNR over period and phase")
+    ax.set_title("Template SNR over period and phase (diagnostic)" if getattr(emls, "moving_moon", False)
+                 else "SNR over period and phase")
 
 
 def _binned_overlay(ax, x, y, bins, label=None):
@@ -1393,6 +1431,7 @@ def _write_flags(emls, derived, path):
     """Write the flag rows and the decision next to the PDF, for tables across targets; failures are only logged."""
     try:
         content = {"decision": derived.get("decision"), "max_snr": getattr(emls, "max_snr", None),
+                   "detection_snr": detection_snr(emls), "fap_combined": getattr(emls, "fap_combined", None),
                    "fap": getattr(emls, "fap", None), "fap_upper": getattr(emls, "fap_upper", None),
                    "in_transit_fraction": derived.get("in_transit_fraction"),
                    "planet_fit_alert": planet_fit_alert(emls),

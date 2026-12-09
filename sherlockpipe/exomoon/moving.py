@@ -746,6 +746,39 @@ class MovingMoonSearch:
                      "retrograde" if best.get("sense", 1) < 0 else "prograde", best["k2"], best["q"])
         return best
 
+    def moving_spectrum(self, prep):
+        """Best moving-moon SNR at every period of the grid (all phases and searched senses): (periods, snr) or None.
+
+        The figure and report spectrum of the detection statistic. `moving_scan` ranks the periods on the binned
+        curve and scores only the best exactly; this scores every period exactly once, the cost of one more scan,
+        so the search runs it only when it draws figures or a report. Periods a sense does not search keep the
+        best of the other sense; NaN where none is searched.
+        """
+        if prep is None:
+            return None
+        periods, _ = self.moving_grid(prep["max_period"], prep.get("tau_widest"))
+        if len(periods) == 0:
+            return None
+        gains = np.full(len(periods), -np.inf)
+        for sense in self.moving_senses():
+            searched = self.moving_sense_periods(prep, periods, sense)
+            if len(searched) == 0:
+                continue
+            index = np.searchsorted(periods, searched)
+            taus = self.moving_taus(prep, searched)
+            counts = self.moving_phase_count(taus)
+            for count in np.unique(counts):
+                group = counts == count
+                if njit is None or getattr(self, "moving_numpy", False):
+                    values = np.array([self.moving_scan_periods_numpy(prep, searched[group][k:k + 1])["gain"]
+                                       for k in range(int(np.sum(group)))])
+                else:
+                    values = self.moving_kernel_arrays(prep, searched[group], sense, count, taus[group])[0]
+                gains[index[group]] = np.maximum(gains[index[group]], values)
+        noise = float(getattr(self, "red_noise_factor", 1.0) or 1.0)
+        snr = np.where(np.isfinite(gains), np.sqrt(np.clip(gains, 0.0, None)) / noise, np.nan)
+        return np.asarray(periods, float), snr
+
     MOVING_TIMING_MIN_EPOCHS = 5   # fewest measured mid-times for the planet-timing check
 
     def moving_timing_check(self, result, candidates=None):

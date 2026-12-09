@@ -772,6 +772,17 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         else:
             return residual_calculation, residual_baseline, residual_radius, model_snr, template_unusable
 
+    def moving_spectrum_figure_data(self, injected_period=None):
+        """The moving-moon spectrum for `plots.search_overview_figure`, or None without the moving search."""
+        if self.moving_snr_spectrum is None or self.moving_result is None:
+            return None
+        periods, snr = self.moving_snr_spectrum
+        best = float(self.moving_result["period"])
+        aliases = [alias for _, alias in exomoon_plots.alias_periods(
+            injected_period if injected_period is not None else best, self.planet_period, periods[0], periods[-1])]
+        return {"periods": periods, "snr": snr, "period": best, "snr_best": float(self.moving_result["snr"]),
+                "aliases": aliases}
+
     def write_figures(self, period_grid, alpha_grid, snr_matrix, snr_spectrum, residual_spectrum, sde_residuals,
                       sde_snr, best_period, best_alpha, best_snr, best_input, recovered_t0s, injected_t0s=None,
                       inject_params=None):
@@ -796,7 +807,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
             fap_threshold=self.fap_threshold, injected_period=injected_period,
             aliases=exomoon_plots.alias_periods(injected_period if injected_period is not None else best_period,
                                                 self.planet_period, period_grid[0], period_grid[-1]),
-            sde_selected=self.sde, sde_peak=self.max_sde)
+            sde_selected=self.sde, sde_peak=self.max_sde, moving=self.moving_spectrum_figure_data(injected_period))
         exomoon_plots.grid_map_figure(
             os.path.join(self.object_dir, "snr_map.png"), period_grid, alpha_grid, snr_matrix, "SNR",
             "SNR over the moon period and initial phase grid", best=(best_period, best_alpha),
@@ -827,7 +838,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                 it_time, it_flux, oot_time, oot_flux, model, moon_duration, len(self.bary_t0s))
         if self.fap is not None and self.null_snrs:
             exomoon_plots.null_distribution_figure(
-                os.path.join(self.object_dir, "null_distribution.png"), self.null_snrs, best_snr, self.fap,
+                os.path.join(self.object_dir, "null_distribution.png"), self.null_snrs,
+                self.detection_statistic if self.detection_statistic is not None else best_snr, self.fap,
                 self.fap_upper, self.fap_empirical, self.fap_threshold, self.detected, self.fap_extrapolated)
         # The epoch figures show the points with the planet corrections fitted with the selected moon.
         self.last_planet_depth_correction = None
@@ -1419,12 +1431,19 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
         self.moving_result = None
         self.moving_timing = None
         self.template_grid_skipped = False
+        self.moving_snr_spectrum = None
         if self.moving_moon:
             # On the detrended curve before the planet subtraction, with the fitted planet (see `MovingMoonSearch`).
             # Kept for the scrambled-phase nulls, which rerun this search with the moon phases permuted.
             self.moving_prep = self.moving_prepare(before_planet_fit.time, before_planet_fit.flux,
                                                    before_planet_fit.flux_err)
             self.moving_result = self.moving_scan(self.moving_prep)
+            if self.moving_result is not None and getattr(self, "figures", True) and (plot or self.keep_report_data):
+                # The spectrum of the detection statistic, for the figures and the report only (one more scan).
+                try:
+                    self.moving_snr_spectrum = self.moving_spectrum(self.moving_prep)
+                except Exception as error:  # an output only: never stop the search
+                    logging.warning("Could not compute the moving-moon SNR spectrum: %s", error)
             if self.moving_timing_enabled:
                 candidates = self.moving_top_hypotheses(self.moving_prep, self.moving_timing_candidates) \
                     if self.moving_timing_candidates > 1 else None
@@ -1785,4 +1804,6 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, JointPlanet
                                  "moon_window_centres": self.moon_window_centres,
                                  "moon_duration_scales": self.moon_duration_scales,
                                  "recovered_sense": self.recovered_sense,
-                                 "injected": inject_params}
+                                 "injected": inject_params,
+                                 "moving_spectrum": self.moving_spectrum_figure_data(
+                                     inject_params['moon_period'] if inject_params is not None else None)}

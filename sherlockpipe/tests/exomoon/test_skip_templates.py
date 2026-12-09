@@ -1,5 +1,7 @@
 """templates=False (2026-12-08, the default with moving_moon): the template grid of the real search is scored only
 at the moving-moon period. The detection statistic, the nulls and every false-alarm probability must not change."""
+import os
+
 import numpy as np
 import pytest
 
@@ -55,3 +57,37 @@ def test_templates_false_needs_the_moving_search(tmp_path):
     t0s, time, flux, flux_err, duration, _ = guard.planet_curve(3)
     with pytest.raises(ValueError, match='moving_moon'):
         guard.build(flux, time, flux_err, tmp_path, t0s, duration, exposure_time='auto', templates=False)
+
+
+@pytest.fixture(scope='module')
+def reported_moving(tmp_path_factory):
+    t0s, time, flux, flux_err, duration, params = guard.planet_curve(3)
+    flux = guard.with_moon(flux, time, t0s, params, 3.0)
+    emls = guard.build(flux, time, flux_err, tmp_path_factory.mktemp('moving_report'), t0s, duration,
+                       exposure_time='auto', moving_moon=True, null_runs=12, null_stop_fap=None)
+    emls.run(plot=True, report=True)
+    return emls
+
+
+def test_the_figures_show_the_moving_spectrum(reported_moving):
+    """With the moving search, the spectrum drawn is that of the detection statistic, the moving SNR (2026-12-09:
+    the report drew the template SNR as the detection statistic, against the thresholds of the moving nulls)."""
+    emls = reported_moving
+    periods, snr = emls.moving_snr_spectrum
+    at_best = snr[int(np.argmin(np.abs(periods - emls.moving_result["period"])))]
+    assert at_best == pytest.approx(emls.moving_result["snr"], rel=1e-9)
+    assert np.nanmax(snr) >= emls.moving_result["snr"] - 1e-9  # every period scored exactly
+    assert emls.report_state["moving_spectrum"]["period"] == emls.moving_result["period"]
+    assert os.path.exists(os.path.join(emls.object_dir, "search_overview.png")) and emls.report_path is not None
+
+
+def test_the_report_decides_on_the_detection_statistic(reported_moving):
+    from sherlockpipe.exomoon import report
+    emls = reported_moving
+    assert report.detection_snr(emls) == emls.detection_statistic == emls.moving_result["snr"]
+    assert report.derive(emls)["decision"] == report.decision_level(emls.detection_statistic, emls.fap_combined)
+
+
+def test_no_spectrum_without_figures(full_and_skipped):
+    _, skipped = full_and_skipped  # run() without plot or report: the extra scan is not run
+    assert skipped.moving_snr_spectrum is None
