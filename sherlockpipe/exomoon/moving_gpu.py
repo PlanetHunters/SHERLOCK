@@ -197,7 +197,7 @@ def _build_kernels():
     @cuda.jit
     def scan(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, order, ep_start, dt, expo, nsub, w, r, shared,
              local, t0col, s_inv, b_mat, d_inv, inv_right, speed, b2, u1, u2, i_norm, a_max, q_max, q_per, sense,
-             scalars, wcd_s, wsd_s, wcd_e, wsd_e, out_gain, out_a, out_q):
+             shift_max, scalars, wcd_s, wsd_s, wcd_e, wsd_e, out_gain, out_a, out_q):
         h = cuda.grid(1)
         n_a = cos_alpha.shape[0]
         n_p = periods.shape[0]
@@ -290,7 +290,8 @@ def _build_kernels():
             m00 -= tm[a1] * sm
             m11 -= tw[a1] * sw
             m01 -= tm[a1] * sw
-        g, amp_a, amp_q = bounded_best(m00, m11, m01, v0, v1, a_max, q_max, q_per)
+        q_cap = min(q_max, shift_max / tau) if tau > 0 else q_max
+        g, amp_a, amp_q = bounded_best(m00, m11, m01, v0, v1, a_max, q_cap, q_per)
         out_gain[k, j] = g
         out_a[k, j] = amp_a
         out_q[k, j] = amp_q
@@ -300,7 +301,7 @@ def _build_kernels():
 
 def scan_kernel_gpu(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_of, dt, expo, nsub, w, r, shared,
                     local, t0col, speed, impact, u1, u2, i_norm, a_max, q_max, q_per, sense, s_inv, b_mat, d_inv,
-                    inv_right):
+                    inv_right, shift_max=float("inf")):
     """GPU version of `moving._scan_kernel` (one per-epoch column, the block projection): (gain, alpha index, a, q)
     per period, the best phase of each (the first of equal gains, as on the CPU)."""
     from numba import cuda
@@ -337,7 +338,8 @@ def scan_kernel_gpu(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoc
         d["periods"], d["taus"], d["ca"], d["sa"], d["epochs"], float(planet_t0), d["order"], d["ep_start"], d["dt"],
         d["expo"], d["nsub"], d["w"], d["r"], d["shared"], d["local"], d["t0col"], d["s_inv"], d["b_mat"],
         d["d_inv"], d["inv_right"], float(speed), float(impact) ** 2, float(u1), float(u2), float(i_norm),
-        float(a_max), float(q_max), float(q_per), float(sense), scalars, wcd_s, wsd_s, wcd_e, wsd_e, out_gain,
+        float(a_max), float(q_max), float(q_per), float(sense), float(shift_max), scalars, wcd_s, wsd_s, wcd_e,
+        wsd_e, out_gain,
         out_a, out_q)
     gains, amps_a, amps_q = out_gain.copy_to_host(), out_a.copy_to_host(), out_q.copy_to_host()
     best = np.argmax(gains, axis=1)

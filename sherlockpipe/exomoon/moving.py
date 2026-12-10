@@ -161,7 +161,7 @@ def _bounded_best(m00, m11, m01, v0, v1, a_max, q_max, q_per):
 
 def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_of, dt, expo, nsub, w, r, shared,
                  local, t0col, speed, impact, u1, u2, i_norm, a_max, q_max, q_per, sense, s_inv, b_mat, d_inv,
-                 inv_right):
+                 inv_right, shift_max=np.inf):
     """For every period, the best phase: (gain, alpha index, a, q) arrays. Same model as `moving_scan_periods_numpy`.
 
     The planet design is shared columns (n, n_s) plus one per-epoch column (local, (n, 1)): column n_s + e of point i
@@ -294,7 +294,8 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
                 m00 -= xm * d_inv[e] * xm
                 m11 -= xw * d_inv[e] * xw
                 m01 -= xm * d_inv[e] * xw
-            g, amp_a, amp_q = _bounded_best(m00, m11, m01, v0, v1, a_max, q_max, q_per)
+            g, amp_a, amp_q = _bounded_best(m00, m11, m01, v0, v1, a_max, min(q_max, shift_max / tau) if tau > 0 else q_max,
+                                            q_per)
             if g > best:
                 best = g
                 out_gain[k], out_alpha[k], out_a[k], out_q[k] = g, j, amp_a, amp_q
@@ -328,6 +329,7 @@ class MovingMoonSearch:
     MOVING_DERIVATIVE_STEP = 1e-4  # days, numerical mid-time derivative of the planet model
     MOVING_SCALE_STEP = 0.01    # relative radius / semi-major axis step of the depth / duration columns
     MOVING_IMPACT_STEP = 0.01   # b^2 step of the impact column
+    MOVING_WOBBLE = "free"     # wobble bound: free (q bounds only), timing (planet shift <= median timing precision), off
     MOVING_LD_STEP = 0.01       # limb-darkening step of the u1, u2 columns (the flux is linear in them)
     MOVING_EXPOSURE_STEP = 10 / 1440  # days: one moon-dip subsample per this much exposure (at most MAX_SUBSAMPLES)
     MOVING_TIMING_MIN_EPOCHS = 5   # fewest measured mid-times for the planet-timing check
@@ -459,6 +461,7 @@ class MovingMoonSearch:
         star_radius_m = self.star_radius * 6.957e8
         q_per_k15 = self.max_moon_density * 1000.0 * 4 / 3 * np.pi * star_radius_m ** 3 / (self.planet_mass * 5.9722e24)
         tau_widest = float(tau_max)
+        shift_max = self.moving_wobble_shift_max()
         return {"epochs": np.asarray(centres, float),
                 "linear_epochs": self.moving_epochs(),
                 "tau_widest": tau_widest,
@@ -467,7 +470,7 @@ class MovingMoonSearch:
                 "normal_inverse": normal_inverse, "right": right, "t0_column": t0_column, "time": time,
                 "planet_model": model,
                 "speed": speed, "impact": impact, "u": tuple(u), "k2_max": k2_max, "q_max": q_max,
-                "q_per_k15": q_per_k15, "max_period": max_period,
+                "q_per_k15": q_per_k15, "max_period": max_period, "shift_max": shift_max,
                 "chi2_planet": float(np.sum(weights * residual ** 2) - right @ normal_inverse @ right)}
 
     @staticmethod
@@ -542,7 +545,28 @@ class MovingMoonSearch:
         wobble = -prep["t0_column"][None, :] * tau * np.cos(phase)
         return moon, wobble
 
-    def moving_gain(self, prep, moon, wobble):
+    def moving_wobble_shift_max(self):
+        """Largest planet shift (d) the wobble may take, q tau <= shift_max: inf for MOVING_WOBBLE 'free', 0 for 'off',
+        and for 'timing' the median precision of the measured planet mid-times (the planet sits at its measured
+        mid-time, so a larger shift would contradict that measurement; inf when no precision is measured)."""
+        mode = getattr(self, "MOVING_WOBBLE", "free")
+        if mode == "off":
+            return 0.0
+        if mode == "timing":
+            precisions = [p for p in (getattr(self, "ttv_precisions", None) or []) if p is not None and np.isfinite(p)]
+            return float(np.median(precisions)) if precisions else float("inf")
+        if mode != "free":
+            raise ValueError(f"MOVING_WOBBLE must be 'free', 'timing' or 'off', got {mode!r}")
+        return float("inf")
+
+    @staticmethod
+    def moving_q_cap(prep, tau):
+        """q bound of a hypothesis of offset scale tau: min(q_max, shift_max / tau)."""
+        shift = float(prep.get("shift_max", np.inf))
+        q_max = float(prep["q_max"])
+        return q_max if tau is None or not tau > 0 or not np.isfinite(shift / tau) else min(q_max, shift / tau)
+
+    def moving_gain(self, prep, moon, wobble, tau=None):
         """Chi-squared gain of the moon and wobble columns (rows: hypotheses) within their bounds, and the amplitudes
         (dense projection on the planet design: the reference of the kernel's block projection)."""
         w, r, design, inv, right = prep["weights"], prep["residual"], prep["design"], prep["normal_inverse"], prep["right"]
@@ -554,7 +578,7 @@ class MovingMoonSearch:
         v0 = (moon * w) @ r - cross_moon @ inv @ right
         v1 = (wobble * w) @ r - cross_wob @ inv @ right
         results = [_bounded_best(float(m00[i]), float(m11[i]), float(m01[i]), float(v0[i]), float(v1[i]),
-                                 float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]))
+                                 float(prep["k2_max"]), self.moving_q_cap(prep, tau), float(prep["q_per_k15"]))
                    for i in range(len(m00))]
         gains = np.array([max(res[0], 0.0) for res in results])
         amplitudes = np.array([[res[1], res[2]] for res in results]).reshape(len(results), 2)
@@ -589,7 +613,8 @@ class MovingMoonSearch:
                     prep["expo"], prep["nsub"], prep["weights"], prep["residual"], prep["shared"], prep["local"],
                     prep["t0_column"], float(prep["speed"]), float(prep["impact"]), float(u1), float(u2),
                     float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]),
-                    float(prep["q_per_k15"]), float(sense), schur[0], schur[1], schur[2], schur[3])
+                    float(prep["q_per_k15"]), float(sense), schur[0], schur[1], schur[2], schur[3],
+                    shift_max=float(prep.get("shift_max", np.inf)))
             except Exception as error:
                 # A GPU error (for example a CUDA context that cannot be created while other processes start theirs,
                 # seen under WSL with 8 searches at once) must not lose the search: this process continues on the
@@ -604,7 +629,7 @@ class MovingMoonSearch:
             np.ascontiguousarray(prep["shared"]), np.ascontiguousarray(prep["local"]),
             np.ascontiguousarray(prep["t0_column"]), float(prep["speed"]), float(prep["impact"]), float(u1),
             float(u2), float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]),
-            float(prep["q_per_k15"]), float(sense), *schur)
+            float(prep["q_per_k15"]), float(sense), *schur, float(prep.get("shift_max", np.inf)))
 
     def moving_use_gpu(self, prep=None):
         """Whether the scan runs on the GPU (`moving_gpu`): moving_device 'gpu' or 'auto' and numba-cuda with a GPU.
@@ -681,7 +706,7 @@ class MovingMoonSearch:
                 group = counts == count
                 alphas = np.linspace(0, 2 * np.pi, int(count), endpoint=False)
                 if numpy_path:
-                    rows = [self.moving_gain(prep, *self.moving_columns(prep, p, alphas, sense, t))
+                    rows = [self.moving_gain(prep, *self.moving_columns(prep, p, alphas, sense, t), tau=t)
                             for p, t in zip(searched[group], taus[group])]
                     g = np.array([row[0].max() for row in rows])
                     a_index = np.array([int(np.argmax(row[0])) for row in rows])
@@ -876,7 +901,7 @@ class MovingMoonSearch:
         rp2 = self.null_planet_params().rp ** 2
         epoch_depths = [float(c) * 2 * self.MOVING_SCALE_STEP * rp2 * 1e6 for c in coefficients[n_s:]]
         noise = float(getattr(self, "red_noise_factor", 1.0) or 1.0)
-        bounds = (float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]))
+        bounds = (float(prep["k2_max"]), self.moving_q_cap(prep, tau), float(prep["q_per_k15"]))
         epoch_of, dt = prep["epoch_of"], prep["dt"]
         centres = np.asarray(prep["epochs"], float)
         moon_flux = k2 * moon
