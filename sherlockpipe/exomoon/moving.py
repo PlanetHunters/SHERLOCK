@@ -329,7 +329,8 @@ class MovingMoonSearch:
     MOVING_DERIVATIVE_STEP = 1e-4  # days, numerical mid-time derivative of the planet model
     MOVING_SCALE_STEP = 0.01    # relative radius / semi-major axis step of the depth / duration columns
     MOVING_IMPACT_STEP = 0.01   # b^2 step of the impact column
-    MOVING_WOBBLE = "free"     # wobble bound: free (q bounds only), timing (planet shift <= median timing precision), off
+    MOVING_WOBBLE = "free"     # wobble bound: free (q bounds only), timing (shift <= median timing precision),
+    #                           scatter (shift <= 2 max(measured mid-time scatter, precision)), off
     MOVING_LD_STEP = 0.01       # limb-darkening step of the u1, u2 columns (the flux is linear in them)
     MOVING_EXPOSURE_STEP = 10 / 1440  # days: one moon-dip subsample per this much exposure (at most MAX_SUBSAMPLES)
     MOVING_TIMING_MIN_EPOCHS = 5   # fewest measured mid-times for the planet-timing check
@@ -555,8 +556,16 @@ class MovingMoonSearch:
         if mode == "timing":
             precisions = [p for p in (getattr(self, "ttv_precisions", None) or []) if p is not None and np.isfinite(p)]
             return float(np.median(precisions)) if precisions else float("inf")
+        if mode == "scatter":
+            # what the measured mid-times allow: twice their scatter about the mean, or their median precision when
+            # larger (the planet may sit on the linear ephemeris, so the wobble can be real, but not beyond that)
+            offsets = [o for o in (getattr(self, "ttv_measured", None) or []) if o is not None and np.isfinite(o)]
+            precisions = [p for p in (getattr(self, "ttv_precisions", None) or []) if p is not None and np.isfinite(p)]
+            if len(offsets) < 2 or not precisions:
+                return float("inf")
+            return 2.0 * max(float(np.std(offsets)), float(np.median(precisions)))
         if mode != "free":
-            raise ValueError(f"MOVING_WOBBLE must be 'free', 'timing' or 'off', got {mode!r}")
+            raise ValueError(f"MOVING_WOBBLE must be 'free', 'timing', 'scatter' or 'off', got {mode!r}")
         return float("inf")
 
     @staticmethod
