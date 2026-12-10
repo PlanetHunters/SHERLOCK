@@ -32,15 +32,23 @@
 
 ### Fixed
 
-- EMLS moving-moon model (from an independent review): the moon crosses the star at the planet speed its offset uses
-  and at the planet's impact parameter with e and w (the circular 2 pi a / P and a cos i before, 27-36 % off in speed at
-  e = 0.3); the moon keeps its own clock in real time instead of being delayed by the planet timing variation (also in
-  injections with a barycentre shift, now equal to Pandora with only t0_bary moved); the planet design has the shared
-  b^2 and limb-darkening columns (the nulls inject the exact planet, so a shape mismatch could pass into the moon); the
-  wobble column is the change of the planet displacement during the transit (the planet already sits at its measured
-  mid-time); the moon dip is averaged over the exposure; the bounded two-amplitude fit finds its exact maximum
-  (`_bounded_best`); a warning when moving_max_phases caps the phase grid; the null early stop accounts for the
-  planet-timing check.
+- EMLS moving-moon model (from an independent review, each change then validated alone on a fixed benchmark: 48
+  injected Kepler moons with controls, 34 PLATO systems and 42 synthetic planets without moons; the final model flags
+  and places 27/20 Kepler moons against 27/18 before, recovers 20 PLATO moons with 8 wrong against 20 and 9, and keeps
+  the synthetic false alarms at 1/30 and 0/12): the moon crosses the star along the chord and at the speed of the fitted
+  planet model, with e and w (the circular 2 pi a / P and a cos i before, wrong at e != 0), its time offsets keep the
+  input transit speed; the moon keeps its own clock in real time inside the model instead of being delayed by the
+  planet timing variation (also in injections with a barycentre shift, now equal to Pandora with only t0_bary moved),
+  while the planet-timing check draws its patterns at the predicted epochs (at the measured mid-times, which hold the
+  timing variations tested, short random periods fitted them); the planet design has the shared b^2 and
+  limb-darkening columns; the moon dip is averaged over the exposure; the bounded two-amplitude fit finds its exact
+  maximum (`_bounded_best`); a warning when moving_max_phases caps the phase grid; the null early stop accounts for the
+  planet-timing check. Tried and not kept: a wobble column of the change during the transit only (lost 5-20 % of the
+  injected-moon SNR; the full moon-phase displacement takes back the pull of a moon dip on the measured mid-time), a
+  robust rescaling of the weights (a deep moon inflated the scale; measured outside the moon windows it still cost 8 %
+  of the injected-moon SNR over the nulls; the SNR stays in units of the error bars and the false-alarm probability,
+  from nulls on the same errors, does not depend on their scale), and time offsets rescaled to the fitted speed (5 of
+  20 PLATO moons got a wrong period through the impact-duration degeneracy).
 - EMLS vetting report: the decision, the empirical false alarm and the null panel used the template SNR against the
   nulls of the moving SNR; the decision is now by the false-alarm probability alone once nulls exist (no SNR floor).
 
