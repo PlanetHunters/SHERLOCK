@@ -23,9 +23,10 @@ Two columns per hypothesis:
 - moon: the small-body occultation of the quadratic limb-darkened star at the moon's distance from the star centre,
   averaged over the exposure of each point (`MOVING_EXPOSURE_STEP`); amplitude (R_m / R_*)^2;
 - wobble: the planet displaced opposite the moon, F(t + q tau c(t)) - F(t), linearised as -dF/dt0 q tau c(t), with
-  c(t) = cos(alpha + s phi(t)) - cos(alpha + s phi_e): the planet already sits at its measured mid-time, which holds
-  the wobble at mid-transit, so only the change of the wobble during the transit is new (2026-12-09; before, the
-  column counted the mid-transit shift a second time); amplitude q = M_m / M_p.
+  c(t) = cos(alpha + s phi(t)); amplitude q = M_m / M_p. The planet sits at its measured mid-time, which a moon dip
+  near the transit pulls; this column, tied to the moon phase, takes that pull back. (2026-12-09 stepwise benchmark:
+  the column of the change during the transit only, cos(alpha + s phi(t)) - cos(alpha + s phi_e), lowered the
+  injected-moon SNR by 5-20 % with the nulls unchanged and was dropped.)
 
 Both amplitudes are fitted by weighted least squares together with the planet freedoms, which are projected out: a
 depth correction per epoch, and a flux offset, mid-time, duration, impact parameter (b^2) and limb darkening (u1, u2)
@@ -158,48 +159,9 @@ def _bounded_best(m00, m11, m01, v0, v1, a_max, q_max, q_per):
     return best_g, best_a, best_q
 
 
-def _coupled_best(m00, m11, m01, v0, v1, a_max, q_max, q_per):
-    """Legacy (ab633f5) bounded fit: clipping heuristic, kept for the stepwise rebuild (moving_legacy 'bounded')."""
-    best_gain, best_a, best_q = 0.0, 0.0, 0.0
-    det = m00 * m11 - m01 * m01
-    for case in range(3):
-        if case == 0:
-            if det > 0:
-                a = (v0 * m11 - v1 * m01) / det
-                q = (v1 * m00 - v0 * m01) / det
-            else:
-                a, q = 0.0, 0.0
-        elif case == 1:
-            a = v0 / m00 if m00 > 0 else 0.0
-            q = 0.0
-        else:
-            a = v0 / m00 if m00 > 0 else 0.0
-            a = min(max(a, 0.0), a_max)
-            q = 1e300
-        a = min(max(a, 0.0), a_max)
-        q_cap = min(q_max, q_per * a ** 1.5)
-        q = min(max(q, 0.0), q_cap)
-        a = min(max((v0 - m01 * q) / m00, 0.0), a_max) if m00 > 0 else 0.0
-        q_cap = min(q_max, q_per * a ** 1.5)
-        q = min(max(q, 0.0), q_cap)
-        g = 2 * (a * v0 + q * v1) - (a * a * m00 + 2 * a * q * m01 + q * q * m11)
-        if g != g:
-            g = 0.0
-        if g > best_gain:
-            best_gain, best_a, best_q = g, a, q
-    return best_gain, best_a, best_q
-
-
-def _pick_best(m00, m11, m01, v0, v1, a_max, q_max, q_per, exact):
-    """The bounded two-amplitude fit: exact (`_bounded_best`) or the legacy heuristic (`_coupled_best`)."""
-    if exact:
-        return _bounded_best(m00, m11, m01, v0, v1, a_max, q_max, q_per)
-    return _coupled_best(m00, m11, m01, v0, v1, a_max, q_max, q_per)
-
-
 def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_of, dt, expo, nsub, w, r, shared,
                  local, t0col, speed, impact, u1, u2, i_norm, a_max, q_max, q_per, sense, s_inv, b_mat, d_inv,
-                 inv_right, wob_rel, exact):
+                 inv_right):
     """For every period, the best phase: (gain, alpha index, a, q) arrays. Same model as `moving_scan_periods_numpy`.
 
     The planet design is shared columns (n, n_s) plus one per-epoch column (local, (n, 1)): column n_s + e of point i
@@ -235,9 +197,8 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
             ce_arr[e] = np.cos(theta_e)
             se_arr[e] = np.sin(theta_e)
         smm[:] = 0.0; sww[:] = 0.0; smw[:] = 0.0; smr[:] = 0.0; swr[:] = 0.0; smd[:, :] = 0.0; swd[:, :] = 0.0
-        # Wobble sums: wob = -t0col tau (c0' cos(alpha) - s0' sin(alpha)) with c0' = cos(theta) - cos(theta_e) and
-        # s0' = sin(theta) - sin(theta_e), linear in the phase's cosine and sine (t0col = dF/dt0, so the planet moved
-        # by -q tau c is F(t + q tau c) - F(t) = -t0col q tau c).
+        # Wobble sums: wob = -t0col tau (c0 cos(alpha) - s0 sin(alpha)) with c0 = cos(theta), s0 = sin(theta), linear in
+        # the phase's cosine and sine (t0col = dF/dt0, so the planet moved by -q tau c is F(t + q tau c) - F(t)).
         wcc = 0.0; wss = 0.0; wcs = 0.0; wcr = 0.0; wsr = 0.0
         wcd[:] = 0.0; wsd[:] = 0.0
         for i in range(n):
@@ -249,8 +210,8 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
             ct, st = np.cos(theta), np.sin(theta)
             c_full = ce_arr[e] * ct - se_arr[e] * st
             s_full = se_arr[e] * ct + ce_arr[e] * st
-            c0 = c_full - wob_rel * ce_arr[e]
-            s0 = s_full - wob_rel * se_arr[e]
+            c0 = c_full
+            s0 = s_full
             a2 = w[i] * ti * ti
             wcc += a2 * c0 * c0; wss += a2 * s0 * s0; wcs += a2 * c0 * s0
             b1 = w[i] * ti
@@ -301,7 +262,7 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
                     continue
                 m /= ns
                 wm = wi * m
-                c_wob = (cc * ca - sc * sa) - wob_rel * (ce_arr[e] * ca - se_arr[e] * sa)
+                c_wob = cc * ca - sc * sa
                 smm[j] += wm * m; smr[j] += wm * ri; smw[j] -= wm * ti * tau * c_wob
                 for col in range(n_s):
                     smd[j, col] += wm * shared[i, col]
@@ -333,7 +294,7 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
                 m00 -= xm * d_inv[e] * xm
                 m11 -= xw * d_inv[e] * xw
                 m01 -= xm * d_inv[e] * xw
-            g, amp_a, amp_q = _pick_best(m00, m11, m01, v0, v1, a_max, q_max, q_per, exact)
+            g, amp_a, amp_q = _bounded_best(m00, m11, m01, v0, v1, a_max, q_max, q_per)
             if g > best:
                 best = g
                 out_gain[k], out_alpha[k], out_a[k], out_q[k] = g, j, amp_a, amp_q
@@ -343,8 +304,6 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
 if njit is not None:
     _gain2 = njit(cache=True)(_gain2)
     _bounded_best = njit(cache=True)(_bounded_best)
-    _coupled_best = njit(cache=True)(_coupled_best)
-    _pick_best = njit(cache=True)(_pick_best)
     _scan_kernel = njit(cache=True, fastmath=True)(_scan_kernel)
 
 
@@ -365,12 +324,6 @@ def _moving_chunk(periods):
 class MovingMoonSearch:
     """Moving-moon search mixed into ExoMoonLeastSquares (see the module docstring)."""
 
-    # Stepwise rebuild (2026-12-09): each name brings back the ab633f5 behaviour of one model change, so the changes can
-    # be validated one at a time against a fixed injection benchmark; removed once the rebuild is done.
-    MOVING_LEGACY_NAMES = ("speed", "clock", "shape", "wobble", "exposure", "bounded", "scale", "nullstop")
-    moving_legacy = ()
-
-    MOVING_SCALE_MIN_POINTS = 50  # data points outside the moon windows needed to measure the error-bar scale there
     MOVING_MAX_STEP = 0.01      # largest relative period step
     MOVING_DERIVATIVE_STEP = 1e-4  # days, numerical mid-time derivative of the planet model
     MOVING_SCALE_STEP = 0.01    # relative radius / semi-major axis step of the depth / duration columns
@@ -383,14 +336,6 @@ class MovingMoonSearch:
         """Linear-ephemeris epochs of the searched transits (epoch numbers and the period grid baseline)."""
         numbers = np.round((np.asarray(self.bary_t0s, dtype=float) - self.planet_t0) / self.planet_period)
         return self.planet_t0 + numbers * self.planet_period
-
-    def moving_legacy_set(self):
-        """The legacy switches in use (`MOVING_LEGACY_NAMES`)."""
-        legacy = set(getattr(self, "moving_legacy", ()) or ())
-        unknown = legacy - set(self.MOVING_LEGACY_NAMES)
-        if unknown:
-            raise ValueError(f"unknown moving_legacy switches: {sorted(unknown)}")
-        return legacy
 
     def moving_centres(self):
         """The planet mid-time of every searched epoch, in the frame of the curve before the planet subtraction.
@@ -447,18 +392,12 @@ class MovingMoonSearch:
                      a_max / hill, "retrograde" if self.search_retrograde else "prograde", self.planet_ecc, max_period)
         widest = self.search_input(max_period, 0.0, self.planet_mass, max_period, self.planet_impact_param)
         tau_max = self.compute_moon_ts(0.0, widest.half_moon_orbit_transit_duration, widest.half_moon_transit_duration)
-        legacy = self.moving_legacy_set()
         params = self.null_planet_params()
         speed, impact = self.moving_planet_geometry(params)
         # The moon offsets in time tau = a_m / v keep `planet_speed` (the input transit duration and impact), the speed
         # that turns a moon separation into the observed time offset. Rescaled to the fitted model speed (2026-12-09
-        # round 2), the impact-duration degeneracy of the fold fit moved them and 5 of 20 PLATO moons got a wrong period.
-        tau_scale = 1.0
-        if "speed" in legacy:
-            speed = 2 * np.pi * params.a / self.planet_period
-            impact = abs(params.a * np.cos(np.deg2rad(params.inc)))
-            tau_scale = 1.0
-        tau_max = tau_max * tau_scale
+        # stepwise benchmark), the impact-duration degeneracy of the fold fit moved them and 5 of 20 PLATO moons got a
+        # wrong period.
         reach = self.planet_duration / 2 + tau_max + widest.half_moon_transit_duration
         epoch_of = np.full(len(time), -1)
         dt = np.full(len(time), np.nan)
@@ -467,14 +406,6 @@ class MovingMoonSearch:
             epoch_of[near] = index
             dt[near] = time[near] - centre
         usable = np.isfinite(flux) & np.isfinite(flux_err) & (flux_err > 0)
-        outside = (epoch_of < 0) & usable
-        outside_scale_squared = None
-        if np.count_nonzero(outside) >= self.MOVING_SCALE_MIN_POINTS:
-            # The error-bar scale from the data where no searched moon can be (beyond the widest moon window of every
-            # epoch): the robust mean of w (f - median)^2 over that of a chi-squared with one degree of freedom.
-            w_out = 1.0 / flux_err[outside] ** 2
-            f_out = flux[outside]
-            outside_scale_squared = float(np.median(w_out * (f_out - np.median(f_out)) ** 2) / 0.454936)
         keep = (epoch_of >= 0) & usable
         if np.count_nonzero(keep) < 10:
             return None
@@ -483,8 +414,6 @@ class MovingMoonSearch:
         expo = np.zeros(len(time)) if exposure is None else np.broadcast_to(np.asarray(exposure, float),
                                                                             (len(time),)).copy()
         nsub = np.clip(np.ceil(expo / self.MOVING_EXPOSURE_STEP), 1, MAX_SUBSAMPLES).astype(np.int64)
-        if "exposure" in legacy:
-            expo, nsub = np.zeros(len(time)), np.ones(len(time), dtype=np.int64)
 
         def planet(shift=0.0, rp_scale=1.0, a_scale=1.0, inc=None, u=None):
             p = self.null_planet_params()
@@ -504,33 +433,22 @@ class MovingMoonSearch:
         # Shape columns: b^2 (through the inclination at the same a, e, w) and the two limb-darkening coefficients.
         ecc, sin_w = params.ecc or 0.0, np.sin(np.deg2rad(params.w or 0.0))
         scale = params.a * (1 - ecc ** 2) / (1 + ecc * sin_w)   # b = scale cos(i)
-        if scale > 0 and "shape" not in legacy:
+        if scale > 0:
             impact_shifted = np.sqrt(impact ** 2 + self.MOVING_IMPACT_STEP)
             if impact_shifted / scale < 1:
                 columns.append(planet(inc=np.rad2deg(np.arccos(impact_shifted / scale))) - model)
         u = list(params.u)
-        if "shape" not in legacy:
-            columns.append(planet(u=[u[0] + self.MOVING_LD_STEP, u[1]]) - model)
-            columns.append(planet(u=[u[0], u[1] + self.MOVING_LD_STEP]) - model)
+        columns.append(planet(u=[u[0] + self.MOVING_LD_STEP, u[1]]) - model)
+        columns.append(planet(u=[u[0], u[1] + self.MOVING_LD_STEP]) - model)
         shared = np.column_stack(columns)
         local = depth_column[:, None]
         design = self.moving_dense_design(shared, local, epoch_of, len(centres))
         weights = 1.0 / flux_err ** 2
         residual = flux / model - 1.0
-        # The error bars set the relative weights; their scale comes from the data, so the SNR does not depend on
-        # it (2026-12-09: errors three times too large lowered the SNR threefold, since the red-noise factor is never
-        # below 1). Measured outside the moon windows, where no searched moon can be: measured inside them (median of
-        # the weighted squared residuals after the planet freedoms), a deep moon covering many window points inflated
-        # the scale and lowered its own SNR by up to 2.7 times while the moonless nulls kept theirs. With too few
-        # points outside, the inside measure is used.
-        if outside_scale_squared is not None:
-            scale_squared = outside_scale_squared
-        else:
-            planet_fit = design @ (np.linalg.pinv(design.T @ (design * weights[:, None]))
-                                   @ (design.T @ (weights * residual)))
-            scale_squared = float(np.median(weights * (residual - planet_fit) ** 2) / 0.454936)
-        if np.isfinite(scale_squared) and scale_squared > 0 and "scale" not in legacy:
-            weights = weights / scale_squared
+        # The weights are the error bars: the SNR is in their units, and the false-alarm probability, from nulls on the
+        # same curve and errors, does not depend on their scale. (2026-12-09: a robust rescaling from the window
+        # residuals let a deep moon inflate the scale and cut its own SNR by up to 2.7 times; from the data outside the
+        # windows it still cost 8 % of the injected-moon SNR over the nulls in the stepwise benchmark; dropped.)
         normal_inverse = np.linalg.pinv(design.T @ (design * weights[:, None]))
         right = design.T @ (weights * residual)
         k2_max = (self.max_radius * R_earth_to_R_sun / self.star_radius) ** 2
@@ -541,14 +459,7 @@ class MovingMoonSearch:
         star_radius_m = self.star_radius * 6.957e8
         q_per_k15 = self.max_moon_density * 1000.0 * 4 / 3 * np.pi * star_radius_m ** 3 / (self.planet_mass * 5.9722e24)
         tau_widest = float(tau_max)
-        switches = {}
-        if "clock" in legacy:
-            switches["phase_epochs"] = np.asarray(self.moving_epochs(), float)
-        if "wobble" in legacy:
-            switches["wob_rel"] = 0.0
-        if "bounded" in legacy:
-            switches["exact"] = 0
-        return {**switches, "tau_scale": float(tau_scale), "epochs": np.asarray(centres, float),
+        return {"epochs": np.asarray(centres, float),
                 "linear_epochs": self.moving_epochs(),
                 "tau_widest": tau_widest,
                 "epoch_of": epoch_of, "dt": dt, "expo": expo, "nsub": nsub, "weights": weights, "residual": residual,
@@ -616,8 +527,7 @@ class MovingMoonSearch:
         epoch_of, dt, expo, nsub = prep["epoch_of"], prep["dt"], prep["expo"], prep["nsub"]
         speed, impact = prep["speed"], prep["impact"]
         alphas = np.asarray(alphas, float)
-        theta_e = sense * (((np.asarray(prep.get("phase_epochs", prep["epochs"]), float) - self.planet_t0) % period)
-                           / period * 2 * np.pi)
+        theta_e = sense * (((np.asarray(prep["epochs"], float) - self.planet_t0) % period) / period * 2 * np.pi)
         moon = np.zeros((len(alphas), len(dt)))
         for count in np.unique(nsub):
             points = np.flatnonzero(nsub == count)
@@ -629,8 +539,7 @@ class MovingMoonSearch:
                 mu = np.sqrt(np.clip(1 - r2, 0, 1))
                 moon[:, points] += np.where(r2 < 1, -(1 - u1 * (1 - mu) - u2 * (1 - mu) ** 2) / i_norm, 0.0) / count
         phase = alphas[:, None] + theta_e[epoch_of][None, :] + sense * 2 * np.pi * dt[None, :] / period
-        phase_e = alphas[:, None] + theta_e[epoch_of][None, :]
-        wobble = -prep["t0_column"][None, :] * tau * (np.cos(phase) - prep.get("wob_rel", 1.0) * np.cos(phase_e))
+        wobble = -prep["t0_column"][None, :] * tau * np.cos(phase)
         return moon, wobble
 
     def moving_gain(self, prep, moon, wobble):
@@ -644,9 +553,8 @@ class MovingMoonSearch:
         m01 = np.sum(w * moon * wobble, axis=1) - np.einsum("ij,jk,ik->i", cross_moon, inv, cross_wob)
         v0 = (moon * w) @ r - cross_moon @ inv @ right
         v1 = (wobble * w) @ r - cross_wob @ inv @ right
-        results = [_pick_best(float(m00[i]), float(m11[i]), float(m01[i]), float(v0[i]), float(v1[i]),
-                                 float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]),
-                                 int(prep.get("exact", 1)))
+        results = [_bounded_best(float(m00[i]), float(m11[i]), float(m01[i]), float(v0[i]), float(v1[i]),
+                                 float(prep["k2_max"]), float(prep["q_max"]), float(prep["q_per_k15"]))
                    for i in range(len(m00))]
         gains = np.array([max(res[0], 0.0) for res in results])
         amplitudes = np.array([[res[1], res[2]] for res in results]).reshape(len(results), 2)
@@ -677,13 +585,11 @@ class MovingMoonSearch:
             try:
                 return moving_gpu.scan_kernel_gpu(
                     np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas),
-                    np.asarray(prep.get("phase_epochs", prep["epochs"]), float), float(self.planet_t0),
-                    prep["epoch_of"], prep["dt"],
+                    np.asarray(prep["epochs"], float), float(self.planet_t0), prep["epoch_of"], prep["dt"],
                     prep["expo"], prep["nsub"], prep["weights"], prep["residual"], prep["shared"], prep["local"],
                     prep["t0_column"], float(prep["speed"]), float(prep["impact"]), float(u1), float(u2),
                     float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]),
-                    float(prep["q_per_k15"]), float(sense), schur[0], schur[1], schur[2], schur[3],
-                    float(prep.get("wob_rel", 1.0)), int(prep.get("exact", 1)))
+                    float(prep["q_per_k15"]), float(sense), schur[0], schur[1], schur[2], schur[3])
             except Exception as error:
                 # A GPU error (for example a CUDA context that cannot be created while other processes start theirs,
                 # seen under WSL with 8 searches at once) must not lose the search: this process continues on the
@@ -691,16 +597,14 @@ class MovingMoonSearch:
                 moving_gpu.disable(f"{type(error).__name__}: {error}")
                 logging.warning("Moving scan on the GPU failed (%s); this process continues on the CPU", error)
         return _scan_kernel(
-            np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas),
-            np.asarray(prep.get("phase_epochs", prep["epochs"]), float),
+            np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas), np.asarray(prep["epochs"], float),
             float(self.planet_t0), np.asarray(prep["epoch_of"], np.int64), np.ascontiguousarray(prep["dt"]),
             np.ascontiguousarray(prep["expo"]), np.asarray(prep["nsub"], np.int64),
             np.ascontiguousarray(prep["weights"]), np.ascontiguousarray(prep["residual"]),
             np.ascontiguousarray(prep["shared"]), np.ascontiguousarray(prep["local"]),
             np.ascontiguousarray(prep["t0_column"]), float(prep["speed"]), float(prep["impact"]), float(u1),
             float(u2), float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]),
-            float(prep["q_per_k15"]), float(sense), *schur, float(prep.get("wob_rel", 1.0)),
-            int(prep.get("exact", 1)))
+            float(prep["q_per_k15"]), float(sense), *schur)
 
     def moving_use_gpu(self, prep=None):
         """Whether the scan runs on the GPU (`moving_gpu`): moving_device 'gpu' or 'auto' and numba-cuda with a GPU.
@@ -746,10 +650,9 @@ class MovingMoonSearch:
         key = (len(periods), float(periods[0]), float(periods[-1]), float(self.planet_mass),
                float(self.planet_impact_param), float(self.planet_duration), float(self.star_radius),
                float(self.star_mass), float(prep["max_period"]))
-        scale = float(prep.get("tau_scale", 1.0))
         cached = _TAU_CACHE.get(key)
         if cached is not None:
-            return cached * scale
+            return cached
         taus = np.empty(len(periods))
         for index, period in enumerate(periods):
             si = self.search_input(period, 0.0, self.planet_mass, prep["max_period"], self.planet_impact_param)
@@ -757,7 +660,7 @@ class MovingMoonSearch:
         if len(_TAU_CACHE) > 16:
             _TAU_CACHE.clear()
         _TAU_CACHE[key] = taus
-        return taus * scale
+        return taus
 
     def moving_period_scan(self, prep, periods):
         """Best hypothesis at every given period over the phases and senses: arrays (gain, alpha, k2, q, sense)
@@ -915,8 +818,7 @@ class MovingMoonSearch:
     def moving_tau(self, prep, period):
         """The largest moon offset tau (days) of one period (`moving_taus` for one value)."""
         si = self.search_input(period, 0.0, self.planet_mass, prep["max_period"], self.planet_impact_param)
-        return float(self.compute_moon_ts(0.0, si.half_moon_orbit_transit_duration, si.half_moon_transit_duration)) \
-            * float(prep.get("tau_scale", 1.0))
+        return float(self.compute_moon_ts(0.0, si.half_moon_orbit_transit_duration, si.half_moon_transit_duration))
 
     @staticmethod
     def _projected_gain(design, weights, residual, moon, wobble, k2_max, q_max, q_per):

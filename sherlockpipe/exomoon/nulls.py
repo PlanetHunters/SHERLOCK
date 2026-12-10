@@ -373,8 +373,6 @@ class NullDistribution:
             return False
         reached = int(np.sum(np.asarray(snrs) >= observed_snr))
         lowest = (reached + 1) / ((self.null_runs if runs is None else runs) + 1)
-        if "nullstop" in set(getattr(self, "moving_legacy", ()) or ()):
-            return lowest > stop_fap
         return lowest > stop_fap and self.combined_false_alarm(lowest) > stop_fap
 
     def null_is_clear(self, snrs, observed_snr):

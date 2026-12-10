@@ -63,9 +63,9 @@ def test_decisions_follow_the_false_alarm_probability_alone():
 
 
 def test_a_deep_moon_does_not_change_the_weight_scale(tmp_path):
-    """The error-bar scale of the moving search comes from the data outside the moon windows, so a deep dip inside
-    them (a large moon) keeps the weights the moonless curve gets. Measured inside the windows, such a dip inflated the
-    scale and cut its own SNR by up to 2.7 times while the nulls kept theirs (2026-12-09, Kepler injections)."""
+    """A deep dip in the moon windows (a large moon) keeps the weights the moonless curve gets: they are the error bars.
+    A robust rescaling measured in the windows let such a dip inflate the scale and cut its own SNR by up to 2.7 times
+    while the nulls kept theirs (2026-12-09, Kepler injections); it was dropped."""
     from sherlockpipe.tests.exomoon.test_planet_fit import curve, emls_for, planet_params, t14
     truth = planet_params()
     plain = curve(truth, epochs=12, noise=1e-4)

@@ -141,7 +141,11 @@ def test_snr_grows_with_moon_depth(moon_run, tmp_path):
     assert larger.max_snr / moon_run.max_snr == pytest.approx((4.0 / 3.0) ** 2, rel=0.25)
 
 
-def test_snr_and_period_do_not_depend_on_error_bar_scale(tmp_path):
+def test_the_snr_is_in_units_of_the_error_bars(tmp_path):
+    """The moving search weights the points by their error bars, so error bars three times too large give a third of
+    the SNR (and the nulls on the same curve a third too, which keeps the false-alarm probability) and the same moon.
+    (2026-12-09: a robust rescaling of the weights made the SNR independent of the error scale but let a deep moon cut
+    its own SNR; dropped after the stepwise benchmark.)"""
     # Both runs are built here: the module fixture moon_run is created before the autouse
     # exposure_time=None patch of conftest, so it models a different exposure.
     (tmp_path / 'reference').mkdir()
@@ -150,7 +154,6 @@ def test_snr_and_period_do_not_depend_on_error_bar_scale(tmp_path):
     scaled = execute(tmp_path / 'scaled', moon_radius=3.0, error_scale=3.0)
 
     # 4 %: the planet fit has a flat direction in b near 0 (b 0.00-0.07 within chi2 0.3 here), and where the
-    # optimizer stops in it moves the moon SNR (75, with the moon window over the transit in 42 % of the
-    # epochs) by 2-3 %, with either start of the fold fit (1.9 % frozen start, 3.4 % input-T14 start).
-    assert scaled.max_snr == pytest.approx(reference.max_snr, rel=0.04)
+    # optimizer stops in it moves the moon SNR by 2-3 %.
+    assert scaled.max_snr == pytest.approx(reference.max_snr / 3.0, rel=0.04)
     assert scaled.recovered_period == pytest.approx(reference.recovered_period, rel=0.01)

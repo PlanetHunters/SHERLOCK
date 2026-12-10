@@ -1,6 +1,7 @@
-"""The moving-moon model (2026-12-09 review fixes): the compiled kernel equals the numpy reference (moon averaged over
-the exposure, wobble without the mid-transit shift the planet frame already holds), the bounded two-amplitude fit finds
-the exact maximum of its region, and the wobble column vanishes at each planet mid-time."""
+"""The moving-moon model (2026-12-09 review fixes, validated one by one on the stepwise benchmark): the compiled kernel
+equals the numpy reference (moon averaged over the exposure), the bounded two-amplitude fit finds the exact maximum of
+its region, the wobble column moves the planet with the moon phase, the moon keeps its own clock, and it crosses at the
+speed of the model planet."""
 import numpy as np
 import pytest
 
@@ -98,17 +99,19 @@ def test_the_bounded_fit_finds_the_maximum_of_its_region():
     assert short == 0
 
 
-def test_the_wobble_column_vanishes_at_each_planet_mid_time():
-    """The planet sits at its measured mid-time, which holds the wobble at mid-transit: the column is the change
-    of the planet displacement during the transit, 0 at dt = 0."""
+def test_the_wobble_column_moves_the_planet_with_the_moon_phase():
+    """The wobble column is the planet displaced opposite the moon, -dF/dt0 tau cos(alpha + s phi(t)), also at
+    mid-transit: the measured mid-time the planet sits at is pulled by a moon dip near the transit, and this column, tied
+    to the moon phase, takes the pull back (2026-12-09 stepwise benchmark: the column of the change during the transit
+    only lost 5-20 % of the injected-moon SNR)."""
     stub = Stub()
     prep = prep_for(stub, np.random.default_rng(1))
     prep["t0_column"] = np.ones_like(prep["dt"])
-    prep["dt"] = np.where(np.arange(len(prep["dt"])) % 80 == 40, 0.0, prep["dt"])
-    _, wobble = stub.moving_columns(prep, 2.0, np.array([0.3, 2.0]), 1, 0.4)
-    centre = prep["dt"] == 0
-    assert np.all(wobble[:, centre] == 0) and np.any(wobble[:, ~centre] != 0)
-
+    alphas, period, tau = np.array([0.3, 2.0]), 2.0, 0.4
+    _, wobble = stub.moving_columns(prep, period, alphas, 1, tau)
+    theta_e = ((np.asarray(prep["epochs"]) - stub.planet_t0) % period) / period * 2 * np.pi
+    phase = alphas[:, None] + theta_e[prep["epoch_of"]][None, :] + 2 * np.pi * prep["dt"][None, :] / period
+    assert np.allclose(wobble, -tau * np.cos(phase))
 
 def test_the_moon_phase_follows_the_planet_mid_times():
     """The moon keeps its own clock: its phase at an epoch is that of the planet mid-time used, so a planet that
