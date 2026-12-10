@@ -1,5 +1,5 @@
-"""Wobble bound modes (2026-12-10 experiment, MOVING_WOBBLE): 'free' keeps the q bounds only, 'off' fits no wobble, and
-'timing' keeps the planet shift q tau within shift_max, on the CPU kernel, the GPU kernel and the numpy reference."""
+"""Wobble bound modes (MOVING_WOBBLE): 'scatter' (default) and 'timing' keep the planet shift q tau within shift_max,
+'free' keeps the q bounds only and 'off' fits no wobble, on the CPU kernel, the GPU kernel and the numpy reference."""
 import numpy as np
 import pytest
 
@@ -15,8 +15,19 @@ def test_off_fits_no_wobble():
     assert np.all(q == 0)
 
 
-def test_free_is_the_default_and_unchanged():
+def test_scatter_is_the_default():
+    stub, _, _, _ = scan_inputs()
+    stub.ttv_measured = [0.0, 0.002, -0.002, 0.001]
+    stub.ttv_precisions = [0.001, 0.001, 0.001, 0.001]
+    expected = 2 * max(np.std(stub.ttv_measured), 0.001)
+    assert stub.moving_wobble_shift_max() == pytest.approx(expected)
+    stub.ttv_measured = [0.0]
+    assert stub.moving_wobble_shift_max() == np.inf
+
+
+def test_free_is_unbounded():
     stub, prep, periods, taus = scan_inputs()
+    stub.MOVING_WOBBLE = "free"
     assert stub.moving_wobble_shift_max() == np.inf
     free = stub.moving_kernel_arrays(prep, periods, 1, 16, taus)
     same = stub.moving_kernel_arrays(dict(prep, shift_max=np.inf), periods, 1, 16, taus)

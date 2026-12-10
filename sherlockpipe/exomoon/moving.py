@@ -35,7 +35,12 @@ without them a planet-shape mismatch of the real data could pass into the moon c
 template search). The amplitudes stay within 0 <= (R_m/R_*)^2 <= (R_max/R_*)^2 and 0 <= q <= min(q_max, q_per
 (R_m/R_*)^3), q_max the forecast mass of the largest searched moon (Chen & Kipping, capped at the largest moon density)
 over the planet mass and q_per (R_m/R_*)^3 the mass of a moon of that radius at the largest moon density, so a wobble
-needs a moon dip of a matching size. `_bounded_best` finds the exact maximum over that region.
+needs a moon dip of a matching size. The planet shift q tau is further capped by what the measured planet mid-times
+allow (`MOVING_WOBBLE`, default 'scatter'): twice the larger of their scatter about their mean and their median
+precision (no cap with fewer than two measured mid-times). Without that cap the wobble could shift the planet far
+beyond its measured timing and draw model fluxes above the baseline at the planet ingress and egress (2026-12-10:
+KOI-119.02 at the q upper bound, Kepler-1708 b shifted 9 min with mid-times scattering 1.4 min; the cap left the
+benchmark detections, placements and false alarms unchanged). `_bounded_best` finds the exact maximum over that region.
 
 The statistic is the square root of the chi-squared gain over the planet freedoms alone (the error bars rescaled to the
 robust scatter of the data, so their scale does not matter), divided by the red-noise factor beta: with one column
@@ -329,8 +334,8 @@ class MovingMoonSearch:
     MOVING_DERIVATIVE_STEP = 1e-4  # days, numerical mid-time derivative of the planet model
     MOVING_SCALE_STEP = 0.01    # relative radius / semi-major axis step of the depth / duration columns
     MOVING_IMPACT_STEP = 0.01   # b^2 step of the impact column
-    MOVING_WOBBLE = "free"     # wobble bound: free (q bounds only), timing (shift <= median timing precision),
-    #                           scatter (shift <= 2 max(measured mid-time scatter, precision)), off
+    MOVING_WOBBLE = "scatter"  # wobble bound: scatter (shift <= 2 max(measured mid-time scatter, precision), default),
+    #                           free (q bounds only), timing (shift <= median timing precision), off (no wobble)
     MOVING_LD_STEP = 0.01       # limb-darkening step of the u1, u2 columns (the flux is linear in them)
     MOVING_EXPOSURE_STEP = 10 / 1440  # days: one moon-dip subsample per this much exposure (at most MAX_SUBSAMPLES)
     MOVING_TIMING_MIN_EPOCHS = 5   # fewest measured mid-times for the planet-timing check
@@ -547,10 +552,11 @@ class MovingMoonSearch:
         return moon, wobble
 
     def moving_wobble_shift_max(self):
-        """Largest planet shift (d) the wobble may take, q tau <= shift_max: inf for MOVING_WOBBLE 'free', 0 for 'off',
-        and for 'timing' the median precision of the measured planet mid-times (the planet sits at its measured
+        """Largest planet shift (d) the wobble may take, q tau <= shift_max: 2 max(scatter of the measured mid-times,
+        their median precision) for MOVING_WOBBLE 'scatter' (the default), inf for 'free', 0 for 'off', and for 'timing' the
+        median precision of the measured planet mid-times (the planet sits at its measured
         mid-time, so a larger shift would contradict that measurement; inf when no precision is measured)."""
-        mode = getattr(self, "MOVING_WOBBLE", "free")
+        mode = getattr(self, "MOVING_WOBBLE", "scatter")
         if mode == "off":
             return 0.0
         if mode == "timing":
