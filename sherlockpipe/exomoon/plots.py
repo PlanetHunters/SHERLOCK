@@ -284,8 +284,8 @@ def null_distribution_figure(path, null_snrs, snr, fap, fap_upper, fap_empirical
 @paper_figure
 def epoch_figure(path, epoch_t0, planet_duration, time, flux, model_time, model_flux, recovered_t0, heading,
                  injected_time=None, injected_flux=None, injected_t0=None, timing_tolerance=None):
-    """One planet transit after the planet subtraction (with the corrections fitted with the moon), with the
-    moving-moon model and, for an injection, the injected moon."""
+    """One planet transit after the planet subtraction (with the corrections and the planet shift fitted with the
+    moon), with the moon model and, for an injection, the injected moon."""
     # Times in hours from the planet mid-transit, like the planet figures (inputs stay in days).
     hours = 24.0
     time, flux = np.asarray(time, dtype=float), np.asarray(flux, dtype=float)
@@ -308,7 +308,7 @@ def epoch_figure(path, epoch_t0, planet_duration, time, flux, model_time, model_
                        label="Injected moon mid-transit")
     order = np.argsort(model_time)
     ax.plot((np.asarray(model_time)[order] - epoch_t0) * hours, _ppm(np.asarray(model_flux)[order]), color=MODEL_COLOR,
-            linestyle=MODEL_STYLE, linewidth=3, label="EMLS moving-moon model (moon and planet wobble)")
+            linestyle=MODEL_STYLE, linewidth=3, label="EMLS moving-moon model (moon)")
     if recovered_t0 is not None:
         ax.axvline((recovered_t0 - epoch_t0) * hours, color=MODEL_COLOR, linestyle=THRESHOLD_STYLE, linewidth=2,
                    label="Recovered moon mid-transit")

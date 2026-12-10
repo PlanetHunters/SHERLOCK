@@ -32,6 +32,18 @@
 
 ### Fixed
 
+- EMLS wobble bound: the planet shift of the wobble, q tau, stays within twice the larger of the scatter of the measured
+  planet mid-times and their median precision (`MOVING_WOBBLE = "scatter"`, the default; 'free', 'timing' and 'off'
+  remain for comparisons). Without the bound the wobble shifted KOI-119.02 to its mass bound and Kepler-1708 b by 9 min
+  (its mid-times scatter 1.4 min). Benchmark unchanged (Kepler 27/20, PLATO 28/20/8, synthetic false alarms 1/42). With
+  two transits the cap is all that checks the shift (two mid-times always fit a linear ephemeris): Kepler-1708 b has
+  FAP 0.028 with the wobble and 0.060 without.
+- EMLS figures and report draw the moon model alone: the planet shift of the wobble is subtracted with the planet
+  (`epochs/`, `hypothesis_1.png`, the report moon panels; `report_moving` shown/model/planet_part), and each epoch
+  figure gives that shift in minutes. Drawn on the moon panels it showed as a dip and a bump at the planet ingress and
+  egress.
+- EMLS report: the planet, moon and combined panels of each epoch share one time window (the moon window, widened to
+  the planet data), so the planet and moon panels compare at the same scale; the planet panel was narrower.
 - EMLS moving-moon model (from an independent review, each change then validated alone on a fixed benchmark: 48
   injected Kepler moons with controls, 34 PLATO systems and 42 synthetic planets without moons; the final model flags
   and places 27/20 Kepler moons against 27/18 before, recovers 20 PLATO moons with 8 wrong against 20 and 9, and keeps

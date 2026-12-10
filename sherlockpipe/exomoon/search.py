@@ -533,8 +533,12 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, SearchStati
         if fit is None or prep is None:
             return
         time, epoch_of, dt = prep["time"], prep["epoch_of"], prep["dt"]
-        shown = 1 + prep["residual"] - fit["planet_correction_flux"]   # data after the planet and its corrections
-        model = 1 + fit["moon_flux"] + fit["wobble_flux"]
+        # Data after the planet, its corrections and the planet shift of the wobble, and the moon model alone: drawn
+        # with the planet subtracted at its unshifted mid-time, the wobble would show as a dip and a bump at the planet
+        # ingress and egress. The shift of each transit is written in its heading instead.
+        shown = 1 + prep["residual"] - fit["planet_correction_flux"] - fit["wobble_flux"]
+        model = 1 + fit["moon_flux"]
+        t0_column, weights = prep["t0_column"], prep["weights"]
         moon_t0s = [epoch["moon_t0"] for epoch in fit["epochs"]]
         stacked = [(time[epoch_of == e] - moon_t0, shown[epoch_of == e], model[epoch_of == e])
                    for e, moon_t0 in enumerate(moon_t0s) if moon_t0 is not None]
@@ -559,6 +563,11 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, SearchStati
             t0 = entry["t0"]
             heading = (f"Planet transit at {t0:.3f} d, moon P = {fit['period']:.3f} d, alpha = {fit['alpha']:.2f} rad, "
                        f"radius {fit['radius']:.2f} R_earth")
+            column_norm = float(np.sum(weights[points] * t0_column[points] ** 2))
+            if fit["q"] > 0 and column_norm > 0:
+                # planet mid-time change of the wobble, F(t; t0 + shift) ~ F + dF/dt0 shift, least squares per epoch
+                shift = float(np.sum(weights[points] * t0_column[points] * fit["wobble_flux"][points])) / column_norm
+                heading += f", planet shifted {shift * 1440:+.1f} min by the moon (removed)"
             injected_window = None
             if injected:
                 heading += (f"\nInjected P = {self.injected_moon_period:.3f} d, "
@@ -912,17 +921,19 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, SearchStati
 
     def moving_report_data(self):
         """The prepared points and the fitted moving model for the vetting report, or None: per point its time,
-        epoch, the data after the planet model and its fitted corrections (shown), the moving model (moon and
-        wobble), and planet_part = the planet model with its corrections minus 1, so shown + planet_part is the
-        data and 1 + planet_part + (model - 1) the full model."""
+        epoch, the data after the planet model, its fitted corrections and its shift by the wobble (shown), the moon
+        model alone (model), and planet_part = the planet model with its corrections and the wobble shift minus 1, so
+        shown + planet_part is the data and 1 + planet_part + (model - 1) the full model. The wobble goes with the
+        planet: it moves the planet mid-time, and drawn on the moon panels it would show as a dip and a bump at the
+        planet ingress and egress."""
         prep, fit = self.moving_prep, self.moving_fit
         if prep is None or fit is None:
             return None
         return {"time": np.asarray(prep["time"], float), "epoch_of": np.asarray(prep["epoch_of"]),
                 "centres": np.asarray(prep["epochs"], float),
-                "shown": 1 + prep["residual"] - fit["planet_correction_flux"],
-                "model": 1 + fit["moon_flux"] + fit["wobble_flux"],
-                "planet_part": prep["planet_model"] - 1 + fit["planet_correction_flux"],
+                "shown": 1 + prep["residual"] - fit["planet_correction_flux"] - fit["wobble_flux"],
+                "model": 1 + fit["moon_flux"],
+                "planet_part": prep["planet_model"] - 1 + fit["planet_correction_flux"] + fit["wobble_flux"],
                 "period": fit["period"], "snr": fit["snr"], "radius": fit["radius"], "k2": fit["k2"]}
 
     def apply_moving_fit(self, before_planet_fit):

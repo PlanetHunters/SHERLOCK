@@ -280,7 +280,7 @@ def derive(emls):
         out["planet_depth"] = float(emls.planet_rp_over_rstar) ** 2
     moving = getattr(emls, "report_moving", None)
     if moving is not None and len(moving["model"]):
-        # The deepest point of the fitted moon model (moon and wobble) over all epochs.
+        # The deepest point of the fitted moon model over all epochs.
         out["moon_depth"] = out["template_depth"] = float(1 - np.min(moving["model"]))
     input_curve = getattr(emls, "report_input_curve", None)
     if input_curve is not None:
@@ -898,8 +898,8 @@ def epoch_rows(emls, derived):
     """One entry per planet epoch the planet stage fitted (rejected ones included), real (data) times.
 
     Each entry has the planet record (data, per-epoch planet model), and for the searched epochs the points of the
-    moving search: the data after the planet model and the corrections fitted with the best moon (shown), the
-    moving-moon model (moon and wobble), and the planet part (the planet model with those corrections, minus 1).
+    moving search: the data after the planet model, the corrections and the wobble shift fitted with the best moon
+    (shown), the moon model, and the planet part (the planet model with those corrections and that shift, minus 1).
     """
     records = getattr(emls, "report_planet_epochs", None) or []
     moving = getattr(emls, "report_moving", None)
@@ -1024,7 +1024,8 @@ def folded_page(emls, derived):
             _note_axis(ax, f"panel failed: {error}")
             rax.set_axis_off()
     fig.text(0.05, 0.015, textwrap.fill("Grey: points; black: binned means; green: planet model; vermillion: EMLS moving-moon "
-             "model (moon and planet wobble); residual = data - model. Planet and combined panels are folded on the fitted planet "
+             "model (moon; the planet shift of its wobble goes with the planet model); residual = data - model. "
+             "Planet and combined panels are folded on the fitted planet "
              "mid-times, the moon panel on the selected moon mid-times; the green band is the planet transit (T14).",
              190), fontsize=6.5, color=MUTED)
     return [fig]
@@ -1153,6 +1154,15 @@ def _offset_text(row):
     return f"fitted - nominal T0 {row['offset_minutes']:+.1f}{error} min"
 
 
+def _epoch_extent(row, half):
+    """Half width (h) of the x axis of every panel of an epoch row, so the planet, moon and combined panels share it:
+    the moon window, widened to the planet data and the fitted T0 when they reach further. Centred on the nominal T0,
+    so the fitted T0 shows as a shift from the middle of the panel."""
+    hours = (row["record"]["time"] - row["t0"]) * 24
+    planet = np.nanmax(np.abs(hours)) if len(hours) else 0.0
+    return max(half * 24, planet, abs(row["offset_minutes"]) / 60 * 1.2, 1e-3)
+
+
 def _epoch_planet_cell(ax, rax, row, emls, derived, half):
     record = row["record"]
     hours = (record["time"] - row["t0"]) * 24
@@ -1160,8 +1170,7 @@ def _epoch_planet_cell(ax, rax, row, emls, derived, half):
     _t0_lines(rax, row, 24)
     _data_model(ax, rax, hours, record["flux"], record["model"], _bins_for(hours, 0.5), PLANET_COLOR,
                 xlabel="h from nominal T0")
-    # Centred on the nominal T0, so the fitted T0 shows as a shift from the middle of the panel.
-    extent = max(np.nanmax(np.abs(hours)) if len(hours) else 1.0, abs(row["offset_minutes"]) / 60 * 1.2, 1e-3)
+    extent = _epoch_extent(row, half)
     ax.set_xlim(-extent, extent)
     title = f"T0 {row['t0']:.3f}: {_offset_text(row)}"
     if row["reason"]:
@@ -1188,7 +1197,7 @@ def _epoch_moon_cell(ax, rax, row, emls, derived, half):
     moon_hours = 2 * emls.report_state["half_moon_duration"] * 24
     _data_model(ax, rax, x, moon["shown"], moon["template"], _bins_for(x, max(moon_hours / 4, 0.5)),
                 MODEL_COLOR, xlabel="h from nominal T0")
-    ax.set_xlim(-half * 24, half * 24)
+    ax.set_xlim(-_epoch_extent(row, half), _epoch_extent(row, half))
     title = (f"(b) moon alone: SNR {_fmt(epoch.get('snr'), '.1f')}, without it {_fmt(epoch.get('loo_snr'), '.1f')}, "
              f"in transit {_fmt(epoch.get('in_transit_fraction'), '.2f')}\nedge {_fmt(epoch.get('edge'), '.2f')} d")
     if epoch.get("edge_kind"):
@@ -1211,7 +1220,7 @@ def _epoch_combined_cell(ax, rax, row, emls, derived, half):
     data = moon["shown"] + moon["planet_part"]
     model = 1 + moon["planet_part"] + (moon["template"] - 1)
     _data_model(ax, rax, x, data, model, _bins_for(x, 1.0), MODEL_COLOR, xlabel="h from nominal T0")
-    ax.set_xlim(-half * 24, half * 24)
+    ax.set_xlim(-_epoch_extent(row, half), _epoch_extent(row, half))
     shifts = {round(s["t0"], 6): s["shift_minutes"] for s in getattr(emls, "planet_t0_shifts", None) or []}
     shift = shifts.get(round(row["t0"], 6))
     ax.set_title("(c) planet (with the best-moon corrections) + moon" +

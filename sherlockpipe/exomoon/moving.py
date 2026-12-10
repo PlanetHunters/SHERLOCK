@@ -37,7 +37,9 @@ template search). The amplitudes stay within 0 <= (R_m/R_*)^2 <= (R_max/R_*)^2 a
 over the planet mass and q_per (R_m/R_*)^3 the mass of a moon of that radius at the largest moon density, so a wobble
 needs a moon dip of a matching size. The planet shift q tau is further capped by what the measured planet mid-times
 allow (`MOVING_WOBBLE`, default 'scatter'): twice the larger of their scatter about their mean and their median
-precision (no cap with fewer than two measured mid-times). Without that cap the wobble could shift the planet far
+precision (no cap with fewer than two measured mid-times). With two transits the mid-times always fit a linear
+ephemeris, so the cap is all that checks the shift (2026-12-10: Kepler-1708 b, FAP 0.028 with the wobble, 0.060
+without; kept, as the benchmark does not tell them apart). Without that cap the wobble could shift the planet far
 beyond its measured timing and draw model fluxes above the baseline at the planet ingress and egress (2026-12-10:
 KOI-119.02 at the q upper bound, Kepler-1708 b shifted 9 min with mid-times scattering 1.4 min; the cap left the
 benchmark detections, placements and false alarms unchanged). `_bounded_best` finds the exact maximum over that region.
