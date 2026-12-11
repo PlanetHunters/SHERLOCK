@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WATSON-Net step by step</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a vertical pipeline of six phases on the left (the paper's own order), a sticky reading panel on the right; stacked on phones. */
+:root {
+  --bg: #f6f8fb;
+  --surface: #ffffff;
+  --ink: #1d2430;
+  --muted: #5b6676;
+  --line: #d6dde8;
+  --accent: #257de0;
+  --accent-soft: #e3eefb;
+  --orange: #d45f1e;
+  --teal: #00917a;
+  --done: #1d2430;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11151c; --surface: #19202a; --ink: #e8edf4; --muted: #9aa6b6; --line: #2c3644;
+    --accent: #5aa2f0; --accent-soft: #1c2c40; --orange: #ef8a50; --teal: #2fbfa3; --done: #e8edf4;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11151c; --surface: #19202a; --ink: #e8edf4; --muted: #9aa6b6; --line: #2c3644;
+  --accent: #5aa2f0; --accent-soft: #1c2c40; --orange: #ef8a50; --teal: #2fbfa3; --done: #e8edf4;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 24px 48px;
+}
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; }
+.wrap { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+header { display: flex; flex-direction: column; gap: 6px; }
+header h1 { font-size: clamp(1.6rem, 3vw, 2.2rem); letter-spacing: -0.01em; }
+header p { margin: 0; color: var(--muted); max-width: 70ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.controls button {
+  font: 600 0.85rem var(--font-body); padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); cursor: pointer;
+}
+.controls button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.controls button:focus-visible, .node:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.progress { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); }
+.layout { display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.25fr); gap: 24px; align-items: start; }
+@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+
+/* the pipeline */
+.flow { display: flex; flex-direction: column; gap: 0; }
+.phase { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; }
+.rail { display: flex; flex-direction: column; align-items: center; }
+.rail .dot {
+  width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line); background: var(--surface);
+  font: 600 0.78rem var(--font-mono); color: var(--muted); display: grid; place-items: center; flex: none;
+}
+.rail .bar { width: 2px; flex: 1; background: var(--line); min-height: 18px; }
+.phase:last-child .rail .bar { display: none; }
+.phase.active .rail .dot { border-color: var(--accent); color: var(--accent); }
+.phase.visited .rail .dot { background: var(--accent); border-color: var(--accent); color: #fff; }
+.phase-body { padding-bottom: 18px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.phase-name { font-family: var(--font-display); font-weight: 600; font-size: 1rem; padding-top: 3px; }
+.phase-hint { color: var(--muted); font-size: 0.85rem; margin-top: -4px; }
+.nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.node {
+  text-align: left; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 10px;
+  padding: 10px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  transition: border-color .15s, box-shadow .15s, transform .15s;
+}
+.node:hover { border-color: var(--accent); }
+.node .n { font: 600 0.72rem var(--font-mono); color: var(--muted); letter-spacing: 0.04em; }
+.node .t { font: 600 0.92rem var(--font-display); }
+.node .s { font-size: 0.8rem; color: var(--muted); }
+.node.visited { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.node.visited .n::after { content: " · seen"; color: var(--accent); }
+.node.current { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+@media (prefers-reduced-motion: no-preference) { .node.current { transform: translateX(3px); } }
+
+/* the panel */
+.panel {
+  position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0;
+  max-height: calc(100vh - 24px); overflow: auto;
+}
+@media (max-width: 900px) { .panel { position: static; max-height: none; } }
+.panel .kicker { font-family: var(--font-mono); font-size: 0.75rem; color: var(--accent); letter-spacing: 0.06em; text-transform: uppercase; }
+.panel h2 { font-size: 1.45rem; }
+.panel .lead { font-size: 1rem; margin: 0; }
+.panel p { margin: 0; max-width: 68ch; }
+.panel ul { margin: 0; padding-left: 1.1em; display: flex; flex-direction: column; gap: 4px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .v { font: 600 1.25rem var(--font-mono); font-variant-numeric: tabular-nums; }
+.stat .l { font-size: 0.78rem; color: var(--muted); }
+figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+figure img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: zoom-in; }
+figcaption { font-size: 0.8rem; color: var(--muted); }
+.viz { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.viz text { fill: var(--muted); font: 11px var(--font-body); }
+.viz .ink { stroke: var(--ink); }
+.panel-nav { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.panel-nav button { font: 600 0.85rem var(--font-body); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
+.panel-nav button:disabled { opacity: .4; cursor: default; }
+.bars { display: flex; flex-direction: column; gap: 5px; }
+.barrow { display: grid; grid-template-columns: 9.5em minmax(0, 1fr) max-content; gap: 8px; align-items: center; font-size: 0.8rem; }
+.barrow .track { height: 10px; background: var(--bg); border-radius: 5px; overflow: hidden; border: 1px solid var(--line); }
+.barrow .fill { height: 100%; background: var(--accent); }
+.barrow .num { font-family: var(--font-mono); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.callout { border-left: 3px solid var(--orange); padding: 6px 10px; background: var(--bg); border-radius: 0 8px 8px 0; font-size: 0.88rem; }
+dialog { border: none; padding: 0; background: transparent; max-width: 96vw; }
+dialog::backdrop { background: rgba(10, 14, 20, .75); }
+dialog img { max-width: 96vw; max-height: 90vh; border-radius: 8px; background: #fff; display: block; }
+footer { color: var(--muted); font-size: 0.8rem; }
+.eqs { display: flex; flex-direction: column; gap: 10px; }
+.eq { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--bg); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.eq .math { overflow-x: auto; color: var(--ink); }
+.eq .why { font-size: 0.82rem; color: var(--muted); }
+.film { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 10px 14px; }
+.film summary { cursor: pointer; font-family: var(--font-display); font-weight: 600; }
+.film video { display: block; width: 100%; max-width: 960px; margin-top: 10px; border-radius: 8px; background: #000; aspect-ratio: 16 / 9; }
+</style>
+<script>
+window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]], displayMath: [["\\[", "\\]"]] }, svg: { fontCache: "global" }, startup: { typeset: false } };
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.min.js"></script>
+</head>
+<body>
+
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">A&amp;A paper · vetting transits with a neural network</span>
+    <h1>WATSON-Net step by step</h1>
+    <p><a href="../">← SHERLOCK step by step</a></p>
+    <p>How WATSON-Net, the open neural network that vets transit signals in SHERLOCK, is built, trained on Kepler, calibrated and tested on signals it never saw. Click a step to see what happens in it, or go through the steps in order.</p>
+  </header>
+  <div class="controls">
+    <button class="primary" id="btn-start" type="button">Start the tour</button>
+    <button id="btn-all" type="button">Mark all as seen</button>
+    <button id="btn-reset" type="button">Reset</button>
+    <span class="progress" id="progress" aria-live="polite"></span>
+  </div>
+  <details class="film" id="film">
+    <summary>Watch it as a 6-minute narrated video</summary>
+    <video controls preload="none" playsinline poster="img/video_poster.jpg" src="watson_walkthrough.mp4">Your browser cannot play this video. <a href="watson_walkthrough.mp4">Download it</a>.</video>
+  </details>
+  <div class="layout">
+    <nav class="flow" id="flow" aria-label="Flowchart of the paper"></nav>
+    <article class="panel" id="panel" aria-live="polite"></article>
+  </div>
+  <footer>Content and figures from the WATSON-Net manuscript submitted to A&amp;A (Dévora-Pajares et al.); numbers may change before publication. The Kepler metrics come from validation folds also used for checkpoint selection and calibration, so they are internal estimates that may be optimistic.</footer>
+</div>
+<dialog id="zoom"><img id="zoom-img" alt=""></dialog>
+
+<script>
+const PHASES = [
+  { name: "Data", hint: "Which signals are used, how they are labelled and how the inputs are computed", steps: ["datos", "curacion", "preparacion"] },
+  { name: "The network", hint: "What it looks at and how it combines it", steps: ["entradas", "red"] },
+  { name: "Train and calibrate", hint: "Ten models, calibrated scores and four vetting thresholds", steps: ["entrenamiento", "calibracion", "umbrales"] },
+  { name: "Where it fails", hint: "The misclassified Kepler signals, one by one", steps: ["errores"] },
+  { name: "Independent tests", hint: "Signals never used to build or calibrate the network", steps: ["externos", "tess", "comparacion", "explicabilidad"] },
+  { name: "In SHERLOCK", hint: "Where the network is used, and what it is not for", steps: ["sherlock", "conclusiones"] },
+];
+
+const SVG_ZONES = `<svg class="viz" viewBox="0 0 520 150" role="img" aria-label="Zones of the calibrated score: very likely negative, likely negative, unclear zone, likely planet and very likely planet">
+  <rect x="20" y="40" width="4" height="40" fill="var(--orange)"/>
+  <rect x="24" y="40" width="25" height="40" fill="var(--orange)" fill-opacity="0.35"/>
+  <rect x="49" y="40" width="279" height="40" fill="var(--bg)" stroke="var(--line)"/>
+  <rect x="328" y="40" width="152" height="40" fill="var(--accent-soft)"/>
+  <rect x="480" y="40" width="20" height="40" fill="var(--teal)"/>
+  <line x1="20" y1="80" x2="500" y2="80" stroke="var(--ink)"/>
+  <text x="14" y="98">0</text><text x="494" y="98">1</text>
+  <text x="20" y="30">VN &lt; 0.007</text>
+  <text x="46" y="118">LN &lt; 0.056</text>
+  <text x="170" y="64">unclear zone: follow-up</text>
+  <text x="330" y="118">LP ≥ 0.646</text>
+  <text x="414" y="30">VP ≥ 0.961</text>
+  <text x="20" y="140">Calibrated score (isotonic model, medians of the ten folds). Vetting categories, not validation criteria.</text>
+</svg>`;
+
+const SVG_COMBINED = `<svg class="viz" viewBox="0 0 520 156" role="img" aria-label="Combined strategy: WATSON-Net vets and prioritizes, a statistical validation tool with scenario priors decides on validation">
+  <rect x="12" y="30" width="140" height="70" rx="8" fill="var(--surface)" stroke="var(--ink)"/>
+  <text x="26" y="58">SHERLOCK</text><text x="26" y="80">finds the signal</text>
+  <path d="M152 65 L184 65" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ar)"/>
+  <rect x="186" y="30" width="150" height="70" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+  <text x="198" y="58">WATSON-Net</text><text x="198" y="80">vets and prioritizes</text>
+  <path d="M336 65 L368 65" stroke="var(--ink)" stroke-width="1.5" marker-end="url(#ar)"/>
+  <rect x="370" y="30" width="140" height="70" rx="8" fill="var(--surface)" stroke="var(--teal)"/>
+  <text x="382" y="58">TRICERATOPS</text><text x="382" y="80">validates, with priors</text>
+  <text x="12" y="128">The two outputs are not combined as independent probabilities:</text><text x="12" y="146">the validation decision belongs to the prior-aware tool.</text>
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="var(--ink)"/></marker></defs>
+</svg>`;
+
+function bars(rows, unit) {
+  const max = Math.max(...rows.map(r => r[1]));
+  return `<div class="bars">${rows.map(([l, v, shown]) => `<div class="barrow"><span>${l}</span><span class="track"><span class="fill" style="display:block;width:${(100 * v / max).toFixed(1)}%"></span></span><span class="num">${shown ?? v}${unit ?? ""}</span></div>`).join("")}</div>`;
+}
+const logbar = n => Math.log10(n);
+
+const STEPS = {
+  datos: {
+    t: "Datasets", s: "Kepler DR25 for training, TESS for testing",
+    lead: "The network is built only with Kepler signals from the final data release, DR25, and is then tested on TESS without any retraining.",
+    body: `<p>The Kepler signals are the TCEs (Threshold-Crossing Events, signals above the detection threshold of the official pipeline) and the KOIs (Kepler Objects of Interest) of quarters 1 to 17. For TESS, confirmed planets and false positives are taken from the TOI (TESS Objects of Interest) catalogue.</p>
+    <p>TESS signals are classified with similar SPOC (Science Processing Operations Center) algorithms, but a TESS pixel covers 21 arcseconds against 4 for Kepler, so more nearby stars blend into each aperture and some diagnostics must be read with more care.</p>
+    <p class="callout">Core choice: the official catalogues only define the dataset and the labels. Every diagnostic the network reads is recomputed from public light curves and pixel files, so it can score any signal, including those from SHERLOCK searches or future missions.</p>`,
+    stats: [["23 966", "curated Kepler DR25 signals"], ["1310", "TESS test signals"], ["21″", "TESS pixel size (Kepler: 4″)"]],
+    extra: () => `<h3>Signals in each set (logarithmic scale)</h3>` + bars([["Kepler, development", logbar(23966), "23 966"], ["Kepler, hyperparameter training", logbar(21569), "21 569"], ["Kepler, hyperparameter validation", logbar(2397), "2397"], ["TESS test", logbar(1310), "1310"], ["ML-validated planets", logbar(420), "420"]]),
+  },
+  curacion: {
+    t: "Labels", s: "Positive (PS) or negative (NEG)",
+    lead: "Each Kepler signal is labelled as positive, a planet transiting the target star, or negative, anything else; uncertain signals are left out.",
+    body: `<ul>
+      <li><b>PS</b>: confirmed planetary disposition.</li>
+      <li><b>NEG</b>: certified false positive or false alarm in the Kepler Certified False Positive table, or a DR25 TCE never promoted to KOI. It includes eclipsing binaries, planets around other stars and instrumental artefacts.</li>
+      <li><b>Left out</b>: unconfirmed candidates; KOIs with an official but uncertified false-positive disposition; rogue transits and KOIs from older releases; signals on the same star with periods within 5 % of each other; and the planets already validated by machine-learning works (Armstrong et al. 2021; Valizadegan et al. 2022, 2023), kept as an external test.</li>
+    </ul>
+    <p class="callout">PS and NEG are machine-learning labels, not a physical classification. The finer curation tags (unpromoted TCE, optical ghost, secondary event, source offset, centroid offset, odd/even, official FP or FA) only document the dataset; they are not used in training.</p>`,
+    stats: [["23 966", "signals after curation"], ["5 %", "period closeness that excludes a pair"], ["420", "ML-validated planets kept apart (50 + 370)"]],
+    figs: [["img/labels.png", "Number of signals with each curation tag. Left: negatives (a negative can carry several tags). Centre: signals excluded from training and validation. Right: positives."]],
+  },
+  preparacion: {
+    t: "Inputs computed in-house", s: "From light curves and pixels",
+    lead: "All inputs are produced by the same pipeline: detrended and folded light curves, centroid shifts and an optical ghost diagnostic, then scaled to a fixed range.",
+    body: `<p>Light curves and target pixel files of quarters 1 to 17 are downloaded with Lightkurve. The PDCSAP flux (photometry already corrected for systematics and crowding) is detrended with a biweight filter whose window is four transit durations (WOTAN), then folded for the global, primary, secondary, odd and even views.</p>
+    <ul>
+      <li><b>Centroids</b>: per pixel file, the normalised centroid is subtracted from the normalised motion of the focal plane, then converted to right ascension and declination. Unlike ExoMiner, it needs no transit depth.</li>
+      <li><b>Optical ghost</b>: the mean flux of the pipeline aperture is compared with a halo around it, both detrended the same way.</li>
+      <li><b>Bootstrap false-alarm probability</b>: the light curve is shuffled and searched again 100 times; the fraction of shuffles beating the real signal detection efficiency is the FAP.</li>
+    </ul>
+    <p class="callout">Fixed-scale normalisation instead of standardisation or min–max: flux divided by 2, duration by 15, radius by 300, good transits capped at 20, and anything outside [0, 1] clipped, which typically affects fewer than 2 % of the points.</p>`,
+    stats: [["4 T", "biweight window (T: transit duration)"], ["100", "shuffles for the bootstrap FAP"], ["< 2 %", "clipped points"]],
+  },
+  entradas: {
+    t: "What the network sees", s: "Seven kinds of input",
+    lead: "Seven inputs, chosen from domain knowledge and tests, describe the transit shape, where the light comes from, and the star.",
+    body: `<ul>
+      <li><b>Global folded curve</b>, 300 bins: the whole orbit. Fewer bins (100) blurred short transits; more added cost without information.</li>
+      <li><b>Four close-up views</b>, 75 bins in a window of six durations: odd transits, even transits, the transit, and the expected secondary eclipse.</li>
+      <li><b>Centroid shift</b>, 75 points in the same window: light that moves during the transit points to another star.</li>
+      <li><b>Optical ghost</b> in the same window: instrumental reflections.</li>
+      <li><b>Transit parameters</b>: period, duration, planet radius, transits with enough coverage, good transits (at least 75 % of in-transit points), bootstrap FAP, secondary albedo and temperature statistics, odd/even factor.</li>
+      <li><b>Source offset significance</b>, from difference images.</li>
+      <li><b>Stellar parameters</b>: radius and effective temperature, central values only.</li>
+    </ul>`,
+    stats: [["300", "bins of the global curve"], ["75", "bins of each close-up view"], ["6 T", "window: 2.5 durations on each side"]],
+  },
+  red: {
+    t: "Multi-branch architecture", s: "One branch per kind of data",
+    lead: "Each input goes through its own convolutional branch, and all branches meet in a dense network that returns one score between 0 and 1.",
+    body: `<p>The global curve has a branch of four convolutional groups, starting with a Gaussian noise layer. The close-up views, centroids and optical ghost share a generic branch design; odd and even use the same weights. The transit parameters enter the transit and secondary branches; the source offset enters the centroid branch. All layers use leaky ReLU.</p>
+    <p>Every branch ends in <b>Branch Dropout</b>: during training a whole branch is sometimes set to zero, so the network learns to decide when a diagnostic is missing.</p>
+    <p class="callout">The aim is not a new architecture: it follows the multi-branch idea of ExoMiner. The contribution is an open model with its full open preprocessing and vetting engine.</p>`,
+    stats: [["4", "convolutional groups in the global branch"], ["0 → 1", "score for the positive class"], ["CNN", "not Transformers: less data and compute"]],
+    figs: [["img/watson-net.png", "Global architecture: each input enters its convolutional branch; the branches are added or concatenated and end in the feed-forward network."], ["img/global-flux.png", "Global flux branch: Gaussian noise, four convolutional groups with max pooling, a dense layer and Branch Dropout."], ["img/conv-branch.png", "Generic branch for the close-up views, centroids and optical ghost; numerical parameters are concatenated when given."], ["img/watson-ffn.png", "Final feed-forward layers, with dropout after the dense layers."]],
+  },
+  entrenamiento: {
+    t: "Training", s: "One split to tune, ten folds to train",
+    lead: "The hyperparameters were set by hand on a single 90/10 split; then ten models were trained from scratch in a 10-fold cross-validation.",
+    body: `<p>The manual, non-exhaustive search used 21 569 training and 2397 validation signals and compared the area under the precision–recall curve. Those models were discarded.</p>
+    <p>With the configuration fixed, each of the ten models trained on 90 % of the signals; its held-out 10 % chose the checkpoint (early stopping on the validation loss) and gave its metrics. About 5 hours per fold, two days in total on an 8 GB GPU.</p>
+    <p class="callout">Because the same Kepler data chose the hyperparameters, the checkpoints and later the calibration, the Kepler metrics are internal estimates that may be optimistic, not a fully independent test.</p>`,
+    stats: [["10", "models trained from scratch"], ["~50 %", "loss in recall at precision 0.99 without the transit and stellar parameters"], ["300", "epochs, in batches of 200"]],
+    extra: () => `<h3>Final hyperparameters (Table A.1, selection)</h3><ul>
+      <li>Binary cross-entropy; class sampling and class weights 1 to 1.</li>
+      <li>Adam, initial learning rate 3×10⁻⁴, gradient clipping (norm 0.01, value 0.05).</li>
+      <li>Dropout 0.2, spatial dropout 0.1, Branch Dropout 0.05, white noise 0.001.</li>
+      <li>L1/L2 regularisation 0.0005 on dense layers and 0.00001 on convolutional layers.</li>
+      <li>Stochastic weight averaging from epoch 225.</li>
+    </ul>`,
+  },
+  calibracion: {
+    t: "Calibration", s: "Isotonic versus Platt",
+    lead: "The raw output is a classification score; calibration maps it to the fraction of positives actually seen at that score.",
+    body: `<p>The scores of the ten folds are pooled into 10 bins and compared with the real fraction of positives (reliability diagram). Each fold's validation set is split 80/20 to fit and test the calibrator.</p>
+    <ul>
+      <li><b>Isotonic regression</b>: any increasing step function.</li>
+      <li><b>Platt scaling</b>: a logistic (sigmoid) fit.</li>
+    </ul>
+    <p>The raw scores were already close (expected error 0.0067) but deviated locally between 0.3 and 0.8. <b>Isotonic</b> was chosen: it behaves better at low scores, where signals are rejected, and ranks better at the top.</p>
+    <p class="callout">A calibrated score is the fraction of positives among DR25 signals with similar scores. It inherits the DR25 class mix and selection, contains no scenario priors, and is not the probability that an arbitrary candidate, for example from TESS, is a planet.</p>`,
+    stats: [["0.0023", "isotonic validation ECE (expected calibration error); raw 0.0069"], ["0.21", "isotonic MCE (worst bin), in a bin with few signals"], ["0.0020", "Platt validation ECE"]],
+    figs: [["img/cal_uncalibrated_0_1_c.png", "Raw scores: top, fraction of positives per bin; bottom, signals per bin. Red: calibration fitting data; blue: calibration testing data."], ["img/cal_isotonic_0_1_c.png", "Isotonic calibration, the one selected."], ["img/cal_platt_0_1_c.png", "Platt scaling: larger deviations between 0 and 0.1, too cautious between 0.9 and 1."]],
+  },
+  umbrales: {
+    t: "Vetting thresholds", s: "LP, VP, LN and VN",
+    lead: "Four operational thresholds are read from the calibrated scores, each the median over the ten folds.",
+    body: `<ul>
+      <li><b>Likely planet (LP)</b>, ≥ 0.646 ± 0.147: empirical precision 0.99.</li>
+      <li><b>Very-likely planet (VP)</b>, ≥ 0.961 ± 0.021: precision 1 in the validation folds.</li>
+      <li><b>Likely negative (LN)</b>, &lt; 0.056 ± 0.084: negative predictive value 0.999.</li>
+      <li><b>Very-likely negative (VN)</b>, &lt; 0.007 ± 0.041: negative predictive value 1.</li>
+    </ul>
+    <p>More than 91 % of the positives lie above LP and more than 84 % above VP; more than 97.5 % of the negatives lie below LN. About 9 % of the positives and 2.5 % of the negatives stay in between and need follow-up.</p>
+    <p class="callout">These are vetting categories for this Kepler dataset, not statistical validation: a precision of 0.99 is not the usual validation rule of a planet probability above 0.99 (false positive probability below 0.01).</p>`,
+    stats: [["0.646", "LP threshold"], ["0.961", "VP threshold"], ["1.0", "precision in the 1500 highest scores (isotonic)"]],
+    extra: () => SVG_ZONES,
+    figs: [["img/predictions_map_isotonic.png", "Validation scores of the isotonic model: positives in blue, negatives in red, with the VP, LP, LN and VN zones."], ["img/fps_fns_isotonic.png", "Errors only: negatives above LP and positives below LN."]],
+  },
+  errores: {
+    t: "Misclassified Kepler signals", s: "35 false positives, 26 missed planets",
+    lead: "Every error was inspected to find out which signals are still hard for the pipeline, not to re-measure its reliability.",
+    body: `<p><b>35 negatives above LP</b>, 6 of them above VP. Reasons: a source offset computed with less significance than in the official report (KOI-379.01: 1.232″ at 8.37σ officially, below 1σ for us); centroid shifts not recovered (KOI-3023.01: 2.13″ at 5.13σ officially); optical ghosts too weak in noisy curves; and seven signals with nothing in their inputs to reject them.</p>
+    <p><b>26 planets below LN</b>, 3 of them below VN: official diagnostics already above the SPOC thresholds (8), our metrics differing from the official ones (8), noisy or badly normalised inputs (7), and unclear cases such as KOI-1707.02 (3).</p>
+    <p class="callout">Most errors come from inputs that our own preprocessing finds less significant than the official data validation reports, so a better pipeline, not a different network, is the main fix.</p>`,
+    stats: [["35 / 6", "false positives above LP / VP"], ["26 / 3", "missed planets below LN / VN"], ["8", "missed planets whose official diagnostics were already flagged"]],
+    extra: () => `<h3>Missed planets below LN, by likely cause</h3>` + bars([["official metrics already flagged", 8, "8"], ["our metrics differ from the official", 8, "8"], ["noisy or badly normalised inputs", 7, "7"], ["unclear", 3, "3"]]),
+  },
+  externos: {
+    t: "Planets validated by other networks", s: "Armstrong 2021 and ExoMiner",
+    lead: "The 420 planets already validated by other machine-learning works were never used to build or calibrate the network, so they test whether it recovers real planets.",
+    body: `<p><b>Armstrong et al. (2021)</b>: 50 planets. Only KOI-691.01 falls below LP.</p>
+    <p><b>ExoMiner</b> (Valizadegan et al. 2022, 2023): 370 planets. 43 fall below LP and 4 below LN (KOI-1608.03, KOI-2150.01, KOI-221.02 and KOI-1336.04), because our inputs show features linked to negatives: an odd/even effect, a source offset, an irregular global view and a very shallow transit. They are failures of the network, not evidence against these planets.</p>
+    <p class="callout">Both networks agree often but not always: they use different preprocessing and inputs, and ExoMiner's transit-model information can rescue planets whose inputs look like rejections in our pipeline.</p>`,
+    stats: [["50", "Armstrong planets"], ["370", "ExoMiner planets"], ["0.89", "combined recall at the LP threshold"]],
+    extra: () => `<h3>Recall per threshold</h3>` + bars([["Armstrong, 0.5", 1.0, "1.00"], ["Armstrong, LP", 0.98, "0.98"], ["Armstrong, VP", 0.70, "0.70"], ["ExoMiner, 0.5", 0.92, "0.92"], ["ExoMiner, LP", 0.88, "0.88"], ["ExoMiner, VP", 0.57, "0.57"], ["combined, 0.5", 0.93, "0.93"], ["combined, LP", 0.89, "0.89"], ["combined, VP", 0.59, "0.59"]]),
+    figs: [["img/armstrong_predictions_map_isotonic.png", "Scores of the 50 planets of Armstrong et al. (2021)."], ["img/exominer_predictions_map_isotonic.png", "Scores of the 370 planets validated with ExoMiner."]],
+  },
+  tess: {
+    t: "Test on TESS", s: "No mission-specific retraining",
+    lead: "The Kepler-trained network scores 1310 TESS signals with an official TOI: 806 confirmed or known planets and 504 false positives.",
+    body: `<p>At the standard threshold of 0.5 the isotonic model reaches precision 0.92, recall 0.76 and accuracy 0.81. Precision 0.99 and 1.0 are only reached above 0.997, with recall 0.10, and no threshold reaches a high negative predictive value, so no rejection thresholds can be set on TESS.</p>
+    <p>Most missed planets are hot Jupiters (period under 10 days, radius over 6 R⊕), often confused with eclipsing binaries. Without them (836 signals: 332 planets and 504 false positives) precision is 0.83, recall 0.80 and accuracy 0.86.</p>
+    <p class="callout">The Kepler thresholds do not transfer directly: on TESS, LP gives precision 0.95 and VP 0.97, not 0.99 and 1.</p>`,
+    stats: [["0.92", "precision at 0.5 (recall 0.76)"], ["0.10", "recall at precision 0.99 (threshold 0.997)"], ["0.93", "Platt model precision at 0.5 (recall 0.77)"]],
+    extra: () => `<h3>Precision and recall by threshold</h3>` + bars([["precision, 0.5", 0.92, "0.92"], ["recall, 0.5", 0.76, "0.76"], ["precision, LP", 0.95, "0.95"], ["recall, LP", 0.69, "0.69"], ["precision, VP", 0.97, "0.97"], ["recall, VP", 0.26, "0.26"]]),
+    figs: [["img/tess_predictions_map_isotonic.png", "Scores on the TESS test set: planets in blue, false positives in red."], ["img/tess_fps_fns_isotonic.png", "Errors on TESS: false positives above LP and planets below LN."]],
+  },
+  comparacion: {
+    t: "Comparison with other classifiers", s: "Context, not a head-to-head race",
+    lead: "On Kepler DR25, WATSON-Net reaches a recall of 0.894 at precision 0.99, second to ExoMiner's 0.939 among the published classifiers.",
+    body: `<p>Its area under the precision–recall curve is 0.993, against 0.995 for ExoMiner and 0.982 for GPC. In the ranking, the isotonic model puts only positives in its top 1500 and reaches 0.991 in the top 2200, against 0.985 for ExoMiner and 0.954 for GPC.</p>
+    <p>On TESS, ExoMiner-Basic reported precision 0.88 and recall 0.73 and WATSON-Net reaches 0.92 and 0.76, but the samples differ (72.5 % against 61.5 % positives) and precision depends on that mix. ExoMiner++, trained on Kepler and TESS, reports 0.933 and 0.951 on a sample with 6.44 % positives.</p>
+    <p class="callout">ExoMiner used separate validation and test folds; WATSON-Net used the held-out fold for both checkpoint selection and metrics, so its Kepler values may be somewhat optimistic.</p>`,
+    stats: [["0.894", "recall at precision 0.99 (± 0.057, 99 % interval)"], ["0.993", "area under precision–recall"], ["0.991", "precision in the top 2200"]],
+    extra: () => `<h3>Recall at precision 0.99 (Table 5)</h3>` + bars([["Robovetter", 0.364, "0.364"], ["AstroNet", 0.198, "0.198"], ["ExoNet", 0.479, "0.479"], ["GPC", 0.716, "0.716"], ["WATSON-Net", 0.894, "0.894"], ["ExoMiner", 0.939, "0.939"]]),
+    figs: [["img/precision_recall_comparison.png", "Precision–recall curves of the classifiers of Table 5, based on Fig. 11a of Valizadegan et al. (2022), with WATSON-Net added."]],
+  },
+  explicabilidad: {
+    t: "Explainability", s: "Switch off branches, move values",
+    lead: "Because the network learned to work with zeroed branches, each branch can be switched off, or each number pushed to an extreme, to see what drives a score.",
+    body: `<p>44 scenarios per signal: 8 branch occlusions and 36 switches of single values (period, duration, planet radius, transit counts, secondary statistics, odd/even factor, bootstrap FAP, stellar radius and temperature). They were run on the TESS false positives above VP and the TESS planets below VN.</p>
+    <p>For TOI-793.01, TOI-923.01 and TOI-1363.01 the odd and even branches push the score up the most. For TOI-4440.01, with a 3 R☉ star and an extreme planet radius, switching the radius to 0.1 R⊕ raises the score from 0.000010 to 0.97.</p>
+    <p class="callout">ExoMiner's occlusion analysis nulls inputs the network never saw nulled in training; Branch Dropout makes WATSON-Net aware of zeroed branches, so its occlusions are safer to read.</p>`,
+    stats: [["44", "scenarios per signal"], ["8", "branch occlusions"], ["36", "single-value switches"]],
+    extra: () => `<h3>Score after switching the planet radius to 0.1 R⊕</h3>` + bars([["TOI-4440.01", 0.970648, "0.971"], ["TOI-5144.01", 0.516017, "0.516"], ["TOI-1161.01", 0.121363, "0.121"], ["TOI-4448.01", 0.109449, "0.109"]]),
+  },
+  sherlock: {
+    t: "Inside SHERLOCK", s: "The vetting engine",
+    lead: "WATSON-Net is a module of the open-source SHERLOCK pipeline, which finds the signals; the network vets and ranks them.",
+    body: `<p>Before, SHERLOCK had a heuristic watson module that computed diagnostics for a person to judge. Now each candidate's vetting report gets:</p>
+    <ul>
+      <li>the calibrated score between 0 and 1, read with the DR25 caveats;</li>
+      <li>its label from the thresholds, with the explainability scenarios;</li>
+      <li>plots of the network inputs for expert inspection.</li>
+    </ul>
+    <p>It works for Kepler, K2 and TESS whenever the data products exist; if an input is missing, such as centroids, Branch Dropout keeps it scoring without errors. It is released in the dearwatson Python package.</p>
+    <p class="callout">The score alone is not a statistical validation. For validation, WATSON-Net vets and prioritizes, and a tool with scenario priors such as TRICERATOPS decides; this combination has already validated several TESS planets.</p>`,
+    stats: [["3", "missions: Kepler, K2 and TESS"], ["3", "outputs added to each report"], ["open", "source, in the dearwatson package"]],
+    extra: () => SVG_COMBINED,
+  },
+  conclusiones: {
+    t: "What it is and what comes next", s: "Open vetting, with honest limits",
+    lead: "WATSON-Net is an open, end-to-end vetting tool trained on Kepler DR25 that computes its own diagnostics and generalizes to TESS at the standard threshold.",
+    body: `<ul>
+      <li><b>Kepler</b>: recall 0.894 ± 0.057 at precision 0.99, an internal estimate that may be optimistic.</li>
+      <li><b>TESS</b>: precision 0.92 and recall 0.76 at 0.5, but recall falls to 0.10 at precision 0.99, so the high-precision regime does not transfer.</li>
+      <li><b>Own diagnostics</b>: computing centroids, ghosts and statistics in-house costs time and can differ from the official values, but frees the network from mission-specific catalogue products.</li>
+    </ul>
+    <p class="callout">Next steps: mission-specific versions for TESS and PLATO, and a forthcoming work on the combined strategy of WATSON-Net for vetting and prior-aware tools such as TRICERATOPS for validation.</p>`,
+    stats: [["0.894", "Kepler recall at precision 0.99"], ["0.92", "TESS precision at 0.5 (recall 0.76)"], ["0.89", "recall of ML-validated planets at LP"]],
+    extra: () => `<h3>Recall at precision 0.99: Kepler versus TESS</h3>` + bars([["Kepler DR25 (internal)", 0.894, "0.894"], ["TESS, no retraining", 0.10, "0.10"]]),
+  },
+};
+
+const EQS = {
+  "preparacion": [
+    ["C_i = \\frac{c_i - \\mathrm{median}(c_{i,\\mathrm{oot}})}{\\mathrm{std}(c_i)},\\qquad M_i = \\frac{m_i - \\mathrm{median}(m_{i,\\mathrm{oot}})}{\\mathrm{std}(m_i)}", "Normalised centroid C and focal-plane motion M for each row or column: c is the centroid at each cadence, m the measured motion, and oot the out-of-transit points."],
+    ["S_i = M_i - C_i", "Centroid shift: the normalised centroid is subtracted from the normalised motion, separately for rows and columns, and then converted to right ascension and declination."],
+    ["\\tilde F = F/2,\\quad \\tilde T = T/15,\\quad \\tilde R_p = R_p/300,\\quad x \\to \\min\\left(\\max(x,\\,10^{-7}),\\,1-10^{-7}\\right)", "Fixed-scale normalisation: a flux baseline near 1 moves to 0.5; duration and radius are divided by constants just above their maxima in the dataset; anything outside the range is clipped."]
+  ],
+  "entradas": [
+    ["\\text{window} = 2.5\\,T + T + 2.5\\,T = 6\\,T", "The close-up views, the centroids and the optical ghost cover six transit durations T: the transit and two and a half on each side."]
+  ],
+  "red": [
+    ["\\mathbf{h}_{\\text{branch}} \\to \\mathbf{0}\\quad \\text{if}\\ u > \\text{threshold},\\qquad u \\sim \\mathcal{U}(0,1)", "Branch Dropout: during training a whole branch (h, its outputs) is zeroed when a uniform random number u exceeds a threshold."]
+  ],
+  "entrenamiento": [
+    ["\\text{Adam}:\\ \\beta_1 = 0.9,\\quad \\beta_2 = 0.98,\\quad \\epsilon = 10^{-9},\\quad \\eta_0 = 3\\times10^{-4}", "Optimiser parameters and initial learning rate η₀, with warm-up and decay."]
+  ],
+  "calibracion": [
+    ["p = \\frac{1}{1 + e^{A s + B}}", "Platt scaling, in its standard form: a sigmoid that maps the raw score s to p; A and B are fitted on held-out data."],
+    ["\\mathrm{ECE} = \\sum_{b} \\frac{n_b}{N}\\,\\left|\\,\\bar y_b - \\bar s_b\\right|,\\qquad \\mathrm{MCE} = \\max_b \\left|\\,\\bar y_b - \\bar s_b\\right|", "Calibration errors, standard forms: in each bin b the fraction of positives ȳ is compared with the mean score s̄; ECE weights the bins by their number of signals, MCE keeps the worst one."]
+  ],
+  "umbrales": [
+    ["\\text{Precision} = \\frac{TP}{TP+FP},\\qquad \\text{Recall} = \\frac{TP}{TP+FN}", "TP and FP: positives and negatives accepted; FN: positives rejected."],
+    ["\\mathrm{NPV} = \\frac{TN}{TN+FN},\\qquad \\text{Specificity} = \\frac{TN}{TN+FP}", "Negative predictive value: how often a rejection is right; specificity: the fraction of negatives rejected. TN are negatives rejected."],
+    ["\\mathrm{R@P}_{0.99}:\\ \\text{recall at the threshold } \\mathrm{T@P}_{0.99} \\text{ where precision} = 0.99", "Recall at precision 0.99, the reference metric; its threshold gives LP. With precision 1 it gives VP; the same with NPV 0.999 and 1 gives LN and VN."]
+  ],
+  "tess": [["\\text{Accuracy} = \\frac{TP+TN}{TP+FP+TN+FN}", "Fraction of correct answers; misleading when one class dominates, which is why precision and recall come with it."]],
+  "comparacion": [["\\mathrm{P@K} = \\frac{\\#\\,\\text{positives among the } K \\text{ highest scores}}{K}", "Precision in the top K: whether the network puts the planets at the very top of its ranking."]],
+};
+const ORDER = PHASES.flatMap(p => p.steps);
+let visited = new Set();
+let current = null;
+try { visited = new Set(JSON.parse(localStorage.getItem("watson-aanda-visited-en") || "[]")); } catch (e) { visited = new Set(); }
+const save = () => { try { localStorage.setItem("watson-aanda-visited-en", JSON.stringify([...visited])); } catch (e) {} };
+
+const flow = document.getElementById("flow");
+flow.innerHTML = PHASES.map((p, i) => `
+  <section class="phase" data-phase="${i}">
+    <div class="rail"><span class="dot">${i + 1}</span><span class="bar"></span></div>
+    <div class="phase-body">
+      <div class="phase-name">${p.name}</div>
+      <div class="phase-hint">${p.hint}</div>
+      <div class="nodes">${p.steps.map(id => `
+        <button class="node" type="button" data-id="${id}">
+          <span class="n">Step ${ORDER.indexOf(id) + 1}</span>
+          <span class="t">${STEPS[id].t}</span>
+          <span class="s">${STEPS[id].s}</span>
+        </button>`).join("")}</div>
+    </div>
+  </section>`).join("");
+
+function renderPanel(id) {
+  const st = STEPS[id], k = ORDER.indexOf(id), ph = PHASES.find(p => p.steps.includes(id));
+  const stats = st.stats ? `<div class="stats">${st.stats.map(([v, l]) => `<div class="stat"><span class="v">${v}</span><span class="l">${l}</span></div>`).join("")}</div>` : "";
+  const eqs = EQS[id] ? `<h3>Equations</h3><div class="eqs">${EQS[id].map(([tex, why]) => `<div class="eq"><div class="math">\\[${tex}\\]</div><div class="why">${why}</div></div>`).join("")}</div>` : "";
+  const figs = (st.figs || []).map(([src, cap]) => `<figure><img src="${src}" alt="${cap}" loading="lazy"><figcaption>${cap}</figcaption></figure>`).join("");
+  document.getElementById("panel").innerHTML = `
+    <span class="kicker">Step ${k + 1} of ${ORDER.length} · ${ph.name}</span>
+    <h2>${st.t}</h2>
+    <p class="lead">${st.lead}</p>
+    ${stats}
+    ${st.body}
+    ${st.extra ? st.extra() : ""}
+    ${eqs}
+    ${figs}
+    <div class="panel-nav">
+      <button type="button" id="prev" ${k === 0 ? "disabled" : ""}>← Previous</button>
+      <button type="button" id="next" ${k === ORDER.length - 1 ? "disabled" : ""}>Next →</button>
+    </div>`;
+  if (window.MathJax && MathJax.typesetPromise) { MathJax.typesetClear && MathJax.typesetClear(); MathJax.typesetPromise([document.getElementById("panel")]).catch(() => {}); }
+  document.getElementById("prev").onclick = () => select(ORDER[k - 1]);
+  document.getElementById("next").onclick = () => select(ORDER[k + 1]);
+  document.querySelectorAll("#panel figure img").forEach(img => img.onclick = () => {
+    const d = document.getElementById("zoom"); document.getElementById("zoom-img").src = img.src;
+    document.getElementById("zoom-img").alt = img.alt; d.showModal();
+  });
+}
+
+function refresh() {
+  document.querySelectorAll(".node").forEach(n => {
+    n.classList.toggle("visited", visited.has(n.dataset.id));
+    n.classList.toggle("current", n.dataset.id === current);
+    n.setAttribute("aria-current", n.dataset.id === current ? "step" : "false");
+  });
+  document.querySelectorAll(".phase").forEach((el, i) => {
+    const steps = PHASES[i].steps;
+    el.classList.toggle("visited", steps.every(s => visited.has(s)));
+    el.classList.toggle("active", steps.includes(current));
+  });
+  document.getElementById("progress").textContent = `${visited.size} of ${ORDER.length} steps seen`;
+}
+
+function select(id, fromHash) {
+  if (!STEPS[id]) return;
+  current = id; visited.add(id); save();
+  renderPanel(id); refresh();
+  if (!fromHash) { try { history.replaceState(null, "", "#" + id); } catch (e) {} }
+  if (window.matchMedia("(max-width: 900px)").matches) document.getElementById("panel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+flow.addEventListener("click", e => { const b = e.target.closest(".node"); if (b) select(b.dataset.id); });
+document.getElementById("btn-start").onclick = () => select(ORDER[0]);
+document.getElementById("btn-all").onclick = () => { ORDER.forEach(s => visited.add(s)); save(); refresh(); };
+document.getElementById("btn-reset").onclick = () => { visited.clear(); save(); select(ORDER[0]); };
+document.getElementById("zoom").addEventListener("click", e => e.currentTarget.close());
+document.addEventListener("keydown", e => {
+  if (e.target.closest("input, textarea") || document.getElementById("zoom").open) return;
+  const k = ORDER.indexOf(current);
+  if ((e.key === "ArrowRight" || e.key === "ArrowDown") && k < ORDER.length - 1) { e.preventDefault(); select(ORDER[k + 1]); }
+  if ((e.key === "ArrowLeft" || e.key === "ArrowUp") && k > 0) { e.preventDefault(); select(ORDER[k - 1]); }
+});
+window.addEventListener("hashchange", () => { const id = location.hash.slice(1); if (STEPS[id]) select(id, true); });
+const start = location.hash.slice(1);
+select(STEPS[start] ? start : ORDER[0], true);
+window.addEventListener("load", () => { if (window.MathJax && MathJax.startup) MathJax.startup.promise.then(() => MathJax.typesetPromise([document.getElementById("panel")])).catch(() => {}); });
+</script>
+
+</body>
+</html>
