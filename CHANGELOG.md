@@ -32,9 +32,9 @@
 
 ### Fixed
 
-- EMLS vetting report: the planet panel of each epoch shows the whole moon window, the data with the planet model
-  (with the corrections and the wobble shift fitted with the best moon), as the moon and combined panels do; it showed
-  only the data of the per-epoch planet fit (about two transit durations), so the shared time axis was empty beyond it.
+- EMLS vetting report: the planet panel of each epoch shows the whole moon window, as the moon and combined panels do,
+  with the planet fitted to that transit alone and, dashed, the planet as the joint fit with the best moon leaves it
+  (a depth the moon takes shows as the gap between the two); it showed only the data of the per-epoch planet fit (about two transit durations), so the shared time axis was empty beyond it.
 - EMLS wobble bound: the planet shift of the wobble, q tau, stays within twice the larger of the scatter of the measured
   planet mid-times and their median precision (`MOVING_WOBBLE = "scatter"`, the default; 'free', 'timing' and 'off'
   remain for comparisons). Without the bound the wobble shifted KOI-119.02 to its mass bound and Kepler-1708 b by 9 min
