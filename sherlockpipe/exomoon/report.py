@@ -1165,11 +1165,20 @@ def _epoch_extent(row, half):
 
 def _epoch_planet_cell(ax, rax, row, emls, derived, half):
     record = row["record"]
-    hours = (record["time"] - row["t0"]) * 24
     _t0_lines(ax, row, 24)
     _t0_lines(rax, row, 24)
-    _data_model(ax, rax, hours, record["flux"], record["model"], _bins_for(hours, 0.5), PLANET_COLOR,
-                xlabel="h from nominal T0")
+    if row["moon"] is not None:
+        # The whole moon window, as the moon and combined panels: the data with the planet model (with the
+        # corrections and the wobble shift fitted with the best moon), so the three panels show the same points and
+        # the residuals hold what the planet leaves, the moon included.
+        moon = row["moon"]
+        hours = (moon["time"] - row["t0"]) * 24
+        _data_model(ax, rax, hours, moon["shown"] + moon["planet_part"], 1 + moon["planet_part"],
+                    _bins_for(hours, 0.5), PLANET_COLOR, xlabel="h from nominal T0")
+    else:
+        hours = (record["time"] - row["t0"]) * 24
+        _data_model(ax, rax, hours, record["flux"], record["model"], _bins_for(hours, 0.5), PLANET_COLOR,
+                    xlabel="h from nominal T0")
     extent = _epoch_extent(row, half)
     ax.set_xlim(-extent, extent)
     title = f"T0 {row['t0']:.3f}: {_offset_text(row)}"
@@ -1179,7 +1188,8 @@ def _epoch_planet_cell(ax, rax, row, emls, derived, half):
         notes = [f"RMS ratio {e['rms_ratio']:.1f}" for e in getattr(emls, "epochs_flagged_rms", []) or []
                  if abs(e["t0"] - row["t0"]) < 1e-6]
         notes += ["rp at bound" for e in getattr(emls, "epochs_flagged_rp", []) or [] if abs(e["t0"] - row["t0"]) < 1e-6]
-        title += "\n(a) planet alone" + (f"; flagged: {', '.join(notes)}" if notes else "")
+        title += "\n(a) planet alone" + (" (with the corrections fitted with the moon)" if row["moon"] is not None else "") \
+            + (f"; flagged: {', '.join(notes)}" if notes else "")
     ax.set_title(title, fontsize=6.6, color=MODEL_COLOR if row["reason"] else INK)
     ax.set_ylabel("ppm", fontsize=6)
 
