@@ -347,7 +347,7 @@ class MovingMoonSearch:
     # Gaussian prior (soft brake) on the per-epoch depth corrections, centred on the fold depth, with the width of the
     # epoch-to-epoch scatter of the depths the planet-only fit measures, or their median error if larger. Off by
     # default. Without it a moon inside every transit could replace part of the planet depth (Kepler-1519 b).
-    MOVING_DEPTH_PRIOR = False
+    MOVING_DEPTH_PRIOR = True
     MOVING_EXPOSURE_STEP = 10 / 1440  # days: one moon-dip subsample per this much exposure (at most MAX_SUBSAMPLES)
     MOVING_TIMING_MIN_EPOCHS = 5   # fewest measured mid-times for the planet-timing check
 
