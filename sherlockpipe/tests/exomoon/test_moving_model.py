@@ -20,9 +20,10 @@ class Stub(MovingMoonSearch):
         self.planet_duration = 0.4
 
 
-def prep_for(stub, rng, centres_shift=None):
-    """A synthetic prepared curve: 8 epochs, a box-like planet, the six shared planet columns and a depth per epoch,
-    some points with a long exposure (3 moon subsamples)."""
+def prep_for(stub, rng, centres_shift=None, baseline="none"):
+    """A synthetic prepared curve: 8 epochs, a box-like planet, the six shared planet columns and a depth per epoch
+    (plus, with baseline 'offset' or 'offset_slope', a per-epoch offset and slope, the shared offset zeroed as in
+    `moving_prepare`), some points with a long exposure (3 moon subsamples)."""
     n_e = len(stub.bary_t0s)
     epochs = np.asarray(stub.bary_t0s, float) + (0.0 if centres_shift is None else np.asarray(centres_shift))
     dt = np.tile(np.linspace(-1.0, 1.0, 80), n_e)
@@ -30,7 +31,13 @@ def prep_for(stub, rng, centres_shift=None):
     model = np.where(np.abs(dt) < 0.2, 1.0, 0.0)
     shared = np.column_stack([np.ones_like(dt), np.gradient(model) * 10, model * 0.5, model * dt ** 2,
                               model * (1 - np.abs(dt)), model * dt ** 4])
-    local = (model * 0.3)[:, None]
+    local = [model * 0.3]
+    if baseline != "none":
+        shared[:, 0] = 0.0
+        local.append(np.ones_like(dt))
+        if baseline == "offset_slope":
+            local.append(dt.copy())
+    local = np.column_stack(local)
     design = MovingMoonSearch.moving_dense_design(shared, local, epoch_of, n_e)
     w = np.full(len(dt), 1e6)
     r = rng.normal(0, 1e-3, len(dt))
@@ -53,13 +60,14 @@ def numpy_best(stub, prep, periods, alphas, taus, sense):
     return [np.array(v) for v in zip(*out)]
 
 
+@pytest.mark.parametrize("baseline", ["none", "offset", "offset_slope"])
 @pytest.mark.parametrize("sense", [1, -1])
-def test_the_kernel_equals_the_numpy_reference(sense):
+def test_the_kernel_equals_the_numpy_reference(sense, baseline):
     if mv.njit is None:
         pytest.skip("numba not available")
     rng = np.random.default_rng(2)
     stub = Stub()
-    prep = prep_for(stub, rng, centres_shift=rng.normal(0, 0.01, 8))
+    prep = prep_for(stub, rng, centres_shift=rng.normal(0, 0.01, 8), baseline=baseline)
     # a moon signal so that the amplitudes are not all at the bounds
     moon, _ = stub.moving_columns(prep, 2.3, np.array([1.1]), sense, 0.35)
     prep["residual"] = prep["residual"] + 2e-3 * moon[0]
@@ -159,3 +167,21 @@ def test_the_moon_crosses_at_the_speed_of_the_model_planet(tmp_path):
     t14 = inside.max() - inside.min()
     chord = np.sqrt((1 + params.rp) ** 2 - impact ** 2)
     assert 2 * chord / speed == pytest.approx(t14, rel=0.01)
+
+
+def test_the_epoch_baseline_removes_a_per_epoch_offset():
+    """2026-12-12: a per-epoch offset in the residual (the detrending of an active star leaves them) is fitted by the
+    baseline columns and leaves no moon signal, while with one shared offset the moon takes part of it."""
+    if mv.njit is None:
+        pytest.skip("numba not available")
+    rng = np.random.default_rng(5)
+    stub = Stub()
+    gains = {}
+    for baseline in ("none", "offset_slope"):
+        prep = prep_for(stub, rng, baseline=baseline)
+        offsets = np.array([3e-3, -2e-3, 1e-3, -3e-3, 2e-3, -1e-3, 3e-3, -2e-3])
+        prep["residual"] = rng.normal(0, 1e-4, len(prep["dt"])) + offsets[prep["epoch_of"]] + 1e-3 * prep["dt"]
+        prep["right"] = prep["design"].T @ (prep["weights"] * prep["residual"])
+        periods, taus = np.linspace(1.3, 4.1, 9), np.linspace(0.2, 0.5, 9)
+        gains[baseline] = float(np.max(stub.moving_kernel_arrays(prep, periods, 1, 16, taus)[0]))
+    assert gains["offset_slope"] < 0.01 * gains["none"]

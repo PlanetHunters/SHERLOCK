@@ -8,10 +8,10 @@ from sherlockpipe.exomoon import moving_gpu
 from sherlockpipe.tests.exomoon.test_moving_model import Stub, prep_for
 
 
-def scan_inputs(seed=2):
+def scan_inputs(seed=2, baseline="none"):
     rng = np.random.default_rng(seed)
     stub = Stub()
-    prep = prep_for(stub, rng)
+    prep = prep_for(stub, rng, baseline=baseline)
     periods = np.linspace(1.3, 4.1, 9)
     taus = np.linspace(0.2, 0.5, 9)
     return stub, prep, periods, taus
@@ -22,11 +22,12 @@ def test_the_cpu_is_the_default():
     assert stub.moving_use_gpu(prep) is False
 
 
+@pytest.mark.parametrize("baseline", ["none", "offset_slope"])
 @pytest.mark.parametrize("sense", [1, -1])
-def test_the_gpu_equals_the_cpu(sense):
+def test_the_gpu_equals_the_cpu(sense, baseline):
     if mv.njit is None or not moving_gpu.available():
         pytest.skip("no usable GPU (numba-cuda)")
-    stub, prep, periods, taus = scan_inputs()
+    stub, prep, periods, taus = scan_inputs(baseline=baseline)
     cpu = stub.moving_kernel_arrays(prep, periods, sense, 16, taus)
     stub.moving_device = "gpu"
     assert stub.moving_use_gpu(prep)

@@ -1,8 +1,9 @@
 """Optional GPU version of the moving-moon scan kernel (`moving._scan_kernel`), with numba-cuda.
 
 The moving search scores every (period, phase) hypothesis against the same light curve, which is a natural fit for a
-GPU: one thread per hypothesis. This module computes the same quantities as the compiled CPU kernel (shared planet columns plus one
-depth column per epoch, the block projection of `MovingMoonSearch.moving_schur`) and returns the same arrays: per period, the gain, phase index
+GPU: one thread per hypothesis. This module computes the same quantities as the compiled CPU kernel (shared planet columns plus up to
+MAX_LOCAL columns per epoch: depth, and the epoch baseline offset and slope; the block projection of
+`MovingMoonSearch.moving_schur`) and returns the same arrays: per period, the gain, phase index
 and amplitudes of its best phase. Results agree with the CPU kernel up to rounding (double precision throughout).
 
 Two kernels:
@@ -26,6 +27,7 @@ except ImportError:
     pass
 
 MAX_SHARED = 8   # most shared planet columns the GPU kernel handles (the search uses 6)
+MAX_LOCAL = 4    # most per-epoch planet columns the GPU kernel handles (depth, offset, slope: 3)
 THREADS = 128
 
 _STATE = {"checked": False, "ok": False, "reason": None, "kernels": None}
@@ -164,9 +166,10 @@ def _build_kernels():
         for a in range(n_s):
             wcd_s[k, a] = 0.0
             wsd_s[k, a] = 0.0
-        for e in range(epochs.shape[0]):
-            wcd_e[k, e] = 0.0
-            wsd_e[k, e] = 0.0
+        n_l = local.shape[1]
+        for c in range(wcd_e.shape[1]):
+            wcd_e[k, c] = 0.0
+            wsd_e[k, c] = 0.0
         for idx in range(tr_idx.shape[0]):
             i = tr_idx[idx]
             e = epoch_of[i]
@@ -186,8 +189,9 @@ def _build_kernels():
             for a in range(n_s):
                 wcd_s[k, a] += bc * shared[i, a]
                 wsd_s[k, a] += bs * shared[i, a]
-            wcd_e[k, e] += bc * local[i]
-            wsd_e[k, e] += bs * local[i]
+            for l in range(n_l):
+                wcd_e[k, n_l * e + l] += bc * local[i, l]
+                wsd_e[k, n_l * e + l] += bs * local[i, l]
         scalars[k, 0] = wcc
         scalars[k, 1] = wss
         scalars[k, 2] = wcs
@@ -212,6 +216,9 @@ def _build_kernels():
         sa = sin_alpha[j]
         reach = 1.0 / speed if speed > 0 else 1e300
         n_s = shared.shape[1]
+        n_l = local.shape[1]
+        xe = cuda.local.array(MAX_LOCAL, np.float64)
+        xw = cuda.local.array(MAX_LOCAL, np.float64)
         sms = cuda.local.array(MAX_SHARED, np.float64)
         tm = cuda.local.array(MAX_SHARED, np.float64)
         tw = cuda.local.array(MAX_SHARED, np.float64)
@@ -229,7 +236,8 @@ def _build_kernels():
         v1_loc = 0.0
         for e in range(epochs.shape[0]):
             theta_e = sense * (((epochs[e] - planet_t0) % period) / period * 2 * math.pi)
-            xe = 0.0
+            for l in range(n_l):
+                xe[l] = 0.0
             for pos in range(ep_start[e], ep_start[e + 1]):
                 i = order[pos]
                 di = dt[i]
@@ -257,17 +265,22 @@ def _build_kernels():
                 smw -= wm * t0col[i] * tau * c_wob
                 for a in range(n_s):
                     sms[a] += wm * shared[i, a]
-                xe += wm * local[i]
-            xw = -tau * (ca * wcd_e[k, e] - sa * wsd_e[k, e])
-            de = d_inv[e]
-            for a in range(n_s):
-                tm[a] -= b_mat[a, e] * de * xe
-                tw[a] -= b_mat[a, e] * de * xw
-            q_mm += xe * de * xe
-            q_ww += xw * de * xw
-            q_mw += xe * de * xw
-            v0_loc += xe * inv_right[n_s + e]
-            v1_loc += xw * inv_right[n_s + e]
+                for l in range(n_l):
+                    xe[l] += wm * local[i, l]
+            for l in range(n_l):
+                c = n_l * e + l
+                xw[l] = -tau * (ca * wcd_e[k, c] - sa * wsd_e[k, c])
+                for a in range(n_s):
+                    tm[a] -= b_mat[a, c] * xe[l]
+                    tw[a] -= b_mat[a, c] * xw[l]
+                v0_loc += xe[l] * inv_right[n_s + c]
+                v1_loc += xw[l] * inv_right[n_s + c]
+            for l1 in range(n_l):
+                for l2 in range(n_l):
+                    dv = d_inv[e, n_l * l1 + l2]
+                    q_mm += xe[l1] * dv * xe[l2]
+                    q_ww += xw[l1] * dv * xw[l2]
+                    q_mw += xe[l1] * dv * xw[l2]
         sww = tau * tau * (ca * ca * scalars[k, 0] + sa * sa * scalars[k, 1] - 2 * ca * sa * scalars[k, 2])
         swr = -tau * (ca * scalars[k, 3] - sa * scalars[k, 4])
         v0 = smr - v0_loc
@@ -302,12 +315,12 @@ def _build_kernels():
 def scan_kernel_gpu(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_of, dt, expo, nsub, w, r, shared,
                     local, t0col, speed, impact, u1, u2, i_norm, a_max, q_max, q_per, sense, s_inv, b_mat, d_inv,
                     inv_right, shift_max=float("inf")):
-    """GPU version of `moving._scan_kernel` (one per-epoch column, the block projection): (gain, alpha index, a, q)
+    """GPU version of `moving._scan_kernel` (up to MAX_LOCAL per-epoch columns, the block projection): (gain, alpha index, a, q)
     per period, the best phase of each (the first of equal gains, as on the CPU)."""
     from numba import cuda
     wobble_moments, scan = _STATE["kernels"]
     n_p, n_a, n_e, n_s = len(periods), len(cos_alpha), len(epochs), shared.shape[1]
-    if n_s > MAX_SHARED or local.shape[1] != 1:
+    if n_s > MAX_SHARED or local.shape[1] > MAX_LOCAL:
         raise ValueError("GPU moving kernel: unsupported planet design")
     epoch_of = np.asarray(epoch_of, np.int64)
     order = np.lexsort((np.asarray(dt, float), epoch_of)).astype(np.int64)
@@ -322,13 +335,14 @@ def scan_kernel_gpu(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoc
              ep_start=to(ep_start), tr_idx=to(tr_idx), dt=to(np.ascontiguousarray(dt, float)),
              expo=to(np.ascontiguousarray(expo, float)), nsub=to(np.ascontiguousarray(nsub, np.int64)),
              w=to(np.ascontiguousarray(w, float)), r=to(np.ascontiguousarray(r, float)),
-             shared=to(np.ascontiguousarray(shared, float)), local=to(np.ascontiguousarray(local[:, 0], float)),
+             shared=to(np.ascontiguousarray(shared, float)), local=to(np.ascontiguousarray(local, float)),
              t0col=to(np.ascontiguousarray(t0col, float)), s_inv=to(np.ascontiguousarray(s_inv, float)),
              b_mat=to(np.ascontiguousarray(b_mat, float)), d_inv=to(np.ascontiguousarray(d_inv, float)),
              inv_right=to(np.ascontiguousarray(inv_right, float)))
     scalars = cuda.device_array((n_p, 5))
     wcd_s, wsd_s = cuda.device_array((n_p, n_s)), cuda.device_array((n_p, n_s))
-    wcd_e, wsd_e = cuda.device_array((n_p, max(n_e, 1))), cuda.device_array((n_p, max(n_e, 1)))
+    n_l = local.shape[1]
+    wcd_e, wsd_e = cuda.device_array((n_p, max(n_e * n_l, 1))), cuda.device_array((n_p, max(n_e * n_l, 1)))
     wobble_moments[(n_p + THREADS - 1) // THREADS, THREADS](
         d["periods"], d["epochs"], float(planet_t0), d["epoch_of"], d["dt"], d["w"], d["r"], d["shared"], d["local"],
         d["t0col"], d["tr_idx"], float(sense), scalars, wcd_s, wsd_s, wcd_e, wsd_e)

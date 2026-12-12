@@ -171,10 +171,11 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
                  inv_right, shift_max=np.inf):
     """For every period, the best phase: (gain, alpha index, a, q) arrays. Same model as `moving_scan_periods_numpy`.
 
-    The planet design is shared columns (n, n_s) plus one per-epoch column (local, (n, 1)): column n_s + e of point i
-    is local[i, 0] if the point belongs to epoch e, else 0. Its normal matrix N = [[A, B], [B^T, D]] has D diagonal, so
-    x^T N^-1 y = t_x^T S^-1 t_y + sum x_l d^-1 y_l with t_x = x_s - B d^-1 x_l and S = A - B d^-1 B^T (s_inv, b_mat,
-    d_inv; `moving_schur`), and inv_right = N^-1 right. sense is +1 (prograde) or -1 (retrograde).
+    The planet design is shared columns (n, n_s) plus n_l per-epoch columns (local, (n, n_l)): column n_s + n_l e + l
+    of point i is local[i, l] if the point belongs to epoch e, else 0. Its normal matrix N = [[A, B], [B^T, D]] has D
+    block diagonal (one n_l x n_l block D_e per epoch), so x^T N^-1 y = t_x^T S^-1 t_y + sum_e x_e^T D_e^-1 y_e with
+    t_x = x_s - B D^-1 x_l and S = A - B D^-1 B^T (s_inv, b_mat = B D^-1, d_inv = the flattened D_e^-1;
+    `moving_schur`), and inv_right = N^-1 right. sense is +1 (prograde) or -1 (retrograde).
 
     The wobble sums come from phase-free moments of the planet-transit points (the wobble is linear in the cosine and
     sine of the phase), and the moon-dip sums only from the points the moon can cover: a point farther than tau +
@@ -182,7 +183,8 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
     n_p, n_a, n = len(periods), len(cos_alpha), len(dt)
     n_e = len(epochs)
     n_s = shared.shape[1]
-    n_c = n_s + n_e
+    n_l = local.shape[1]
+    n_c = n_s + n_e * n_l
     out_gain = np.zeros(n_p)
     out_alpha = np.zeros(n_p, dtype=np.int64)
     out_a = np.zeros(n_p)
@@ -227,8 +229,9 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
             for col in range(n_s):
                 wcd[col] += bc * shared[i, col]
                 wsd[col] += bs * shared[i, col]
-            wcd[n_s + e] += bc * local[i, 0]
-            wsd[n_s + e] += bs * local[i, 0]
+            for l in range(n_l):
+                wcd[n_s + n_l * e + l] += bc * local[i, l]
+                wsd[n_s + n_l * e + l] += bs * local[i, l]
         for j in range(n_a):
             ca, sa = cos_alpha[j], sin_alpha[j]
             sww[j] = tau * tau * (ca * ca * wcc + sa * sa * wss - 2 * ca * sa * wcs)
@@ -273,7 +276,8 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
                 smm[j] += wm * m; smr[j] += wm * ri; smw[j] -= wm * ti * tau * c_wob
                 for col in range(n_s):
                     smd[j, col] += wm * shared[i, col]
-                smd[j, n_s + e] += wm * local[i, 0]
+                for l in range(n_l):
+                    smd[j, n_s + n_l * e + l] += wm * local[i, l]
         best = -1.0
         for j in range(n_a):
             m00, m11, m01, v0, v1 = smm[j], sww[j], smw[j], smr[j], swr[j]
@@ -282,9 +286,9 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
                 v1 -= swd[j, p1] * inv_right[p1]
             for a1 in range(n_s):
                 tm, tw = smd[j, a1], swd[j, a1]
-                for e in range(n_e):
-                    tm -= b_mat[a1, e] * d_inv[e] * smd[j, n_s + e]
-                    tw -= b_mat[a1, e] * d_inv[e] * swd[j, n_s + e]
+                for c in range(n_e * n_l):
+                    tm -= b_mat[a1, c] * smd[j, n_s + c]
+                    tw -= b_mat[a1, c] * swd[j, n_s + c]
                 tx_m[a1], tx_w[a1] = tm, tw
             for a1 in range(n_s):
                 sm, sw = 0.0, 0.0
@@ -297,10 +301,15 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
                 m11 -= tx_w[a1] * sx_w[a1]
                 m01 -= tx_m[a1] * sx_w[a1]
             for e in range(n_e):
-                xm, xw = smd[j, n_s + e], swd[j, n_s + e]
-                m00 -= xm * d_inv[e] * xm
-                m11 -= xw * d_inv[e] * xw
-                m01 -= xm * d_inv[e] * xw
+                base = n_s + n_l * e
+                for l1 in range(n_l):
+                    xm1, xw1 = smd[j, base + l1], swd[j, base + l1]
+                    for l2 in range(n_l):
+                        dv = d_inv[e, n_l * l1 + l2]
+                        xm2, xw2 = smd[j, base + l2], swd[j, base + l2]
+                        m00 -= xm1 * dv * xm2
+                        m11 -= xw1 * dv * xw2
+                        m01 -= xm1 * dv * xw2
             g, amp_a, amp_q = _bounded_best(m00, m11, m01, v0, v1, a_max, min(q_max, shift_max / tau) if tau > 0 else q_max,
                                             q_per)
             if g > best:
@@ -350,6 +359,11 @@ class MovingMoonSearch:
     # an in-transit moon at SNR 4.4 that the prior removes (benchmark: Kepler 28/21 against 27/20, PLATO 26/19/7
     # against 28/20/8, synthetic false alarms unchanged; 2026-12-12).
     MOVING_DEPTH_PRIOR = True
+    # Per-epoch baseline of the joint fit: 'offset_slope' (default) gives every epoch its own flux offset and slope
+    # within the moon window, 'offset' the offset only, 'none' one offset shared by all epochs. On active stars the
+    # detrending, which masks the moon windows, leaves per-epoch baselines of thousands of ppm (Kepler-289 c: 1000-3500
+    # ppm, one epoch -10500 ppm); with one shared offset the depth corrections and the moon took them (2026-12-12).
+    MOVING_EPOCH_BASELINE = "offset_slope"
     MOVING_EXPOSURE_STEP = 10 / 1440  # days: one moon-dip subsample per this much exposure (at most MAX_SUBSAMPLES)
     MOVING_TIMING_MIN_EPOCHS = 5   # fewest measured mid-times for the planet-timing check
 
@@ -462,7 +476,19 @@ class MovingMoonSearch:
         columns.append(planet(u=[u[0] + self.MOVING_LD_STEP, u[1]]) - model)
         columns.append(planet(u=[u[0], u[1] + self.MOVING_LD_STEP]) - model)
         shared = np.column_stack(columns)
-        local = depth_column[:, None]
+        baseline = getattr(self, "MOVING_EPOCH_BASELINE", "none") or "none"
+        if baseline not in ("none", "offset", "offset_slope"):
+            raise ValueError(f"MOVING_EPOCH_BASELINE must be none, offset or offset_slope, got {baseline!r}")
+        local_columns = [depth_column]
+        if baseline != "none":
+            # The per-epoch offsets span the shared offset: its column is zeroed (coefficient 0) so the normal
+            # matrix and its Schur complement stay well posed, with the same names and column count.
+            shared[:, 0] = 0.0
+            local_columns.append(np.ones_like(model))
+            if baseline == "offset_slope":
+                local_columns.append(dt.copy())
+        local = np.column_stack(local_columns)
+        n_l = local.shape[1]
         design = self.moving_dense_design(shared, local, epoch_of, len(centres))
         weights = 1.0 / flux_err ** 2
         residual = flux / model - 1.0
@@ -477,8 +503,8 @@ class MovingMoonSearch:
         depth_prior = np.zeros(len(centres))
         if getattr(self, "MOVING_DEPTH_PRIOR", False) and len(centres) > 1:
             free_inverse = np.linalg.pinv(normal)
-            depths = (free_inverse @ right)[len(prior):]
-            errors = np.sqrt(np.clip(np.diag(free_inverse)[len(prior):], 0, None))
+            depths = (free_inverse @ right)[len(prior)::n_l]
+            errors = np.sqrt(np.clip(np.diag(free_inverse)[len(prior)::n_l], 0, None))
             sigma = max(float(np.std(depths)), float(np.median(errors[errors > 0])) if np.any(errors > 0) else 0.0)
             if sigma > 0:
                 depth_prior[:] = 1.0 / sigma ** 2
@@ -487,7 +513,7 @@ class MovingMoonSearch:
                              "error %.0f ppm of the planet-only depths)", sigma * 2 * self.MOVING_SCALE_STEP * rp2 * 1e6,
                              np.std(depths) * 2 * self.MOVING_SCALE_STEP * rp2 * 1e6,
                              np.median(errors) * 2 * self.MOVING_SCALE_STEP * rp2 * 1e6)
-            index = len(prior) + np.arange(len(centres))
+            index = len(prior) + n_l * np.arange(len(centres))
             normal[index, index] += depth_prior
         normal_inverse = np.linalg.pinv(normal)
         k2_max = (self.max_radius * R_earth_to_R_sun / self.star_radius) ** 2
@@ -707,31 +733,42 @@ class MovingMoonSearch:
         return prior
 
     def moving_schur(self, prep):
-        """(S^-1, B, d^-1, N^-1 right) of the planet design N = [[A, B], [B^T, D]] (shared columns, one per-epoch
-        column, D diagonal) for the block projection of `_scan_kernel`, cached in prep. A zero diagonal (an epoch
-        column with no weight) takes d^-1 = 0, as the pseudo-inverse does."""
+        """(S^-1, B D^-1, D^-1, N^-1 right) of the planet design N = [[A, B], [B^T, D]] (shared columns, n_l columns per
+        epoch, D block diagonal with one n_l x n_l block per epoch) for the block projection of `_scan_kernel`, cached in
+        prep. B D^-1 is (n_s, n_e n_l), D^-1 is (n_e, n_l n_l) with each block flattened row by row; a block with no
+        weight takes its pseudo-inverse (0 for an empty epoch). With n_l = 1 this is the diagonal projection."""
         cached = prep.get("_schur")
         if cached is not None:
             return cached
         shared, local = prep["shared"], prep["local"]
-        n_s, n_e = shared.shape[1], len(prep["epochs"])
+        n_s, n_e, n_l = shared.shape[1], len(prep["epochs"]), local.shape[1]
         inv_right = np.ascontiguousarray(prep["normal_inverse"] @ prep["right"])
-        w, epoch_of, col = prep["weights"], np.asarray(prep["epoch_of"], np.int64), local[:, 0]
+        w, epoch_of = prep["weights"], np.asarray(prep["epoch_of"], np.int64)
         a = shared.T @ (shared * w[:, None])
         prior = prep.get("shape_prior")
         if prior is not None and len(prior) == n_s:
             a = a + np.diag(prior)
-        b = np.zeros((n_s, n_e))
-        for c in range(n_s):
-            b[c] = np.bincount(epoch_of, weights=w * shared[:, c] * col, minlength=n_e)
-        d = np.bincount(epoch_of, weights=w * col * col, minlength=n_e)
         depth_prior = prep.get("depth_prior")
-        if depth_prior is not None and len(depth_prior) == n_e:
-            d = d + depth_prior
-        scale = np.max(np.abs(d)) if len(d) else 0.0
-        d_inv = np.where(d > 1e-12 * scale, 1.0 / np.where(d > 1e-12 * scale, d, 1.0), 0.0)
-        s_inv = np.linalg.pinv(a - (b * d_inv) @ b.T)
-        result = (np.ascontiguousarray(s_inv), np.ascontiguousarray(b), np.ascontiguousarray(d_inv), inv_right)
+        b = np.zeros((n_s, n_e * n_l))
+        d_inv = np.zeros((n_e, n_l * n_l))
+        b_dinv = np.zeros((n_s, n_e * n_l))
+        schur = a.copy()
+        for e in range(n_e):
+            points = epoch_of == e
+            le, se, we = local[points], shared[points], w[points]
+            block = le.T @ (le * we[:, None])
+            if depth_prior is not None and len(depth_prior) == n_e:
+                block[0, 0] += depth_prior[e]
+            scale = np.max(np.abs(block)) if block.size else 0.0
+            inverse = np.linalg.pinv(block, rcond=1e-12) if scale > 0 else np.zeros((n_l, n_l))
+            be = se.T @ (le * we[:, None])
+            cols = slice(n_l * e, n_l * (e + 1))
+            b[:, cols] = be
+            d_inv[e] = inverse.ravel()
+            b_dinv[:, cols] = be @ inverse
+            schur -= b_dinv[:, cols] @ be.T
+        s_inv = np.linalg.pinv(schur)
+        result = (np.ascontiguousarray(s_inv), np.ascontiguousarray(b_dinv), np.ascontiguousarray(d_inv), inv_right)
         prep["_schur"] = result
         return result
 
@@ -965,7 +1002,8 @@ class MovingMoonSearch:
         shared["t0_minutes"] = shared.pop("t0") * 1440
         shared["a_over_rstar_fraction"] = shared.pop("duration")
         rp2 = self.null_planet_params().rp ** 2
-        epoch_depths = [float(c) * 2 * self.MOVING_SCALE_STEP * rp2 * 1e6 for c in coefficients[n_s:]]
+        n_l = prep["local"].shape[1]
+        epoch_depths = [float(c) * 2 * self.MOVING_SCALE_STEP * rp2 * 1e6 for c in coefficients[n_s::n_l]]
         noise = float(getattr(self, "red_noise_factor", 1.0) or 1.0)
         bounds = (float(prep["k2_max"]), self.moving_q_cap(prep, tau), float(prep["q_per_k15"]))
         epoch_of, dt = prep["epoch_of"], prep["dt"]
@@ -985,13 +1023,14 @@ class MovingMoonSearch:
                 entry["moon_depth_ppm"] = float(-moon_flux[deepest] * 1e6)
                 total = float(np.sum(-moon[covered]))
                 entry["in_transit_fraction"] = float(np.sum(-moon[covered & inside]) / total) if total > 0 else None
-                columns = np.r_[np.arange(n_s), n_s + e]
+                columns = np.r_[np.arange(n_s), n_s + n_l * e + np.arange(n_l)]
                 alone = self._projected_gain(design[points][:, columns], w[points], r[points], moon[points],
                                              wobble[points], *bounds)
                 entry["snr"] = None if alone is None else float(np.sqrt(max(alone[0], 0.0))) / noise
             if n_e > 1:
                 others = ~points
-                columns = np.r_[np.arange(n_s), n_s + np.delete(np.arange(n_e), e)]
+                kept = np.delete(np.arange(n_e), e)
+                columns = np.r_[np.arange(n_s), (n_s + n_l * kept[:, None] + np.arange(n_l)[None, :]).ravel()]
                 rest = self._projected_gain(design[others][:, columns], w[others], r[others], moon[others],
                                             wobble[others], *bounds)
                 entry["loo_snr"] = None if rest is None else float(np.sqrt(max(rest[0], 0.0))) / noise

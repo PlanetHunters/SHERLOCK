@@ -4,6 +4,11 @@
 
 ### Added
 
+- EMLS joint fit: a per-epoch baseline (`MovingMoonSearch.MOVING_EPOCH_BASELINE`, default `offset_slope`; `offset` or
+  `none`). Every epoch gets its own flux offset and slope within the moon window, so the per-epoch baselines that the
+  detrending of an active star leaves (it masks the moon windows) are no longer taken by the depth corrections and the
+  moon. The compiled CPU and GPU scan kernels now take up to 4 per-epoch columns (block-diagonal projection).
+
 - EMLS is now the moving-moon search alone. For each hypothesis (moon period, phase) the moon is followed through
   every transit (its sky position from its orbit, the planet at each measured mid-time) and one amplitude, the moon's
   (R_m/R_*)^2, is fitted over all epochs together with the planet wobble and the planet freedoms (a depth per epoch;
