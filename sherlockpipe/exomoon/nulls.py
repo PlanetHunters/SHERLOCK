@@ -7,6 +7,7 @@ import tempfile
 from multiprocessing import Pool
 import time as clock
 import batman
+import math
 import numpy as np
 from scipy import stats
 from sherlockpipe.exomoon.constants import AU_TO_RSUN, R_earth_to_R_sun
@@ -517,13 +518,16 @@ class NullDistribution:
         self.scramble_stopped_early = False
         self.scramble_stopped_clear = False
         epochs = [float(t0) for t0 in self.bary_t0s]
-        if len(epochs) < MIN_SCRAMBLE_EPOCHS:
+        min_epochs = int(getattr(self, "MIN_SCRAMBLE_EPOCHS", MIN_SCRAMBLE_EPOCHS))
+        if len(epochs) < min_epochs:
             logging.warning("No scrambled nulls: %d epochs, fewer than %d, leave too few distinct phase permutations",
-                            len(epochs), MIN_SCRAMBLE_EPOCHS)
+                            len(epochs), min_epochs)
             return []
         logging.info("Scrambled nulls: up to %d searches on the real epochs with permuted moon phases",
                      self.scramble_runs)
         rng = np.random.default_rng(self.null_seed + 1)
+        drawn = {tuple(range(len(epochs)))}   # distinct permutations, never the identity
+        distinct = math.factorial(len(epochs)) - 1 if len(epochs) <= 12 else None
         snrs = []
         previous_disable = logging.root.manager.disable
         start = clock.monotonic()
@@ -539,10 +543,15 @@ class NullDistribution:
                 # The permutations are drawn in the serial order; a batch searches them at once.
                 maps = []
                 for _ in range(min(batch, self.scramble_runs - run)):
+                    if distinct is not None and len(drawn) > distinct:
+                        break
                     order = rng.permutation(len(epochs))
-                    while np.all(order == np.arange(len(epochs))):
+                    while tuple(order) in drawn:
                         order = rng.permutation(len(epochs))
+                    drawn.add(tuple(order))
                     maps.append(({epoch: epochs[index] for epoch, index in zip(epochs, order)}, order))
+                if not maps:
+                    break
                 if pool is not None:
                     results = pool.map(_scramble_worker, maps, chunksize=1)
                 else:

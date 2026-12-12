@@ -344,6 +344,10 @@ class MovingMoonSearch:
     # prior the fit could move b^2 by 0.2 and a/R* by 11 % so that a moon inside the transit took part of the depth
     # (Kepler-1519 b and moonless synthetic planets of its shape, 2026-12-12).
     MOVING_SHAPE_SIGMA = None   # e.g. {"duration": 0.05, "impact_squared": 0.05, "u1": 0.1, "u2": 0.1}
+    # Gaussian prior (soft brake) on the per-epoch depth corrections, centred on the fold depth, with the width of the
+    # epoch-to-epoch scatter of the depths the planet-only fit measures, or their median error if larger. Off by
+    # default. Without it a moon inside every transit could replace part of the planet depth (Kepler-1519 b).
+    MOVING_DEPTH_PRIOR = False
     MOVING_EXPOSURE_STEP = 10 / 1440  # days: one moon-dip subsample per this much exposure (at most MAX_SUBSAMPLES)
     MOVING_TIMING_MIN_EPOCHS = 5   # fewest measured mid-times for the planet-timing check
 
@@ -467,8 +471,23 @@ class MovingMoonSearch:
         prior = self.moving_shape_prior(shared.shape[1])
         normal = design.T @ (design * weights[:, None])
         normal[np.arange(len(prior)), np.arange(len(prior))] += prior
-        normal_inverse = np.linalg.pinv(normal)
         right = design.T @ (weights * residual)
+        depth_prior = np.zeros(len(centres))
+        if getattr(self, "MOVING_DEPTH_PRIOR", False) and len(centres) > 1:
+            free_inverse = np.linalg.pinv(normal)
+            depths = (free_inverse @ right)[len(prior):]
+            errors = np.sqrt(np.clip(np.diag(free_inverse)[len(prior):], 0, None))
+            sigma = max(float(np.std(depths)), float(np.median(errors[errors > 0])) if np.any(errors > 0) else 0.0)
+            if sigma > 0:
+                depth_prior[:] = 1.0 / sigma ** 2
+                rp2 = self.null_planet_params().rp ** 2
+                logging.info("Depth prior on the per-epoch depth corrections: width %.0f ppm (scatter %.0f ppm, median "
+                             "error %.0f ppm of the planet-only depths)", sigma * 2 * self.MOVING_SCALE_STEP * rp2 * 1e6,
+                             np.std(depths) * 2 * self.MOVING_SCALE_STEP * rp2 * 1e6,
+                             np.median(errors) * 2 * self.MOVING_SCALE_STEP * rp2 * 1e6)
+            index = len(prior) + np.arange(len(centres))
+            normal[index, index] += depth_prior
+        normal_inverse = np.linalg.pinv(normal)
         k2_max = (self.max_radius * R_earth_to_R_sun / self.star_radius) ** 2
         moon_mass = forecast_moon_mass(self.max_radius, self.max_moon_density)
         q_max = (moon_mass if moon_mass is not None else 0.0) / self.planet_mass
@@ -484,7 +503,7 @@ class MovingMoonSearch:
                 "epoch_of": epoch_of, "dt": dt, "expo": expo, "nsub": nsub, "weights": weights, "residual": residual,
                 "design": design, "shared": np.ascontiguousarray(shared), "local": np.ascontiguousarray(local),
                 "normal_inverse": normal_inverse, "right": right, "t0_column": t0_column, "time": time,
-                "planet_model": model, "shape_prior": prior,
+                "planet_model": model, "shape_prior": prior, "depth_prior": depth_prior,
                 "speed": speed, "impact": impact, "u": tuple(u), "k2_max": k2_max, "q_max": q_max,
                 "q_per_k15": q_per_k15, "max_period": max_period, "shift_max": shift_max,
                 "chi2_planet": float(np.sum(weights * residual ** 2) - right @ normal_inverse @ right)}
@@ -704,6 +723,9 @@ class MovingMoonSearch:
         for c in range(n_s):
             b[c] = np.bincount(epoch_of, weights=w * shared[:, c] * col, minlength=n_e)
         d = np.bincount(epoch_of, weights=w * col * col, minlength=n_e)
+        depth_prior = prep.get("depth_prior")
+        if depth_prior is not None and len(depth_prior) == n_e:
+            d = d + depth_prior
         scale = np.max(np.abs(d)) if len(d) else 0.0
         d_inv = np.where(d > 1e-12 * scale, 1.0 / np.where(d > 1e-12 * scale, d, 1.0), 0.0)
         s_inv = np.linalg.pinv(a - (b * d_inv) @ b.T)
