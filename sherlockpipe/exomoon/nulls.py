@@ -28,7 +28,9 @@ FAP_UPPER_PERCENTILE = 95
 MIN_INDEPENDENT_OFFSETS = 3
 
 
-MIN_SCRAMBLE_EPOCHS = 8
+# Fewest epochs for the scrambled-phase nulls. With 6 epochs the period grid still finds another orbit for almost any
+# order of the phases, so real moons fail (Kepler-953 b injections, 11 of 11); with 7 they pass (Kepler-1514 b, 5 of 5).
+MIN_SCRAMBLE_EPOCHS = 7
 
 
 

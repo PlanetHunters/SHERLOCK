@@ -32,6 +32,16 @@
 
 ### Fixed
 
+- EMLS moving-moon search: a Gaussian prior on the per-epoch planet depth corrections (`MOVING_DEPTH_PRIOR`, default on),
+  centred on the fold depth, with the width of the epoch-to-epoch scatter of the depths of the planet-only fit or their
+  median error if larger. Without it a moon that never leaves the transit could take part of the planet depth in every
+  epoch (moonless synthetic planets of Kepler-1519 b: an in-transit moon at SNR 4.4, gone with the prior). Benchmark
+  (48 Kepler injections, 34 PLATO systems, 42 synthetic planets): 28 flagged / 21 placed against 27 / 20, PLATO 26 / 19
+  / 7 against 28 / 20 / 8, synthetic false alarms unchanged. An optional prior on the shared shape corrections
+  (`MOVING_SHAPE_SIGMA`, off) did not remove that moon.
+- EMLS scrambled-phase nulls: distinct permutations, never repeated, and from 7 epochs (`MIN_SCRAMBLE_EPOCHS`, was 8):
+  at 7 epochs injected moons pass (Kepler-1514 b), at 6 they fail as the grid finds another orbit for most orders
+  (Kepler-953 b).
 - EMLS vetting report: the planet panel of each epoch shows the whole moon window, as the moon and combined panels do,
   with the planet fitted to that transit alone and, dashed, the planet as the joint fit with the best moon leaves it
   (a depth the moon takes shows as the gap between the two); it showed only the data of the per-epoch planet fit (about two transit durations), so the shared time axis was empty beyond it.

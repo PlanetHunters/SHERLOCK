@@ -345,8 +345,10 @@ class MovingMoonSearch:
     # (Kepler-1519 b and moonless synthetic planets of its shape, 2026-12-12).
     MOVING_SHAPE_SIGMA = None   # e.g. {"duration": 0.05, "impact_squared": 0.05, "u1": 0.1, "u2": 0.1}
     # Gaussian prior (soft brake) on the per-epoch depth corrections, centred on the fold depth, with the width of the
-    # epoch-to-epoch scatter of the depths the planet-only fit measures, or their median error if larger. Off by
-    # default. Without it a moon inside every transit could replace part of the planet depth (Kepler-1519 b).
+    # epoch-to-epoch scatter of the depths the planet-only fit measures, or their median error if larger. Without it a
+    # moon inside every transit could replace part of the planet depth: moonless synthetic planets of Kepler-1519 b got
+    # an in-transit moon at SNR 4.4 that the prior removes (benchmark: Kepler 28/21 against 27/20, PLATO 26/19/7
+    # against 28/20/8, synthetic false alarms unchanged; 2026-12-12).
     MOVING_DEPTH_PRIOR = True
     MOVING_EXPOSURE_STEP = 10 / 1440  # days: one moon-dip subsample per this much exposure (at most MAX_SUBSAMPLES)
     MOVING_TIMING_MIN_EPOCHS = 5   # fewest measured mid-times for the planet-timing check
