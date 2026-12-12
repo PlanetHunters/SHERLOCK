@@ -339,6 +339,11 @@ class MovingMoonSearch:
     MOVING_WOBBLE = "scatter"  # wobble bound: scatter (shift <= 2 max(measured mid-time scatter, precision), default),
     #                           free (q bounds only), timing (shift <= median timing precision), off (no wobble)
     MOVING_LD_STEP = 0.01       # limb-darkening step of the u1, u2 columns (the flux is linear in them)
+    # Gaussian prior (soft brake) on the shared shape corrections of the planet, in their physical units: a/R* fraction,
+    # b^2 and the limb-darkening coefficients. None turns it off. The columns are first-order corrections; without a
+    # prior the fit could move b^2 by 0.2 and a/R* by 11 % so that a moon inside the transit took part of the depth
+    # (Kepler-1519 b and moonless synthetic planets of its shape, 2026-12-12).
+    MOVING_SHAPE_SIGMA = None   # e.g. {"duration": 0.05, "impact_squared": 0.05, "u1": 0.1, "u2": 0.1}
     MOVING_EXPOSURE_STEP = 10 / 1440  # days: one moon-dip subsample per this much exposure (at most MAX_SUBSAMPLES)
     MOVING_TIMING_MIN_EPOCHS = 5   # fewest measured mid-times for the planet-timing check
 
@@ -459,7 +464,10 @@ class MovingMoonSearch:
         # same curve and errors, does not depend on their scale. (2026-12-09: a robust rescaling from the window
         # residuals let a deep moon inflate the scale and cut its own SNR by up to 2.7 times; from the data outside the
         # windows it still cost 8 % of the injected-moon SNR over the nulls in the stepwise benchmark; dropped.)
-        normal_inverse = np.linalg.pinv(design.T @ (design * weights[:, None]))
+        prior = self.moving_shape_prior(shared.shape[1])
+        normal = design.T @ (design * weights[:, None])
+        normal[np.arange(len(prior)), np.arange(len(prior))] += prior
+        normal_inverse = np.linalg.pinv(normal)
         right = design.T @ (weights * residual)
         k2_max = (self.max_radius * R_earth_to_R_sun / self.star_radius) ** 2
         moon_mass = forecast_moon_mass(self.max_radius, self.max_moon_density)
@@ -476,7 +484,7 @@ class MovingMoonSearch:
                 "epoch_of": epoch_of, "dt": dt, "expo": expo, "nsub": nsub, "weights": weights, "residual": residual,
                 "design": design, "shared": np.ascontiguousarray(shared), "local": np.ascontiguousarray(local),
                 "normal_inverse": normal_inverse, "right": right, "t0_column": t0_column, "time": time,
-                "planet_model": model,
+                "planet_model": model, "shape_prior": prior,
                 "speed": speed, "impact": impact, "u": tuple(u), "k2_max": k2_max, "q_max": q_max,
                 "q_per_k15": q_per_k15, "max_period": max_period, "shift_max": shift_max,
                 "chi2_planet": float(np.sum(weights * residual ** 2) - right @ normal_inverse @ right)}
@@ -663,6 +671,20 @@ class MovingMoonSearch:
             return False
         return True
 
+    def moving_shape_prior(self, n_shared):
+        """Prior precision added to the normal matrix for each shared column (offset, duration, t0, [b^2], u1, u2):
+        (step / sigma)^2 for the shape columns of MOVING_SHAPE_SIGMA, 0 for the rest and with no prior."""
+        sigma = getattr(self, "MOVING_SHAPE_SIGMA", None)
+        names = ["offset", "duration", "t0"] + (["impact_squared"] if n_shared == 6 else []) + ["u1", "u2"]
+        steps = {"duration": self.MOVING_SCALE_STEP, "impact_squared": self.MOVING_IMPACT_STEP,
+                 "u1": self.MOVING_LD_STEP, "u2": self.MOVING_LD_STEP}
+        prior = np.zeros(n_shared)
+        if sigma:
+            for j, name in enumerate(names):
+                if name in sigma and sigma[name]:
+                    prior[j] = (steps[name] / float(sigma[name])) ** 2
+        return prior
+
     def moving_schur(self, prep):
         """(S^-1, B, d^-1, N^-1 right) of the planet design N = [[A, B], [B^T, D]] (shared columns, one per-epoch
         column, D diagonal) for the block projection of `_scan_kernel`, cached in prep. A zero diagonal (an epoch
@@ -675,6 +697,9 @@ class MovingMoonSearch:
         inv_right = np.ascontiguousarray(prep["normal_inverse"] @ prep["right"])
         w, epoch_of, col = prep["weights"], np.asarray(prep["epoch_of"], np.int64), local[:, 0]
         a = shared.T @ (shared * w[:, None])
+        prior = prep.get("shape_prior")
+        if prior is not None and len(prior) == n_s:
+            a = a + np.diag(prior)
         b = np.zeros((n_s, n_e))
         for c in range(n_s):
             b[c] = np.bincount(epoch_of, weights=w * shared[:, c] * col, minlength=n_e)
