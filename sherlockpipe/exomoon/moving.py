@@ -66,6 +66,7 @@ import tempfile
 from multiprocessing import Pool
 
 import numpy as np
+from scipy import stats
 
 from sherlockpipe.exomoon.constants import M_earth_to_M_sun, R_earth_to_R_sun
 from sherlockpipe.exomoon.orbits import forecast_moon_mass
@@ -886,62 +887,66 @@ class MovingMoonSearch:
 
         The search takes the moon from the photometry alone: each planet sits at its measured mid-time, so the
         barycentre wobble of a heavy moon is absorbed by the timing, and a timing variation from another planet cannot
-        choose the moon. This check then asks whether the moon found predicts that timing: the planet offset of the
-        wobble, -q tau cos(alpha + sense phi_e), phi_e the moon phase at each planet mid-time, gives the per-epoch
-        pattern p_e = -cos(alpha + sense phi_e); r2 is the share of the measured offsets' variance, after an offset and
-        a slope, that p_e explains with a positive amplitude (0 otherwise). p is the rank of r2 among
-        moving_timing_draws random hypotheses (P log-uniform over the searched range, alpha uniform, the searched
-        senses) on the same times.
+        choose the moon. This check then asks whether the measured timing holds the wobble that this moon can make.
+        The wobble moves the planet by A p_e with p_e = -cos(alpha + sense phi_e), phi_e the moon phase at each
+        predicted epoch, and A = q tau. Its amplitude is fitted to the measured offsets, after an offset and a slope,
+        within 0 <= A <= q_cap tau, where q_cap is the bound of the photometric fit for the moon found:
+        min(q_max, q_per_k15 k2^1.5) at the largest moon density, and the wobble bound of the search (shift_max). The
+        p value is a one-sided t test of that amplitude against the scatter left in the offsets (n - 3 degrees of
+        freedom). A moon the photometry barely sees can make only a small wobble, so the timing cannot confirm it
+        alone, while a heavy moon that moves its planet gets the evidence of its wobble. (2026-12-13: with a free
+        amplitude ranked among random hypotheses, moons at photometric fap_upper 0.6-0.9 became weak candidates on
+        planets that their companions move, Kepler-90 e, Kepler-20 d and KOI-1790.01: random hypotheses do not hold
+        structured timing variations, and nothing tied the wobble to the moon.)
 
         Returns
         -------
         dict or None
-            {r2, p, epochs, amplitude_minutes, draws}; None without a result or with fewer than
-            MOVING_TIMING_MIN_EPOCHS measured mid-times.
+            {r2 (share of the offsets' variance the bounded wobble explains), p, epochs, amplitude_minutes,
+            amplitude_max_minutes, free_amplitude_minutes}; None without a result, without the prepared curve or
+            with fewer than MOVING_TIMING_MIN_EPOCHS measured mid-times.
         """
-        if result is None or not np.isfinite(result.get("snr", np.nan)):
+        prep = getattr(self, "moving_prep", None)
+        if result is None or prep is None or not np.isfinite(result.get("snr", np.nan)):
             return None
         ttvs = np.asarray(getattr(self, "ttvs", []) or [], dtype=float)
         if len(ttvs) != len(self.bary_t0s) or len(ttvs) < self.MOVING_TIMING_MIN_EPOCHS or not np.all(np.isfinite(ttvs)):
             return None
         # The pattern phases at the predicted (linear) epochs, not at the measured mid-times: those hold the very timing
-        # variations tested, and a short random period would then fit them (2026-12-09: the timing p of injected moons
-        # rose from 0.005 to 0.013 with the measured times).
+        # variations tested (2026-12-09).
         centres = self.moving_epochs()
-        numbers = np.round((self.moving_epochs() - self.planet_t0) / self.planet_period)
+        numbers = np.round((centres - self.planet_t0) / self.planet_period)
         base = np.column_stack([np.ones_like(numbers), numbers])
         residual0 = ttvs - base @ np.linalg.lstsq(base, ttvs, rcond=None)[0]
         total = float(np.sum(residual0 ** 2))
-        if total <= 0:
+        n_free = len(ttvs) - 3
+        if total <= 0 or n_free <= 0:
             return None
-        projector = np.eye(len(ttvs)) - base @ np.linalg.pinv(base)
-
-        def explained(patterns):
-            """r2 and amplitude of each pattern (rows) after the offset and slope; 0 for a negative amplitude."""
-            q = patterns @ projector
-            norm = np.sum(q * q, axis=1)
-            amplitude = np.where(norm > 0, (q @ residual0) / np.where(norm > 0, norm, 1), 0.0)
-            r2 = np.where(amplitude > 0, amplitude ** 2 * norm / total, 0.0)
-            return r2, amplitude
-
-        def patterns(periods, alphas, senses):
-            phase = ((centres[None, :] - self.planet_t0) % periods[:, None]) / periods[:, None] * 2 * np.pi
-            return -np.cos(alphas[:, None] + senses[:, None] * phase)
-
-        r2, amplitude = explained(patterns(np.array([result["period"]]), np.array([result["alpha"]]),
-                                           np.array([result.get("sense", 1)], dtype=float)))
-        r2, amplitude = float(r2[0]), float(amplitude[0])
-        low, high = result.get("period_range") or (result["period"], result["period"])
-        draws = int(getattr(self, "moving_timing_draws", 4000))
-        rng = np.random.default_rng(0 if self.null_seed is None else self.null_seed)
-        periods = np.exp(rng.uniform(np.log(low), np.log(max(high, low * (1 + 1e-9))), draws))
-        senses = rng.choice(np.asarray(self.moving_senses(), dtype=float), draws)
-        random_r2 = explained(patterns(periods, rng.uniform(0, 2 * np.pi, draws), senses))[0]
-        p = float((1 + np.sum(random_r2 >= r2)) / (draws + 1)) if r2 > 0 else 1.0
-        logging.info("Planet-timing check of the moving-moon hypothesis: it explains %.0f %% of the timing variance "
-                     "of %d epochs (wobble amplitude %.1f min), p = %.3g against %d random hypotheses",
-                     100 * r2, len(ttvs), amplitude * 1440, p, draws)
-        return {"r2": r2, "p": p, "epochs": int(len(ttvs)), "amplitude_minutes": amplitude * 1440, "draws": draws}
+        period, sense = float(result["period"]), float(result.get("sense", 1))
+        phase = ((centres - self.planet_t0) % period) / period * 2 * np.pi
+        pattern = -np.cos(float(result["alpha"]) + sense * phase)
+        q = pattern - base @ np.linalg.lstsq(base, pattern, rcond=None)[0]
+        norm, projection = float(q @ q), float(q @ residual0)
+        tau = self.moving_tau(prep, period)
+        k2 = max(float(result.get("k2", 0.0)), 0.0)
+        q_cap = min(float(prep["q_max"]), float(prep["q_per_k15"]) * k2 ** 1.5)
+        if tau > 0:
+            q_cap = min(q_cap, float(prep.get("shift_max", np.inf)) / tau)
+        a_max = max(q_cap * tau, 0.0)
+        free = projection / norm if norm > 0 else 0.0
+        amplitude = min(max(free, 0.0), a_max)
+        gain = 2 * amplitude * projection - amplitude ** 2 * norm
+        if amplitude > 0:
+            sigma = np.sqrt(max(total - gain, 1e-300) / n_free)
+            p = float(stats.t.sf(amplitude * np.sqrt(norm) / sigma, n_free))
+        else:
+            p = 1.0
+        r2 = gain / total if amplitude > 0 else 0.0
+        logging.info("Planet-timing check of the moving-moon hypothesis: wobble %.2f min (at most %.2f min for this "
+                     "moon), %.0f %% of the timing variance of %d epochs, p = %.3g", amplitude * 1440, a_max * 1440,
+                     100 * r2, len(ttvs), p)
+        return {"r2": float(r2), "p": p, "epochs": int(len(ttvs)), "amplitude_minutes": amplitude * 1440,
+                "amplitude_max_minutes": a_max * 1440, "free_amplitude_minutes": free * 1440}
 
     def moving_tau(self, prep, period):
         """The largest moon offset tau (days) of one period (`moving_taus` for one value)."""

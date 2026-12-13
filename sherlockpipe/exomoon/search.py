@@ -66,7 +66,7 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, SearchStati
                  scramble_runs=0, scramble_trigger_fap=0.1, ttv_prior_from_data=True, moon_windows_follow_ttv=True,
                  fold_start_from_input_duration=True, follow_large_ttv=True, exclude_epochs=None,
                  moving_phases=16, moving_adaptive_phases=True, moving_max_phases=128, moving_sense=(1,),
-                 moving_timing=True, moving_timing_draws=4000, moving_retro_min_speed=0.05, moving_device="cpu",
+                 moving_timing=True, moving_retro_min_speed=0.05, moving_device="cpu",
                  figures=True):
         """Initialize the exomoon least-squares search.
 
@@ -261,8 +261,6 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, SearchStati
             (`moving_timing_check`) and join that check with the photometric false-alarm probability
             (`combined_false_alarm`: the better of the two, times 2), which decides the detection (default True).
             The photometry alone chooses the moon, so a timing variation from another planet cannot make one.
-        moving_timing_draws : int, optional
-            Random hypotheses that calibrate the planet-timing check (default 4000).
         figures : bool, optional
             Draw the figures and write the vetting report (default True). False is the fast mode for campaigns
             (injection-recovery, many targets): `run` then draws no figure (search overview, SNR map, hypotheses,
@@ -334,9 +332,6 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, SearchStati
         if not self.moving_sense or any(sense not in (1, -1) for sense in self.moving_sense):
             raise ValueError(f"moving_sense must hold +1 and/or -1, got {moving_sense}")
         self.moving_timing_enabled = bool(moving_timing)
-        if int(moving_timing_draws) < 100:
-            raise ValueError(f"moving_timing_draws must be at least 100, got {moving_timing_draws}")
-        self.moving_timing_draws = int(moving_timing_draws)
         self.moving_timing = None
         self.fap_combined = None
         self.moving_result = None

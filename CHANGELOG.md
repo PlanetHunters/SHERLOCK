@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- EMLS planet-timing check: the wobble amplitude is bounded by the moon found (`min(q_max, q_per_k15 k2^1.5)` at the
+  largest moon density and the wobble bound of the search, times its offset tau), the same bound as the photometric
+  fit, and p is a one-sided t test of that amplitude against the scatter of the measured offsets. It replaces the
+  free amplitude ranked among random hypotheses (`moving_timing_draws` is removed), with which a moon the photometry
+  did not see became a weak candidate on planets that their companions move. New `moving_timing` keys
+  `amplitude_max_minutes` and `free_amplitude_minutes`.
+
 ### Added
 
 - EMLS joint fit: a per-epoch baseline (`MovingMoonSearch.MOVING_EPOCH_BASELINE`, default `offset_slope`; `offset` or
@@ -31,8 +40,8 @@
 - EMLS fast mode without figures: `figures=False` (`run_emls(figures=False)`, command line `--no_figures`): no figure
   and no report, the same results and result files.
 - EMLS planet-timing check of the moon found (`moving_timing`, default on): whether the moon predicts the measured
-  planet timing (share of the timing variance its wobble pattern explains, ranked against `moving_timing_draws` random
-  hypotheses on the same times). `fap_combined` (the better of the photometric `fap_upper` and Fisher's combination
+  planet timing: the wobble amplitude, bounded by the largest wobble the moon found can make (the bound of the
+  photometric fit), fitted to the measured mid-time offsets and tested against their scatter (one-sided t test). `fap_combined` (the better of the photometric `fap_upper` and Fisher's combination
   with the check, times 2) decides `detected`. New result keys `fap_combined` and `moving_timing`.
 
 ### Fixed
