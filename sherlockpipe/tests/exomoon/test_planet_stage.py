@@ -182,3 +182,53 @@ def test_mask_mode_reports_the_moon_survival(tmp_path, caplog):
 
     assert 0 < emls.mask_mode_survival < 1
     assert any('Mask mode keeps on average' in record.getMessage() for record in caplog.records)
+
+
+# --- Fold refitted on the epochs in place ------------------------------------------------------------------------
+
+def test_epoch_whose_fit_fails_is_left_out_of_the_fold(tmp_path, caplog):
+    """A transit far from its predicted time (as the last one of Kepler-90 g, 26 h late) is dropped by its epoch
+    fit; the fold, which took it at the predicted time, is refitted without it, so the planet depth is right."""
+    truth = planet_params()
+    duration = t14(truth)
+    shifts = np.zeros(8)
+    shifts[-1] = 1.2 * duration
+    data = curve(truth, epochs=8, noise=2e-4, shifts=shifts, seed=11)
+    emls = emls_for(tmp_path, data, duration)
+
+    with caplog.at_level(logging.INFO):
+        emls.subtract_planet_transit(*data[1:])
+
+    assert [item["t0"] for item in emls.epochs_dropped_fit] == [pytest.approx(data[0][-1])]
+    assert epoch_count(emls) == 7
+    assert "Planet fit repeated without 1 dropped transit(s)" in caplog.text
+    assert emls.planet_rp_over_rstar == pytest.approx(truth.rp, rel=0.02)
+
+
+def test_planet_fit_is_made_once_when_no_epoch_fit_fails(tmp_path, caplog):
+    truth = planet_params()
+    data = curve(truth, epochs=8, noise=2e-4, seed=12)
+    emls = emls_for(tmp_path, data, t14(truth))
+
+    with caplog.at_level(logging.INFO):
+        emls.subtract_planet_transit(*data[1:])
+
+    assert emls.epochs_dropped_fit == []
+    assert "Planet fit repeated" not in caplog.text
+
+
+def test_epoch_with_incomplete_coverage_is_left_out_of_the_fold(tmp_path, caplog):
+    """An epoch dropped for incomplete coverage is left out of the refitted fold with its points too, so every
+    stage sees only the epochs the search uses."""
+    truth = planet_params()
+    data = list(curve(truth, epochs=8, noise=2e-4, seed=13))
+    keep = ~((data[1] > data[0][3] - 0.02) & (data[1] < data[0][3] + 0.2))  # egress half of epoch 3 missing
+    data[1:] = [values[keep] for values in data[1:]]
+    emls = emls_for(tmp_path, data, t14(truth))
+
+    with caplog.at_level(logging.INFO):
+        time = emls.subtract_planet_transit(*data[1:])[0]
+
+    assert [item["t0"] for item in emls.epochs_dropped_coverage] == [pytest.approx(data[0][3])]
+    assert "Planet fit repeated without 1 dropped transit(s)" in caplog.text
+    assert not np.any(np.abs(time - data[0][3]) < 1.0)

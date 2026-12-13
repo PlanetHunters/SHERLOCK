@@ -353,7 +353,52 @@ class PlanetModel(TransitFits, TimingPrior, PlanetFigures):
         return flux, flux_err
 
     def subtract_planet_transit(self, time, flux, flux_err, mode='subtract', plot=False):
-        """Subtract or mask the planet transit signal from the light curve.
+        """Subtract or mask the planet transit signal, with the fold refitted on the epochs that survive.
+
+        One pass (`planet_fit_pass`) folds every epoch, fits the planet shape on the fold and only then
+        fits each epoch and drops those it cannot use (fit not converged or mid-time at its bound,
+        incomplete coverage). A dropped epoch must not shape the planet: the last transit of Kepler-90 g,
+        26 h late, brought 12 h of flat light curve into the centre of the fold, fitted 2480 ppm against
+        4200 ppm, and the joint fit filled the missing depth with a 3.85 R_earth moon inside the transit.
+        The pass is therefore repeated without the dropped epochs and the points they own (nearest epoch,
+        as `exclude_epochs`, whose epochs never reach this stage), up to max_fold_passes times, so every
+        stage sees only the epochs the search uses. With skip_fold_fit (the nulls, which take the shape
+        of the real fit) one pass is made.
+
+        Parameters and returns as `planet_fit_pass`.
+        """
+        epochs_dropped_fit, epochs_dropped_coverage, report_rejected = [], [], []
+        passes = int(getattr(self, "max_fold_passes", 3))
+        for repeat in range(passes):
+            epochs = [float(t0) for t0 in self.bary_t0s]
+            result = self.planet_fit_pass(time, flux, flux_err, mode=mode, plot=plot)
+            dropped = [float(item["t0"]) for item in self.epochs_dropped_fit + self.epochs_dropped_coverage]
+            epochs_dropped_fit += self.epochs_dropped_fit
+            epochs_dropped_coverage += self.epochs_dropped_coverage
+            records = getattr(self, "report_planet_epochs", None)
+            if self.skip_fold_fit or not dropped or repeat == passes - 1:
+                break
+            if records is not None:
+                report_rejected += [r for r in records if float(r["t0"]) in dropped]
+            epochs_array = np.asarray(epochs)
+            nearest = np.argmin(np.abs(np.asarray(time)[:, None] - epochs_array[None, :]), axis=1)
+            drop_index = [int(np.argmin(np.abs(epochs_array - t0))) for t0 in dropped]
+            keep = ~np.isin(nearest, drop_index)
+            logging.info("Planet fit repeated without %d dropped transit(s) (%s d) and their %d points, so the "
+                         "fold shape comes only from the epochs the search uses", len(dropped),
+                         ", ".join(f"{t0:.4f}" for t0 in dropped), int(np.sum(~keep)))
+            time = np.asarray(time)[keep]
+            flux = np.asarray(flux)[keep]
+            flux_err = None if flux_err is None else np.asarray(flux_err)[keep]
+        self.epochs_dropped_fit = epochs_dropped_fit
+        self.epochs_dropped_coverage = epochs_dropped_coverage
+        records = getattr(self, "report_planet_epochs", None)
+        if records is not None and report_rejected:
+            self.report_planet_epochs = sorted(records + report_rejected, key=lambda r: float(r["t0"]))
+        return result
+
+    def planet_fit_pass(self, time, flux, flux_err, mode='subtract', plot=False):
+        """One pass of the planet fit: subtract or mask the planet transit signal from the light curve.
 
         The stages are: the starting transit parameters (`input_transit_params`), the fold of every
         epoch (`fold_epochs`) and its shape fit (`fold_fit_start`, `fit_planet_fold`), the t0 prior
