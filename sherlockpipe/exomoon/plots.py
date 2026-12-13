@@ -191,7 +191,7 @@ def hypothesis_figure(path, heading, it_time, it_flux, oot_time, oot_flux, model
         # The model differs between epochs (the moon moves): its binned mean, like the data.
         model_centres, model_means, _ = binned(time[mask], model_flux[mask], bins)
         ax.plot(model_centres, _ppm(model_means), color=MODEL_COLOR, linestyle=MODEL_STYLE, linewidth=3,
-                label="EMLS moving-moon model (binned mean over the epochs)")
+                label="MYCROFT moving-moon model (binned mean over the epochs)")
         ax.axhline(0, color=REFERENCE_COLOR, linewidth=1)
         _robust_limits(ax, _ppm(means) if len(means) else _ppm(flux[mask]), _ppm(model_flux[mask]), margin=1.0)
         ax.set_title(title)
@@ -308,7 +308,7 @@ def epoch_figure(path, epoch_t0, planet_duration, time, flux, model_time, model_
                        label="Injected moon mid-transit")
     order = np.argsort(model_time)
     ax.plot((np.asarray(model_time)[order] - epoch_t0) * hours, _ppm(np.asarray(model_flux)[order]), color=MODEL_COLOR,
-            linestyle=MODEL_STYLE, linewidth=3, label="EMLS moving-moon model (moon)")
+            linestyle=MODEL_STYLE, linewidth=3, label="MYCROFT moving-moon model (moon)")
     if recovered_t0 is not None:
         ax.axvline((recovered_t0 - epoch_t0) * hours, color=MODEL_COLOR, linestyle=THRESHOLD_STYLE, linewidth=2,
                    label="Recovered moon mid-transit")

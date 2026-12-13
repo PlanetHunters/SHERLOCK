@@ -238,7 +238,7 @@ def _epochs_panel(ax, values):
     ax.set_ylabel("moon offset (h)")
     _clean(ax)
     model = "the moon keeps moving during the offset" if values.get("moon_motion") else "frozen phase"
-    _title(ax, "4. What EMLS fits: one moon offset per transit",
+    _title(ax, "4. What MYCROFT fits: one moon offset per transit",
            "phase in epoch e = α + 2π (e P$_{planet}$ mod P$_{moon}$) / P$_{moon}$; offset ≈ best_tau cos(phase)\n"
            "best (period, α) of the grid, %d used epochs (%s)" % (len(offsets), model))
 

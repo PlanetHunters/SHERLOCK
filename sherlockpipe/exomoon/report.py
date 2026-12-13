@@ -42,6 +42,10 @@ from sherlockpipe.exomoon.plots import (BIN_COLOR, COLORMAP, DATA_COLOR, INJECTE
 
 REPORT_NAME = "emls_report.pdf"
 PAGE_SIZE = (11.69, 8.27)  # A4 landscape, inches
+METHOD_NAME = "MYCROFT"  # the name of the method in the report (the code names it EMLS)
+LOGO_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "resources", "images",
+                         "mycroft.png")
+_LOGO = []
 
 # --- Decision levels (paper, sec:significance; the catalog driver search_two_step_catalog.sh) ----------------------
 # A pre-candidate has an SNR at or above the floor the catalog search uses to decide whether to run the nulls.
@@ -527,8 +531,8 @@ def compute_flags(emls, derived):
     def logged_warnings():
         messages = getattr(emls, "report_warnings", None)
         if messages is None:
-            return _flag("Warnings logged by EMLS", "n/a", "0", None)
-        return _flag("Warnings logged by EMLS", str(len(messages)), "0", bool(messages), "listed on page 1")
+            return _flag(f"Warnings logged by {METHOD_NAME}", "n/a", "0", None)
+        return _flag(f"Warnings logged by {METHOD_NAME}", str(len(messages)), "0", bool(messages), "listed on page 1")
 
     for builder in (single_event, epoch_count, strongest_epoch, edges, steps, in_transit, absorbed,
                     depth_correction_moon, depth_correction_planet, shape_correction, shape_check, fold_fit, rms_flags,
@@ -567,12 +571,34 @@ def planet_fit_alert(emls):
 # Pages
 # ======================================================================================================================
 
+def _logo():
+    """The MYCROFT logo as an image array, read once; None when it cannot be read (the page is drawn without it)."""
+    if not _LOGO:
+        try:
+            import matplotlib.image as mpimg
+            _LOGO.append(mpimg.imread(LOGO_PATH))
+        except Exception:
+            logging.warning("%s report: logo %s not readable, pages drawn without it", METHOD_NAME, LOGO_PATH)
+            _LOGO.append(None)
+    return _LOGO[0]
+
+
 def _page(title, emls, derived):
     fig = Figure(figsize=PAGE_SIZE)
-    name = os.path.basename(os.path.normpath(emls.object_dir)) if emls.object_dir else "EMLS run"
+    name = os.path.basename(os.path.normpath(emls.object_dir)) if emls.object_dir else f"{METHOD_NAME} run"
     level = (derived or {}).get("decision") or "n/a"
-    fig.text(0.012, 0.975, f"{name}  ·  EMLS vetting report  ·  {title}", fontsize=11, weight='bold', color=INK,
-             va='top')
+    logo, title_x = _logo(), 0.012
+    if logo is not None:
+        try:
+            # Outside the page grids (top 0.93), so no section moves; _add_alert leaves it in the header.
+            logo_ax = fig.add_axes([0.004, 0.948, 0.03, 0.05], label="logo")
+            logo_ax.imshow(logo)
+            logo_ax.set_axis_off()
+            title_x = 0.04
+        except Exception:
+            logging.warning("%s report: logo not drawn", METHOD_NAME)
+    fig.text(title_x, 0.975, f"{name}  ·  {METHOD_NAME} vetting report  ·  {title}", fontsize=11, weight='bold',
+             color=INK, va='top')
     colour = {"candidate": WARN_FILL, "weak candidate": '#fdeccc'}.get(level, INFO_FILL)
     fig.text(0.988, 0.975, f"decision: {level}", fontsize=10, weight='bold', color=INK, va='top', ha='right',
              bbox=dict(boxstyle='round,pad=0.3', facecolor=colour, edgecolor='0.6', linewidth=0.6))
@@ -586,6 +612,8 @@ ALERT_SPACE = 0.935   # the page content is compressed below this height when th
 def _add_alert(fig, alert):
     """Draw the planet-fit banner under the page title, moving the page content down to make room."""
     for ax in fig.axes:
+        if ax.get_label() == "logo":  # the header logo stays where it is
+            continue
         box = ax.get_position()
         ax.set_position([box.x0, box.y0 * ALERT_SPACE, box.width, box.height * ALERT_SPACE])
     for text in fig.texts:
@@ -719,7 +747,7 @@ def summary_page(emls, derived):
     bottom = GridSpecFromSubplotSpec(1, 2, subplot_spec=grid[1, :3], width_ratios=[2.3, 1], wspace=0.04)
     warn_ax = fig.add_subplot(bottom[1])
     warn_ax.set_axis_off()
-    warn_ax.text(0, 1.0, f"Warnings logged by EMLS ({len(warnings)})", weight='bold', fontsize=8.5, color=INK, va='top',
+    warn_ax.text(0, 1.0, f"Warnings logged by {METHOD_NAME} ({len(warnings)})", weight='bold', fontsize=8.5, color=INK, va='top',
                  transform=warn_ax.transAxes)
     lines = []
     seen = set()
@@ -1023,7 +1051,7 @@ def folded_page(emls, derived):
         except Exception as error:
             _note_axis(ax, f"panel failed: {error}")
             rax.set_axis_off()
-    fig.text(0.05, 0.015, textwrap.fill("Grey: points; black: binned means; green: planet model; vermillion: EMLS moving-moon "
+    fig.text(0.05, 0.015, textwrap.fill("Grey: points; black: binned means; green: planet model; vermillion: " + METHOD_NAME + " moving-moon "
              "model (moon; the planet shift of its wobble goes with the planet model); residual = data - model. "
              "Planet and combined panels are folded on the fitted planet "
              "mid-times, the moon panel on the selected moon mid-times; the green band is the planet transit (T14).",
@@ -1269,7 +1297,7 @@ def timing_noise_page(emls, derived):
 def _ttv_periodogram_panel(ax, emls):
     data = getattr(emls, "report_ttv_periodogram", None)
     if data is None:
-        _note_axis(ax, "No TTV periodogram: EMLS computes it with more than 5 epochs.")
+        _note_axis(ax, f"No TTV periodogram: {METHOD_NAME} computes it with more than 5 epochs.")
         return
     periods, power = data
     ax.plot(periods, power, color=REFERENCE_COLOR, linewidth=0.8)
@@ -1356,7 +1384,7 @@ def _red_noise_panels(axes, emls):
                label=f"beta used {emls.red_noise_factor:.2f} (measured {_fmt(emls.red_noise_measured, '.2f')})")
     ax.set_xlabel("Bin width (h)")
     ax.set_ylabel("beta (Pont et al. 2006)")
-    ax.set_title("Red-noise factor (adjacent-bin differences, as EMLS)")
+    ax.set_title(f"Red-noise factor (adjacent-bin differences, as {METHOD_NAME})")
     ax.legend(loc='upper left', fontsize=5.8)
     _style(ax)
 
@@ -1394,7 +1422,7 @@ def _write_flags(emls, derived, path):
         with open(path, "w") as file:
             json.dump(content, file, indent=1, default=str)
     except Exception:
-        logging.exception("EMLS report: the flags file could not be written")
+        logging.exception(METHOD_NAME + " report: the flags file could not be written")
 
 
 def write_report(emls, path=None, sections=None):
@@ -1411,7 +1439,7 @@ def write_report(emls, path=None, sections=None):
     try:
         derived = derive(emls)
     except Exception as error:
-        logging.exception("EMLS report: the vetting quantities could not be measured")
+        logging.exception(METHOD_NAME + " report: the vetting quantities could not be measured")
         derived = {"epochs": [], "decision": None, "empirical": (None, 0, None, None), "gaps": [],
                    "in_transit_fraction": None, "moon_depth": None, "template_depth": None, "planet_depth": None,
                    "error": str(error)}
@@ -1419,7 +1447,7 @@ def write_report(emls, path=None, sections=None):
     try:
         alert = planet_fit_alert(emls)
     except Exception:
-        logging.exception("EMLS report: the planet-fit alert could not be computed")
+        logging.exception(METHOD_NAME + " report: the planet-fit alert could not be computed")
         alert = None
     try:
         with rc_context(REPORT_RC), PdfPages(partial) as pdf:
@@ -1427,7 +1455,7 @@ def write_report(emls, path=None, sections=None):
                 try:
                     figures = section(emls, derived)
                 except Exception as error:
-                    logging.exception("EMLS report: section %s failed and was replaced by a note", title)
+                    logging.exception(METHOD_NAME + " report: section %s failed and was replaced by a note", title)
                     try:
                         figures = [_failure_page(title, error)]
                     except Exception:
@@ -1438,13 +1466,13 @@ def write_report(emls, path=None, sections=None):
                             try:
                                 _add_alert(figure, alert)
                             except Exception:
-                                logging.exception("EMLS report: the planet-fit banner could not be drawn")
+                                logging.exception(METHOD_NAME + " report: the planet-fit banner could not be drawn")
                         pdf.savefig(figure)
                     except Exception as error:
-                        logging.exception("EMLS report: a page of section %s could not be saved", title)
+                        logging.exception(METHOD_NAME + " report: a page of section %s could not be saved", title)
                         pdf.savefig(_failure_page(title, error))
             info = pdf.infodict()
-            info['Title'] = f"EMLS vetting report {os.path.basename(os.path.normpath(emls.object_dir or ''))}"
+            info['Title'] = f"{METHOD_NAME} vetting report {os.path.basename(os.path.normpath(emls.object_dir or ''))}"
         os.replace(partial, path)
         _write_flags(emls, derived, os.path.splitext(path)[0] + "_flags.json")
     finally:
@@ -1453,7 +1481,7 @@ def write_report(emls, path=None, sections=None):
                 os.remove(partial)
             except OSError:
                 pass
-    logging.info("EMLS report written to %s", path)
+    logging.info("%s report written to %s", METHOD_NAME, path)
     return path
 
 
@@ -1463,7 +1491,7 @@ def write_report_safely(emls, path=None):
         return write_report(emls, path)
     except (Exception, SystemExit):  # some libraries exit instead of raising; KeyboardInterrupt still goes through
         try:
-            logging.exception("The EMLS report could not be written")
+            logging.exception("The %s report could not be written", METHOD_NAME)
         except Exception:
             pass
         return None
