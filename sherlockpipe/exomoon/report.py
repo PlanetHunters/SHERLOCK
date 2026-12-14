@@ -976,7 +976,6 @@ def epoch_rows(emls, derived):
             if np.any(points):
                 order = np.argsort(moving["time"][points])
                 row["moon"] = {"time": moving["time"][points][order], "shown": moving["shown"][points][order],
-                               "shown_moon": moving.get("shown_moon", moving["shown"])[points][order],
                                "template": moving["model"][points][order],
                                "planet_part": moving["planet_part"][points][order]}
         rows.append(row)
@@ -1118,17 +1117,13 @@ def _fold_moon_panel(ax, rax, emls, derived, moon_hours):
         _note_axis(ax, "No moon data.")
         rax.set_axis_off()
         return
-    shown_moon = moving.get("shown_moon", moving["shown"])
-    parts = [(moving["time"][moving["epoch_of"] == e] - t, shown_moon[moving["epoch_of"] == e],
+    parts = [(moving["time"][moving["epoch_of"] == e] - t, moving["shown"][moving["epoch_of"] == e],
               moving["model"][moving["epoch_of"] == e]) for e, t in enumerate(moon_t0s) if t is not None]
     time = np.concatenate([p[0] for p in parts]) * 24
     flux = np.concatenate([p[1] for p in parts])
     model = np.concatenate([p[2] for p in parts])
     _data_model(ax, rax, time, flux, model, _bins_for(time, max(moon_hours / 4, 0.25)), MODEL_COLOR,
                 binned_model=True, xlabel="Hours from the moon mid-transit", label="moving-moon model (binned)")
-    if moving.get("moon_dip_free_planet"):
-        ax.text(0.02, 0.97, "points: planet fitted without the moon (the dip carries little of the signal)",
-                transform=ax.transAxes, fontsize=6.5, va="top", color=MODEL_COLOR)
     ax.set_title(f"(b) Moon alone (planet and its corrections subtracted), {len(parts)} epochs at their moon "
                  f"mid-times:\nP_m {moving['period']:.3f} d, SNR {moving['snr']:.2f}, R {moving['radius']:.2f} R_earth, "
                  f"model depth {_fmt((derived['template_depth'] or np.nan) * 1e6, '.0f')} ppm")
@@ -1244,7 +1239,7 @@ def _epoch_moon_cell(ax, rax, row, emls, derived, half):
         _context(axis, row, emls, derived, 24)
         _t0_lines(axis, row, 24)
     moon_hours = 2 * emls.report_state["half_moon_duration"] * 24
-    _data_model(ax, rax, x, moon.get("shown_moon", moon["shown"]), moon["template"], _bins_for(x, max(moon_hours / 4, 0.5)),
+    _data_model(ax, rax, x, moon["shown"], moon["template"], _bins_for(x, max(moon_hours / 4, 0.5)),
                 MODEL_COLOR, xlabel="h from nominal T0")
     ax.set_xlim(-_epoch_extent(row, half), _epoch_extent(row, half))
     title = (f"(b) moon alone: SNR {_fmt(epoch.get('snr'), '.1f')}, without it {_fmt(epoch.get('loo_snr'), '.1f')}, "
