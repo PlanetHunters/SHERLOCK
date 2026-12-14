@@ -1055,8 +1055,28 @@ class MovingMoonSearch:
         v0 = float((moon * w) @ r - cross @ prep["normal_inverse"] @ prep["right"])
         k2_free = max(v0 / m00, 0.0) if m00 > 0 else 0.0
         radius_measured = float(np.sqrt(k2_free) * self.star_radius / R_earth_to_R_sun)
+        # Its uncertainty (2026-12-14): the depth is linear in k2, with error noise / sqrt(m00) (red noise included); a
+        # depth at or below zero means there is no moon dip, reported as a 2-sigma upper limit on the radius instead.
+        to_radius = self.star_radius / R_earth_to_R_sun
+        k2_signed = float(v0 / m00) if m00 > 0 else float("nan")
+        k2_sigma = float(noise / np.sqrt(m00)) if m00 > 0 else float("nan")
+        if np.isfinite(k2_signed) and k2_signed > 0:
+            radius_measured_err = float(0.5 * radius_measured * k2_sigma / k2_signed)
+        else:
+            radius_measured_err = float("nan")
+        radius_upper = float(np.sqrt(max(k2_signed, 0.0) + 2 * k2_sigma) * to_radius) if np.isfinite(k2_sigma) \
+            else float("nan")
+        # How much of the SNR the moon dip carries: the same bounded fit with the planet wobble switched off. A signal
+        # the wobble carries is a pattern of planet shifts, for which the bound only demands the smallest moon that
+        # may pull that hard (q <= q_per k2^1.5), not a dip in the data.
+        dip = _bounded_best(m00, 0.0, 0.0, v0, 0.0, bounds[0], 0.0, bounds[2])
+        dip_snr = float(np.sqrt(max(dip[0], 0.0))) / noise
+        dip_fraction = float(min(dip_snr / snr, 1.0) ** 2) if snr > 0 else None
         return {"period": period, "alpha": alpha, "sense": sense, "tau": tau, "k2": k2, "q": q, "radius": radius,
                 "k2_measured": k2_free, "radius_measured": radius_measured,
+                "k2_measured_signed": k2_signed, "k2_measured_sigma": k2_sigma,
+                "radius_measured_err": radius_measured_err, "radius_upper_2sigma": radius_upper,
+                "dip_snr": dip_snr, "dip_fraction": dip_fraction,
                 "snr": snr, "moon_flux": moon_flux, "wobble_flux": q * wobble,
                 "planet_correction_flux": design @ coefficients, "planet": {"shared": shared,
                                                                             "epoch_depths_ppm": epoch_depths},

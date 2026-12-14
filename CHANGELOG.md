@@ -13,6 +13,11 @@
 
 ### Added
 
+- EMLS vetting report: the moon radius now carries its 1-sigma error (`best_radius_err`), or, when the measured dip is
+  not positive, a 2-sigma upper limit (`best_radius_upper_2sigma`, shown as "no dip, < R") instead of 0.00. A new flag,
+  "Signal from the moon dip", gives the share of the SNR the dip carries alone (`moon_dip_snr`, `moon_dip_fraction`)
+  and warns below 50 per cent: the rest comes from the planet wobble, a pattern of planet shifts rather than a dip.
+  Search and probabilities are unchanged.
 - EMLS joint fit: a per-epoch baseline (`MovingMoonSearch.MOVING_EPOCH_BASELINE`, default `offset_slope`; `offset` or
   `none`). Every epoch gets its own flux offset and slope within the moon window, so the per-epoch baselines that the
   detrending of an active star leaves (it masks the moon windows) are no longer taken by the depth corrections and the

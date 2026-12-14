@@ -31,6 +31,15 @@ CADENCE_MIN_RUN = 5
 MIXED_CADENCE_SHARE = 0.05
 
 
+
+def _float_or_none(value):
+    """A finite float, or None (for the JSON summary)."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value if value == value and abs(value) != float("inf") else None
+
 def read_candidate(object_dir, candidate):
     """Return the row of candidates.csv for a 1-based candidate number.
 
@@ -780,6 +789,10 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
         "best_radius": float(emls.best_snr_radius),
         "best_radius_above_range": bool(emls.best_snr_radius_above_range),
         "best_radius_below_range": bool(emls.best_snr_radius_below_range),
+        "best_radius_err": _float_or_none(getattr(emls, "best_snr_radius_err", None)),
+        "best_radius_upper_2sigma": _float_or_none(getattr(emls, "best_snr_radius_upper", None)),
+        "moon_dip_snr": _float_or_none(getattr(emls, "moon_dip_snr", None)),
+        "moon_dip_fraction": _float_or_none(getattr(emls, "moon_dip_fraction", None)),
         "notes": "max_snr (= detection_statistic) is the moving-moon SNR: the square root of the chi-squared gain of "
                  "the moon (and planet wobble) model over the planet freedoms, divided by the red-noise factor, at "
                  "the best hypothesis (best_period, best_alpha, best_sense; moving_result holds the search summary "

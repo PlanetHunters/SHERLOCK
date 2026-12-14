@@ -25,6 +25,9 @@ from sherlockpipe.exomoon.tides import TIDAL_SURVIVAL_AGE_GYR, TIDAL_SURVIVAL_K2
 
 # exposure_time has no default: the caller must say how the points were taken (see ExoMoonLeastSquares).
 EXPOSURE_TIME_REQUIRED = object()
+# Below this share of the SNR carried by the moon dip alone (the rest by the planet wobble), the vetting flags the signal
+# as a pattern of planet shifts rather than a moon dip.
+MOON_DIP_FRACTION_WARN = 0.5
 
 
 class WarningCollector(logging.Handler):
@@ -465,6 +468,10 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, SearchStati
         self.best_snr_radius = np.nan
         self.best_snr_radius_above_range = False
         self.best_snr_radius_below_range = False
+        self.best_snr_radius_err = float("nan")
+        self.best_snr_radius_upper = float("nan")
+        self.moon_dip_snr = None
+        self.moon_dip_fraction = None
         # Tidal survival (Barnes & O'Brien 2002, generous margin of `tides`): a warning, not a cut. The
         # retrograde bound (their Eq. 12, a captured moon migrating inwards) applies when retrograde
         # moons are searched.
@@ -951,6 +958,14 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, SearchStati
         # The reported radius is the measured one (H15): the moon amplitude without its bounds.
         radius = fit["radius_measured"]
         self.best_snr_radius = radius
+        # Its 1-sigma error, or, when the measured depth is not positive (no moon dip), the 2-sigma upper limit.
+        self.best_snr_radius_err = fit.get("radius_measured_err", float("nan"))
+        self.best_snr_radius_upper = fit.get("radius_upper_2sigma", float("nan"))
+        self.moon_dip_snr, self.moon_dip_fraction = fit.get("dip_snr"), fit.get("dip_fraction")
+        if self.moon_dip_fraction is not None and self.moon_dip_fraction < MOON_DIP_FRACTION_WARN:
+            logging.warning("The moon dip alone carries %.0f%% of the SNR (SNR %.2f): the planet wobble carries the "
+                            "rest, a pattern of planet shifts rather than a dip in the data", 100 * self.moon_dip_fraction,
+                            self.moon_dip_snr)
         self.best_snr_radius_above_range = bool(radius > self.max_radius)
         self.best_snr_radius_below_range = bool(0 < radius < self.min_radius)
         if self.best_snr_radius_below_range:

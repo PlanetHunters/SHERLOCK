@@ -36,6 +36,7 @@ from matplotlib.gridspec import GridSpec, GridSpecFromSubplotSpec
 from matplotlib.patches import Rectangle
 from scipy import stats
 
+from sherlockpipe.exomoon.search import MOON_DIP_FRACTION_WARN
 from sherlockpipe.exomoon.parameter_figure import moon_parameter_values, moon_parameters_figure
 from sherlockpipe.exomoon.plots import (BIN_COLOR, COLORMAP, DATA_COLOR, INJECTED_COLOR, MODEL_COLOR, NOISE_COLOR,
                                         PLANET_COLOR, REFERENCE_COLOR, binned)
@@ -115,6 +116,18 @@ def _finite(value):
         return value is not None and bool(np.isfinite(float(value)))
     except (TypeError, ValueError):
         return False
+
+
+def _radius_text(emls):
+    """The measured moon radius with its 1-sigma error, or a 2-sigma upper limit when the data show no moon dip."""
+    radius = getattr(emls, "best_snr_radius", None)
+    err = getattr(emls, "best_snr_radius_err", None)
+    upper = getattr(emls, "best_snr_radius_upper", None)
+    if _finite(radius) and float(radius) > 0:
+        return f"{float(radius):.2f} +- {_fmt(err, '.2f')} R_earth" if _finite(err) else f"{float(radius):.2f} R_earth"
+    if _finite(upper):
+        return f"no dip, < {float(upper):.2f} R_earth (2 sigma)"
+    return "n/a"
 
 
 def _fmt(value, spec=".3g", none="n/a"):
@@ -499,8 +512,16 @@ def compute_flags(emls, derived):
         retro = getattr(emls, "best_snr_radius_above_tidal_survival_retrograde", None)
         notes = [n for n, v in (("above the searched range", above), ("below the searched range", below),
                                 ("above prograde tidal survival", tidal), ("above retrograde survival", retro)) if v]
-        return _flag("Moon radius plausible", f"{_fmt(getattr(emls, 'best_snr_radius', None), '.2f')} R_earth",
-                     "in range, survives", bool(notes), "; ".join(notes))
+        return _flag("Moon radius plausible", _radius_text(emls), "in range, survives", bool(notes), "; ".join(notes))
+
+    def moon_dip():
+        share, dip = getattr(emls, "moon_dip_fraction", None), getattr(emls, "moon_dip_snr", None)
+        if not _finite(share):
+            return _flag("Signal from the moon dip", "n/a", f">= {MOON_DIP_FRACTION_WARN:.0%}", None, "")
+        return _flag("Signal from the moon dip", f"{float(share):.0%} (dip alone SNR {_fmt(dip, '.2f')})",
+                     f">= {MOON_DIP_FRACTION_WARN:.0%}", float(share) < MOON_DIP_FRACTION_WARN,
+                     "rest from the planet wobble: planet shifts, not a dip" if float(share) < MOON_DIP_FRACTION_WARN
+                     else "")
 
     def gumbel_fit():
         rejected = getattr(emls, "null_fit_rejected", None)
@@ -536,7 +557,7 @@ def compute_flags(emls, derived):
 
     for builder in (single_event, epoch_count, strongest_epoch, edges, steps, in_transit, absorbed,
                     depth_correction_moon, depth_correction_planet, shape_correction, shape_check, fold_fit, rms_flags,
-                    timing, coverage, period_constrained, aliases, red_noise, radius_range, gumbel_fit, scrambled,
+                    timing, coverage, period_constrained, aliases, red_noise, radius_range, moon_dip, gumbel_fit, scrambled,
                     model_validity, logged_warnings):
         add(builder)
     return rows
@@ -716,7 +737,7 @@ def summary_page(emls, derived):
     search_rows = [
         ("Moon period P_m", f"{_fmt(emls.recovered_period, '.4f')} d"),
         ("Phase alpha", f"{_fmt(emls.recovered_alpha, '.2f')} rad"),
-        ("Radius", f"{_fmt(emls.best_snr_radius, '.2f')} R_earth (range {emls.min_radius:.2f}-{emls.max_radius:.2f})"),
+        ("Radius", f"{_radius_text(emls)} (range {emls.min_radius:.2f}-{emls.max_radius:.2f})"),
         ("Moon depth (model)", f"{_fmt((derived['moon_depth'] or np.nan) * 1e6, '.0f')} ppm"),
         ("Moon duration", f"{_fmt(moon_duration * 24, '.2f')} h"),
         ("Max offset tau", f"{_fmt(emls.best_tau, '.3f')} d"),
