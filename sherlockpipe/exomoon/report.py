@@ -512,6 +512,9 @@ def compute_flags(emls, derived):
         retro = getattr(emls, "best_snr_radius_above_tidal_survival_retrograde", None)
         notes = [n for n, v in (("above the searched range", above), ("below the searched range", below),
                                 ("above prograde tidal survival", tidal), ("above retrograde survival", retro)) if v]
+        radius = getattr(emls, "best_snr_radius", None)
+        if _finite(radius) and float(radius) <= 0:
+            notes.insert(0, "no moon dip measured")
         return _flag("Moon radius plausible", _radius_text(emls), "in range, survives", bool(notes), "; ".join(notes))
 
     def moon_dip():
