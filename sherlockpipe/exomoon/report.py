@@ -6,8 +6,7 @@ It gathers on a few dense pages what a vetter needs to judge the selected moon h
    bootstrap upper value, empirical count) with the null histogram, the SNR spectrum and map, the warnings
    EMLS logged, and a table of flags (each with its value, threshold and OK/WARN);
 2. the moon parameters of the best hypothesis drawn with the run's values (`parameter_figure`);
-3. the folded transit in one row: the planet fold alone, the moon stacked alone, and planet plus moon on
-   the same data, each with its residuals;
+3. the folded transit in one row: the planet fold alone and the moon stacked alone, each with its residuals;
 4. timing and noise: the O-C of the fitted epoch times with their precision and the timing prior, the TTV
    periodogram, the moon SNR of each epoch with and without it, and the red-noise measurement;
 5. every single transit in the same row of three (planet | moon | planet + moon, with residuals), with the
@@ -741,7 +740,9 @@ def summary_page(emls, derived):
         ("Moon period P_m", f"{_fmt(emls.recovered_period, '.4f')} d"),
         ("Phase alpha", f"{_fmt(emls.recovered_alpha, '.2f')} rad"),
         ("Radius", f"{_radius_text(emls)} (range {emls.min_radius:.2f}-{emls.max_radius:.2f})"),
-        ("Moon depth (model)", f"{_fmt((derived['moon_depth'] or np.nan) * 1e6, '.0f')} ppm"),
+        ("Moon depth (model)", f"{_fmt((derived['moon_depth'] or np.nan) * 1e6, '.0f')} ppm"
+         + (" (set by the wobble bound, not measured)" if _finite(getattr(emls, "moon_dip_fraction", None))
+            and float(emls.moon_dip_fraction) < MOON_DIP_FRACTION_WARN else "")),
         ("Moon duration", f"{_fmt(moon_duration * 24, '.2f')} h"),
         ("Max offset tau", f"{_fmt(emls.best_tau, '.3f')} d"),
         ("SNR (beta-corrected)", f"{_fmt(detection_snr(emls), '.2f')}"),
@@ -975,6 +976,7 @@ def epoch_rows(emls, derived):
             if np.any(points):
                 order = np.argsort(moving["time"][points])
                 row["moon"] = {"time": moving["time"][points][order], "shown": moving["shown"][points][order],
+                               "shown_moon": moving.get("shown_moon", moving["shown"])[points][order],
                                "template": moving["model"][points][order],
                                "planet_part": moving["planet_part"][points][order]}
         rows.append(row)
@@ -1061,24 +1063,24 @@ def _bins_for(x, width):
 
 
 def folded_page(emls, derived):
-    """One row: the planet fold alone, the moon stacked alone, and both models on the same data."""
-    fig = _page("folded transit: planet | moon | planet + moon", emls, derived)
-    grid = GridSpec(1, 3, figure=fig, left=0.05, right=0.99, top=0.88, bottom=0.1, wspace=0.22)
+    """One row: the planet fold alone and the moon stacked alone. (A third panel with planet, corrections and moon in
+    one line was dropped on 2026-12-14: it could not tell a baseline step from a moon.)"""
+    fig = _page("folded transit: planet | moon", emls, derived)
+    grid = GridSpec(1, 2, figure=fig, left=0.06, right=0.98, top=0.88, bottom=0.1, wspace=0.18)
     state = getattr(emls, "report_state", None) or {}
     moon_hours = 2 * state.get("half_moon_duration", 0.0) * 24
-    panels = (_fold_planet_panel, _fold_moon_panel, _fold_combined_panel)
+    panels = (_fold_planet_panel, _fold_moon_panel)
     for column, draw in enumerate(panels):
         ax, rax = _cell(fig, grid[0, column])
         try:
             draw(ax, rax, emls, derived, moon_hours)
-            ax.set_title(textwrap.fill(ax.get_title().replace("\n", " "), 56))
+            ax.set_title(textwrap.fill(ax.get_title().replace("\n", " "), 80))
         except Exception as error:
             _note_axis(ax, f"panel failed: {error}")
             rax.set_axis_off()
     fig.text(0.05, 0.015, textwrap.fill("Grey: points; black: binned means; green: planet model; vermillion: " + METHOD_NAME + " moving-moon "
-             "model (moon; the planet shift of its wobble goes with the planet model); residual = data - model. "
-             "Planet and combined panels are folded on the fitted planet "
-             "mid-times, the moon panel on the selected moon mid-times; the green band is the planet transit (T14).",
+             "model (moon); residual = data - model. The planet panel is folded on the fitted planet mid-times, the moon "
+             "panel on the selected moon mid-times.",
              190), fontsize=6.5, color=MUTED)
     return [fig]
 
@@ -1116,42 +1118,22 @@ def _fold_moon_panel(ax, rax, emls, derived, moon_hours):
         _note_axis(ax, "No moon data.")
         rax.set_axis_off()
         return
-    parts = [(moving["time"][moving["epoch_of"] == e] - t, moving["shown"][moving["epoch_of"] == e],
+    shown_moon = moving.get("shown_moon", moving["shown"])
+    parts = [(moving["time"][moving["epoch_of"] == e] - t, shown_moon[moving["epoch_of"] == e],
               moving["model"][moving["epoch_of"] == e]) for e, t in enumerate(moon_t0s) if t is not None]
     time = np.concatenate([p[0] for p in parts]) * 24
     flux = np.concatenate([p[1] for p in parts])
     model = np.concatenate([p[2] for p in parts])
     _data_model(ax, rax, time, flux, model, _bins_for(time, max(moon_hours / 4, 0.25)), MODEL_COLOR,
                 binned_model=True, xlabel="Hours from the moon mid-transit", label="moving-moon model (binned)")
+    if moving.get("moon_dip_free_planet"):
+        ax.text(0.02, 0.97, "points: planet fitted without the moon (the dip carries little of the signal)",
+                transform=ax.transAxes, fontsize=6.5, va="top", color=MODEL_COLOR)
     ax.set_title(f"(b) Moon alone (planet and its corrections subtracted), {len(parts)} epochs at their moon "
                  f"mid-times:\nP_m {moving['period']:.3f} d, SNR {moving['snr']:.2f}, R {moving['radius']:.2f} R_earth, "
                  f"model depth {_fmt((derived['template_depth'] or np.nan) * 1e6, '.0f')} ppm")
     ax.set_ylabel("Flux (ppm)")
     rax.set_ylabel("Residual")
-
-
-def _fold_combined_panel(ax, rax, emls, derived, moon_hours):
-    rows = [row for row in epoch_rows(emls, derived) if row["moon"] is not None]
-    if not rows:
-        _note_axis(ax, "No searched epochs with moon data.")
-        rax.set_axis_off()
-        return
-    xs, data, model = [], [], []
-    for row in rows:
-        moon, epoch = row["moon"], row["epoch"]
-        planet_mid_real = epoch["planet_mid"] + epoch["shift"]
-        xs.append((moon["time"] - planet_mid_real) * 24)
-        data.append(moon["shown"] + moon["planet_part"])
-        model.append(1 + moon["planet_part"] + (moon["template"] - 1))
-    x, data, model = np.concatenate(xs), np.concatenate(data), np.concatenate(model)
-    _data_model(ax, rax, x, data, model, _bins_for(x, 0.25), MODEL_COLOR, binned_model=True,
-                xlabel="Hours from the fitted planet mid-transit", label="planet + moon (binned model)")
-    ax.axvspan(-emls.planet_duration * 12, emls.planet_duration * 12, color=PLANET_COLOR, alpha=0.1, linewidth=0)
-    ax.set_title(f"(c) Planet + moon on the same data: planet with the corrections fitted\nwith the best moon, plus the "
-                 f"moving-moon model of each epoch (in transit {_fmt(derived.get('in_transit_fraction'), '.2f')})")
-    ax.set_ylabel("Flux (ppm)")
-    rax.set_ylabel("Residual")
-    ax.legend(loc='lower left', fontsize=5.8)
 
 
 def epoch_row_pages(emls, derived):
@@ -1262,7 +1244,7 @@ def _epoch_moon_cell(ax, rax, row, emls, derived, half):
         _context(axis, row, emls, derived, 24)
         _t0_lines(axis, row, 24)
     moon_hours = 2 * emls.report_state["half_moon_duration"] * 24
-    _data_model(ax, rax, x, moon["shown"], moon["template"], _bins_for(x, max(moon_hours / 4, 0.5)),
+    _data_model(ax, rax, x, moon.get("shown_moon", moon["shown"]), moon["template"], _bins_for(x, max(moon_hours / 4, 0.5)),
                 MODEL_COLOR, xlabel="h from nominal T0")
     ax.set_xlim(-_epoch_extent(row, half), _epoch_extent(row, half))
     title = (f"(b) moon alone: SNR {_fmt(epoch.get('snr'), '.1f')}, without it {_fmt(epoch.get('loo_snr'), '.1f')}, "

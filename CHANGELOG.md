@@ -18,6 +18,10 @@
   "Signal from the moon dip", gives the share of the SNR the dip carries alone (`moon_dip_snr`, `moon_dip_fraction`)
   and warns below 50 per cent: the rest comes from the planet wobble, a pattern of planet shifts rather than a dip.
   Search and probabilities are unchanged.
+- EMLS vetting report: the folded page drops its third panel (planet, corrections and moon in one line), which could
+  not tell a baseline step from a moon. When the moon dip carries less than half of the SNR, the moon panels and the
+  transit figures draw the points after the planet corrections fitted without the moon, so that a dip the planet
+  corrections leave room for does not look like a moon.
 - EMLS joint fit: a per-epoch baseline (`MovingMoonSearch.MOVING_EPOCH_BASELINE`, default `offset_slope`; `offset` or
   `none`). Every epoch gets its own flux offset and slope within the moon window, so the per-epoch baselines that the
   detrending of an active star leaves (it masks the moon windows) are no longer taken by the depth corrections and the

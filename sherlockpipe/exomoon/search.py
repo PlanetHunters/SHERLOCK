@@ -535,10 +535,12 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, SearchStati
         if fit is None or prep is None:
             return
         time, epoch_of, dt = prep["time"], prep["epoch_of"], prep["dt"]
-        # Data after the planet, its corrections and the planet shift of the wobble, and the moon model alone: drawn
-        # with the planet subtracted at its unshifted mid-time, the wobble would show as a dip and a bump at the planet
-        # ingress and egress. The shift of each transit is written in its heading instead.
-        shown = 1 + prep["residual"] - fit["planet_correction_flux"] - fit["wobble_flux"]
+        # Data after the planet, its corrections and the planet shift of the wobble, and the moon model alone. When the
+        # moon dip carries less than MOON_DIP_FRACTION_WARN of the SNR, the planet corrections refitted with that moon
+        # in place leave room for a dip the data do not demand; the points are then drawn after the planet corrections
+        # fitted freely without the moon, so that a dip the planet takes does not show as a moon.
+        shown = self.moving_shown_moon(prep, fit)
+        free_planet = self.moving_dip_carries_little(fit)
         model = 1 + fit["moon_flux"]
         t0_column, weights = prep["t0_column"], prep["weights"]
         moon_t0s = [epoch["moon_t0"] for epoch in fit["epochs"]]
@@ -569,7 +571,9 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, SearchStati
             if fit["q"] > 0 and column_norm > 0:
                 # planet mid-time change of the wobble, F(t; t0 + shift) ~ F + dF/dt0 shift, least squares per epoch
                 shift = float(np.sum(weights[points] * t0_column[points] * fit["wobble_flux"][points])) / column_norm
-                heading += f", planet shifted {shift * 1440:+.1f} min by the moon (removed)"
+                heading += f", planet shifted {shift * 1440:+.1f} min by the moon" + ("" if free_planet else " (removed)")
+            if free_planet:
+                heading += "\npoints: planet fitted without the moon (the dip carries no signal)"
             injected_window = None
             if injected:
                 heading += (f"\nInjected P = {self.injected_moon_period:.3f} d, "
@@ -934,9 +938,25 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, SearchStati
         return {"time": np.asarray(prep["time"], float), "epoch_of": np.asarray(prep["epoch_of"]),
                 "centres": np.asarray(prep["epochs"], float),
                 "shown": 1 + prep["residual"] - fit["planet_correction_flux"] - fit["wobble_flux"],
+                "shown_moon": self.moving_shown_moon(prep, fit),
+                "moon_dip_free_planet": self.moving_dip_carries_little(fit),
                 "model": 1 + fit["moon_flux"],
                 "planet_part": prep["planet_model"] - 1 + fit["planet_correction_flux"] + fit["wobble_flux"],
                 "period": fit["period"], "snr": fit["snr"], "radius": fit["radius"], "k2": fit["k2"]}
+
+    @staticmethod
+    def moving_dip_carries_little(fit):
+        """True when the moon dip alone carries less than MOON_DIP_FRACTION_WARN of the SNR (the wobble the rest)."""
+        share = fit.get("dip_fraction")
+        return share is not None and share < MOON_DIP_FRACTION_WARN
+
+    def moving_shown_moon(self, prep, fit):
+        """The points drawn under the moon model: after the planet, its corrections and the wobble, or, when the dip
+        carries little of the SNR, after the planet corrections fitted freely without the moon. Refitted with the moon
+        in place, the corrections leave room for a dip the data do not demand, which would then look like a moon."""
+        if self.moving_dip_carries_little(fit):
+            return 1 + prep["residual"] - prep["design"] @ (prep["normal_inverse"] @ prep["right"])
+        return 1 + prep["residual"] - fit["planet_correction_flux"] - fit["wobble_flux"]
 
     def apply_moving_fit(self, before_planet_fit):
         """Set the reported quantities of the selected moving-moon hypothesis from `moving_fit_best`.
