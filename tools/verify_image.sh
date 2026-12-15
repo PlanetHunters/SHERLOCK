@@ -20,7 +20,7 @@ print("sherlockpipe", installed)
 pinned = {}
 for requirement in m.requires("sherlockpipe") or []:
     name, _, rest = requirement.partition("==")
-    if rest and name.strip().lower() in ("dearwatson", "alexfitter", "lcbuilder", "exoml", "foldedleastsquares"):
+    if rest and name.strip().lower() in ("dearwatson", "alexfitter", "lcbuilder", "exoml", "foldedleastsquares", "tkmatrix"):
         pinned[name.strip()] = rest.split(";")[0].strip().strip("\"\x27")
 for name, wanted in sorted(pinned.items()):
     found = m.version(name)
@@ -28,10 +28,10 @@ for name, wanted in sorted(pinned.items()):
     print(f"{name} {found}")
 PY
 pdfinfo -v 2>&1 | head -1
-for module in "" .update .fit .vet .stability .plan .emls .moriarty; do
+for module in "" .update .fit .vet .stability .plan .emls .moriarty .ir; do
   python3 -W ignore -m "sherlockpipe${module}" --help > /dev/null 2>&1 || { echo "python -m sherlockpipe${module} --help failed"; exit 1; }
 done
-echo "the 8 commands answer --help"
+echo "the 9 commands answer --help"
 python3 -m pip check
 '
 if [ "${2:-}" != "--not-latest" ]; then

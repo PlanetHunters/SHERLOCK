@@ -31,6 +31,7 @@ system, the observation plan, and the search for exomoons and single transits, e
    plan-module
    exomoon-module
    single-transits-module
+   ir-module
    tools-module
    tutorials
    api

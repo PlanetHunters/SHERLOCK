@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `python3 -m sherlockpipe.ir --properties matrix.yaml`: injection and recovery with MATRIX. It runs `tkmatrix`, now installed
+  with SHERLOCK (`tkmatrix==0.19.1`), as it is: the same options, its own properties file and the same results.
+
 ### Fixed
 
 - **GPU searches (`SEARCH_ENGINE: 'gpu'`) reported wrong statistics.** Every per-transit depth was the mean of all the

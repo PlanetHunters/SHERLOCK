@@ -26,7 +26,7 @@ for data in ("properties.yaml",):
     assert (root / data).is_file() and (root / data).stat().st_size > 0, f"{data} is not in the package"
 print("sherlockpipe", sherlockpipe.__version__, "installed in", root)
 PY
-for module in "" .update .fit .vet .stability .plan .emls .moriarty; do
+for module in "" .update .fit .vet .stability .plan .emls .moriarty .ir; do
   "${WORK}/venv/bin/python" -W ignore -m "sherlockpipe${module}" --help > "${WORK}/help.log" 2>&1 \
     || { echo "python -m sherlockpipe${module} --help fails:"; tail -15 "${WORK}/help.log"; exit 1; }
   echo "python -m sherlockpipe${module} --help: ok"
