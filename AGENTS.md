@@ -475,6 +475,8 @@ Where to look. A change usually touches several of these; check all of them, do 
 | docstrings | the API pages of Read the Docs are built from them (autosummary) |
 | `sherlockpipe/properties.yaml`, `examples/` | the comments of every option, the example YAML files and notebooks |
 | `Dockerfile`, `.github/workflows/*` | system requirements, the stages of the CI (their comments say what they do) |
+| `tools/verify_*.sh` | what is checked of the package, the published release and the Docker image, with the list of commands |
+| `C:\workspace\ph\AGENTS.md` (not in git) | the dependency graph and the order of the releases of the whole chain |
 
 What counts as a change to document: a command, an option or a default; a file or a directory of the results, or what is
 written to the log; a system requirement or a dependency version **and what that version changes**; how the tests or the
@@ -487,6 +489,23 @@ Before you open the pull request:
 3. Run `test_docs_commands.py`: it fails when a document shows a command or an option that does not exist.
 4. Put a `## Docs` section in the description: the files that you updated, or `Docs: not needed, because ...` with the
    reason. The template of the pull request has it. A pull request without it is not ready.
+
+### When you add, rename or remove a command
+
+`test_docs_commands.py` only checks the commands that a document already shows: it says nothing about a place that forgot a new one.
+Go through this list (`sherlockpipe.ir` was merged without the last three):
+
+- `README.md`: the section of the command.
+- `docs/source/`: its `*-module.rst` page, the list of pages in `index.rst` and the table of `the-pipeline.rst`; also
+  `complete-workflow.rst` if it is a step of the workflow.
+- `docs/AGENTS_USER.md`: the table of steps, and "Going further with a candidate" if it works on a candidate.
+- `AGENTS.md`: the tree of "Architecture", the table of "CLI Entrypoints" and the number of commands in "Releasing SHERLOCK and its
+  dependency chain".
+- `CHANGELOG.md`, under *Unreleased*.
+- `tools/verify_package.sh`, `tools/verify_image.sh` (the list and the number of commands in its message) and
+  `tools/verify_release.sh`: the three have their own `for module in ...` list.
+- If it brings a dependency: `setup.py`, `requirements.txt`, "Key Dependencies" here, the packages that `tools/verify_image.sh`
+  compares with their pins, and the graph and the order of the releases in `C:\workspace\ph\AGENTS.md`.
 
 Other rules:
 
