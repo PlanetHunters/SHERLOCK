@@ -406,7 +406,7 @@ verify the tag and PyPI). What matters here:
    retries while the index of pip catches up with PyPI, and fails if the installed version is not the asked one. Nobody pushes it
    by hand, and a machine that is not logged in to Docker Hub (this one is not) cannot. A release is not complete until
    `tools/verify_image.sh VERSION` passes (it pulls the image, checks the version and the pins of `dearwatson` and `alexfitter`,
-   Poppler, the 8 commands, `pip check`, and that `latest` is the same image). Run it after `tools/verify_release.sh`. If the
+   Poppler, the 9 commands, `pip check`, and that `latest` is the same image). Run it after `tools/verify_release.sh`. If the
    Docker step of the workflow fails, the package is already on PyPI: fix the cause and publish the next patch version, as in 6.
 
 ## Known issues
