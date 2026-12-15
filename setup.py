@@ -53,6 +53,7 @@ setuptools.setup(
                         "sklearn==0.0",
                         'statsmodels==0.13.5', # Allesfitter dependency, might conflict with lcbuilder dependency for autocorrelation
                         'timezonefinder==5.2.0', # Observation plan
+                        'tkmatrix==0.19.1', # Injection and recovery; it pins the same ellc, gputls and lcbuilder
                         'tqdm==4.56.0'
     ]
 )

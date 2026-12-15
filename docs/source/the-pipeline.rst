@@ -8,7 +8,7 @@ by abstracting the scientist of cumbersome, monotone and sometimes code-demandin
 become an end-to-end scientific software, starting from the plain search of transiting exoplanet candidates and
 finishing with their ground-based observation plans. Every step is a command that you launch with
 ``python3 -m sherlockpipe.<module>`` and that reads and writes the results directory of the target, which is created
-by the search:
+by the search (the injection and recovery does not read it: it has its own properties file):
 
 .. list-table::
    :header-rows: 1
@@ -38,6 +38,9 @@ by the search:
    * - Single transits (MORIARTY)
      - ``python3 -m sherlockpipe.moriarty``
      - :doc:`single-transits-module`
+   * - Injection and recovery (MATRIX)
+     - ``python3 -m sherlockpipe.ir --properties matrix.yaml``
+     - :doc:`ir-module`
    * - Metadata, tidal locking, TTVs and others
      - ``python3 -m sherlockpipe.update`` ...
      - :doc:`tools-module`

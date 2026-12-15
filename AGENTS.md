@@ -89,6 +89,7 @@ sherlockpipe/
 ├── system_stability/        # Rebound (MEGNO) stability checks
 ├── observation_plan/        # Ground-based observation planning
 ├── single_transits/         # MORIARTY: calibrated single-transit search (exoml search_star) and its report (WATSON cards)
+├── ir.py                    # Injection and recovery: hands over to tkmatrix
 ├── search_zones/            # Habitable zone definitions
 ├── plot/                    # Plotting utilities
 ├── catalog/                 # Catalog helpers (MAST)
@@ -144,6 +145,7 @@ No `console_scripts` in `setup.py`. Entry is via `python -m` module execution or
 | `python3 -m sherlockpipe.stability --candidate 1,2,4` | System stability with Rebound and SPOCK. `--candidate` is a comma-separated list. |
 | `python3 -m sherlockpipe.emls --candidate N` | EMLS exomoon search around a candidate (`emls_N/`). |
 | `python3 -m sherlockpipe.moriarty --candidates 1,2` | Calibrated MORIARTY single-transit search (`moriarty/`, `moriarty_1,2/` with masks): `events.csv`, `scores.csv`, `cards.csv`, `<id>_moriarty.pdf`. |
+| `python3 -m sherlockpipe.ir --properties matrix.yaml` | Injection and recovery: runs `tkmatrix` as it is, with its own properties file (`<target>_ir_<n>/`). |
 | `python3 -m sherlockpipe.plan --candidate N --observatories obs.csv` | Observation planning. |
 
 ### Library Entrypoint
@@ -216,6 +218,10 @@ are the calibration of the paper (gap rule included); do not relax them here, ch
 `lcbuilder`, `exoml` and `dearwatson` first**, and then a pin change here. `setup.py` pins neither `lcbuilder` nor
 `foldedleastsquares`; do not add a pin that conflicts with the one of the package that brings them.
 
+`tkmatrix` (the command `sherlockpipe.ir`) pins `lcbuilder==`, `ellc==` and `gputls==` too, and they must be the versions that SHERLOCK
+gets: otherwise pip refuses to install SHERLOCK. **A change of any of the three needs a release of `tkmatrix` with the same version
+before the one of SHERLOCK.** tkmatrix is its own project and knows nothing of SHERLOCK; `sherlockpipe/ir.py` only launches it.
+
 | Package | Purpose |
 |---------|---------|
 | `lcbuilder` | Light curve building/preparation |
@@ -225,6 +231,7 @@ are the calibration of the paper (gap rule included); do not relax them here, ch
 | `dearwatson` | Vetting (WATSON), brings `exoml` |
 | `rebound`, `triceratops` | N-body stability, statistical false-positive validation |
 | `astroplan` | Observation planning |
+| `tkmatrix` | Injection and recovery (MATRIX), run by `sherlockpipe.ir` |
 | `lightkurve` | Mission data download |
 | `tensorflow`, `torch`, `keras` | ML backends (`exoml` keeps `keras<3.16`) |
 

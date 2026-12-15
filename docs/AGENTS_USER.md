@@ -26,6 +26,7 @@ confirmed planets: say so in every summary you write.
 | Plan | `python -m sherlockpipe.plan --candidate N --observatories obs.csv` | Observable transits from ground-based observatories. |
 | Exomoons | `python -m sherlockpipe.emls --candidate N` | EMLS exomoon search around candidate N. |
 | Single transits | `python -m sherlockpipe.moriarty --candidates 1,2` | Calibrated MORIARTY search of transits seen once, with WATSON cards and one sheet per event. |
+| Injection and recovery | `python -m sherlockpipe.ir --properties matrix.yaml` | Runs MATRIX (`tkmatrix`): which planets, by period and radius, could be found in the light curve. The YAML is the one of [MATRIX](https://github.com/PlanetHunters/tkmatrix/blob/master/tkmatrix/properties.yaml), not the one of a search, and no results directory is read. Every scenario is a search: ask before launching a large grid. |
 
 There is no `console_scripts` entry: everything is launched with `python -m`. `sherlockpipe.validate` no longer
 exists; the TRICERATOPS validation is part of `sherlockpipe.vet`. Every command accepts `--help`.

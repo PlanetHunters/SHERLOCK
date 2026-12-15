@@ -249,6 +249,16 @@ and you can even combine SHERLOCK accepted signals with some additional bodies p
 The results will be stored into a `stability` directory containing the execution log and a `stability.csv`
 containing one line per simulated scenario, sorted by the best results score.
 
+### Injection and recovery
+SHERLOCK PIPEline launches [MATRIX](https://github.com/PlanetHunters/tkmatrix) to find out which planets could have been found
+in the light curve of your target, by injecting transits of different periods, radii and epochs and trying to recover them:
+
+```python3 -m sherlockpipe.ir --properties matrix.yaml```
+
+It is the same as `python3 -m tkmatrix`: the file is a
+[MATRIX properties file](https://github.com/PlanetHunters/tkmatrix/blob/master/tkmatrix/properties.yaml), not the one of a SHERLOCK
+search, and the results directory of the search is not read. The results are written into a `<target>_ir_<n>` directory.
+
 ### Observation plan
 SHERLOCK PIPEline also adds now a tool to plan your observations from ground-based observatories by using 
 [astropy](https://github.com/astropy/astropy) and [astroplan](https://github.com/astropy/astroplan). By calling:
