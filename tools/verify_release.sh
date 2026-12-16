@@ -15,7 +15,7 @@ pip install -q -U pip
 pip install --no-cache-dir -q sherlockpipe==${VERSION} 2>&1 | tail -3
 python -c "import sherlockpipe; assert sherlockpipe.__version__ == '${VERSION}', sherlockpipe.__version__; print('installed', sherlockpipe.__version__)"
 pdfinfo -v 2>&1 | head -1
-for module in "" .update .fit .vet .stability .plan .emls .moriarty; do
+for module in "" .update .fit .vet .stability .plan .emls .moriarty .ir; do
   python -W ignore -m "sherlockpipe\${module}" --help > /dev/null 2>&1 || { echo "python -m sherlockpipe\${module} --help fails"; exit 1; }
   echo "sherlockpipe\${module} --help ok"
 done
