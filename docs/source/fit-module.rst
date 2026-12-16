@@ -66,6 +66,25 @@ The main options:
      - Sigma multipliers of the error of the stellar density, the GP sigma and the flux errors in the final fit (1 by default).
    * - ``--cpus``
      - Number of processes.
+   * - ``--gpu``
+     - Runs the noise estimation and the nested sampling on an NVIDIA GPU (see below). It cannot be used with ``--mcmc``.
+
+Fit on the GPU
+--------------
+
+.. code-block:: bash
+
+   python3 -m sherlockpipe.fit --candidate 1 --gpu
+
+It needs an NVIDIA GPU and CuPy, installed as for the GPU searches (see :doc:`installation`). Off by default. If CuPy or the GPU
+are missing, the command stops with the reason before it touches the results of a previous fit.
+
+- The noise estimation and the nested sampling of the main, odd and even fits run on the GPU. The figures and the report are made
+  on the CPU with one process, so ``--cpus`` has no effect.
+- The model, the priors and the files are the ones of the CPU fit. Each random walk of the sampler takes 32 steps, about
+  as many as on the CPU, and 100 with ``--fit_orbit``. The posteriors agree within the noise of the sampling but are not identical.
+- The GPU is the first one CuPy sees: choose another with ``CUDA_VISIBLE_DEVICES``. ``GPU_DEVICE_ID`` is only for the search.
+- The TTV fit (``sherlockpipe.ttvs``) always runs on the CPU.
 
 Fit report
 ----------

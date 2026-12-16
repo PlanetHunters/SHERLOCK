@@ -33,10 +33,11 @@ def test_what_the_template_asks_for_is_what_the_analytic_model_accepts():
 
 
 def test_the_ttv_fit_goes_back_to_ellc(tmp_path, monkeypatch):
-    text = open(TEMPLATE).read().replace("${sherlock:fit_ttvs}", "False")
+    text = open(TEMPLATE).read().replace("${sherlock:fit_ttvs}", "False").replace("${sherlock:gpu}", "True")
     (tmp_path / "settings.csv").write_text(text)
     monkeypatch.setattr(ttvs, "ttvs_dir", str(tmp_path), raising=False)
     ttvs.TtvFitter(True, 0.1, str(tmp_path), str(tmp_path))._tune_settings()
     settings = settings_of((tmp_path / "settings.csv").read_text())
     assert settings["fit_ttvs"] == "True" and settings["only_planets"] == "False"
     assert len(re.findall(r"^only_planets,", (tmp_path / "settings.csv").read_text(), flags=re.M)) == 1
+    assert settings["gpu"] == "False"

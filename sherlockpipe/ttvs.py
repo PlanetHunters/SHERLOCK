@@ -99,6 +99,8 @@ class TtvFitter:
             text = re.sub('fit_ttvs,False', 'fit_ttvs,True', text)
             # the analytic transit model of the main fit does not do TTVs: this fit goes back to ellc
             text = re.sub('only_planets,True', 'only_planets,False', text)
+            # and to the CPU: the GPU only has the analytic model
+            text = re.sub('gpu,True', 'gpu,False', text)
             f.seek(0)
             f.write(text)
             f.truncate()

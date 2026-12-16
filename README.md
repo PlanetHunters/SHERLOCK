@@ -132,6 +132,8 @@ SEARCH_ENGINE: 'gpu'
 GPU_DEVICE_ID: 0
 ```
 
+The Bayesian fit can use the GPU too, with the same CuPy: `python3 -m sherlockpipe.fit --candidate 1 --gpu` (see [Bayesian fit in the docs](docs/source/fit-module.rst)).
+
 **Always set `EXPTIME`**, the cadence in seconds, for all the targets (`EXPTIME: [120]`) or for each one (`EXPTIME: 120`):
 120 for TESS 2-minute data, 200, 600 or 1800 for FFIs. With the default empty value a TESS target such as TIC 305048087 gets no light curve and the run
 ends with an `AttributeError` in the log although the command exits with code 0.

@@ -26,6 +26,10 @@ def run_fit(args):
     args : argparse.Namespace
         Parsed command-line arguments containing fit configuration.
     """
+    if args.gpu:
+        # before the previous fit is deleted: without a usable GPU this raises, with the reason
+        from alexfitter.gpu_model import import_cupy
+        import_cupy()
     object_dir = os.getcwd() if args.object_dir is None else args.object_dir
     candidates_df = pd.read_csv(object_dir + "/candidates.csv")
     candidate_selections = []
@@ -124,7 +128,7 @@ def run_fit(args):
                     args.mcmc, args.detrend, rho_err_multi=args.rho_err_multi, sigma_err_multi=args.sigma_err_multi,
                     yerr_err_multi=args.yerr_err_multi, odd_even=args.odd_even, odd_even_dir=odd_even_dir,
                     odd_even_tolerance=args.odd_even_tolerance if args.odd_even_tolerance is not None
-                    else args.tolerance)
+                    else args.tolerance, gpu=args.gpu)
     fitter.fit(selected_candidates_df, only_fit_candidate_df, star_df, cpus, fitting_dir, args.tolerance, args.fit_orbit)
     save_fit_report(fitting_dir, star_df, selected_candidates_df)
 

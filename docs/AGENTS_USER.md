@@ -177,7 +177,7 @@ python -m sherlockpipe.moriarty --candidates 1  # single transits; results in mo
 
 - **Fit.** Several candidates at once with `--candidate 1,2`. `--cpus` sets the processes, `--mcmc` uses MCMC instead
   of nested sampling, `--detrend gp|no` selects the detrending inside the fit, `--only_initial` stops after the
-  initial fit. Run the fit before the vetting: the vetting uses the fitted parameters when `fit_[N]/main` exists.
+  initial fit. `--gpu` runs the noise estimation and the nested sampling on an NVIDIA GPU (same CuPy as the GPU search; not with `--mcmc`). Run the fit before the vetting: the vetting uses the fitted parameters when `fit_[N]/main` exists.
 - **Vetting.** `--cpus` sets the processes, `--only_summary` produces only the summary report. Besides a candidate
   of a search, `--properties vet.yaml` vets a signal you describe yourself (see
   [`examples/vetting`](../examples/vetting)); the TRICERATOPS options (`--triceratops_*`) accept your own light
