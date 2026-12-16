@@ -6,6 +6,13 @@
 
 - `python3 -m sherlockpipe.ir --properties matrix.yaml`: injection and recovery with MATRIX. It runs `tkmatrix`, now installed
   with SHERLOCK (`tkmatrix==0.19.1`), as it is: the same options, its own properties file and the same results.
+- `python3 -m sherlockpipe.fit --gpu`: the noise estimation and the nested sampling of the fit (main, odd and even) on an NVIDIA GPU, off by default. It
+  needs CuPy, as the GPU searches do, and `alexfitter==1.2.25`. It is refused with `--mcmc`; without CuPy or a GPU the command
+  stops before it deletes the previous fit. The TTV fit (`ttvs.py`) stays on the CPU. On TIC 224298134
+  (73,083 points, 19,710 of them in the fit) the whole command goes from 48.4 minutes with 7 cores of a busy machine to 19.5 with an
+  RTX 5060 Ti shared with another job: the noise estimation from 13 to 1 and the three samplings from 19.6 to 4.8. What is left is
+  mostly figures. The medians agree within 0.18 of their error, and log Z of five GPU runs of the main fit was 96896.3 to 96896.9
+  (96896.4 on the CPU).
 
 ### Fixed
 

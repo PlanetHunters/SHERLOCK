@@ -47,7 +47,7 @@ class Fitter(ToolWithCandidate):
 
     def __init__(self, object_dir, fit_dir, only_initial, is_candidate_from_search, candidates_df, mcmc=False,
                  detrend=None, estimate_noise=True, rho_err_multi=5.0, sigma_err_multi=5.0, yerr_err_multi=5.0,
-                 odd_even=False, odd_even_dir=None, odd_even_tolerance=None):
+                 odd_even=False, odd_even_dir=None, odd_even_tolerance=None, gpu=False):
         """
         Initializes the Fitter with the search results and fit configuration.
 
@@ -81,6 +81,8 @@ class Fitter(ToolWithCandidate):
             Directory for odd/even transit fit results.
         odd_even_tolerance : float or None
             Nested sampling tolerance for the odd/even fits.
+        gpu : bool
+            If True, the noise estimation and the nested sampling of every fit (main, odd and even) runs on an NVIDIA GPU.
         """
         super().__init__(is_candidate_from_search, candidates_df)
         self.object_dir = os.getcwd() if object_dir is None else object_dir
@@ -95,9 +97,13 @@ class Fitter(ToolWithCandidate):
         self.odd_even = odd_even
         self.odd_even_dir = odd_even_dir
         self.odd_even_tolerance = odd_even_tolerance
+        self.gpu = gpu
         self._noise_distribution_params = None
 
     ODD_EVEN_VARIANTS = ("odd", "even")
+    #: steps of each random walk on the GPU with a circular orbit: about what dynesty uses on the CPU (20 + parameters). With a free
+    #: eccentricity alexfitter's own 100 are kept, because with fewer the orbit still changes from run to run.
+    GPU_WALKS_CIRCULAR = 32
 
     def mask_non_fit_candidates(self, time, flux, flux_err, candidate_df, fit_candidate_df):
         """
@@ -153,7 +159,7 @@ class Fitter(ToolWithCandidate):
         if os.path.exists(sherlock_star_file) and os.path.isfile(sherlock_star_file):
             shutil.copyfile(sherlock_star_file, star_file)
         logging.info("Preparing fit properties")
-        self.overwrite_settings(settings_file, cpus, candidate_df, tolerance, "multi")
+        self.overwrite_settings(settings_file, cpus, candidate_df, tolerance, "multi", fit_orbit=fit_orbit)
         with open(params_file, 'w') as f:
             f.write(self.fill_candidates_params(candidate_df, star_df, fit_orbit, self.detrend))
             f.truncate()
@@ -184,7 +190,7 @@ class Fitter(ToolWithCandidate):
                                    lnrho_lower_err=noise_estimation['gp_ln_rho_ll'],
                                    lnrho_upper_err=noise_estimation['gp_ln_rho_ul'])
                 self._noise_distribution_params = noise_distribution_params
-                self.overwrite_settings(settings_file, cpus, fit_candidate_df, tolerance, "multi")
+                self.overwrite_settings(settings_file, cpus, fit_candidate_df, tolerance, "multi", fit_orbit=fit_orbit)
                 with open(params_file, 'w') as f:
                     f.write(self.fill_candidates_params(fit_candidate_df, star_df, fit_orbit, self.detrend,
                                                            distribution='normal',
@@ -237,7 +243,7 @@ class Fitter(ToolWithCandidate):
             if os.path.exists(sherlock_star_file) and os.path.isfile(sherlock_star_file):
                 shutil.copyfile(sherlock_star_file, variant_dir + "/params_star.csv")
             self.overwrite_settings(variant_dir + "/settings.csv", cpus, fit_candidate_df,
-                                    self.odd_even_tolerance, "multi")
+                                    self.odd_even_tolerance, "multi", fit_orbit=fit_orbit)
             # the same parameters and priors as the main fit: only the data changes
             params_text = self.fill_candidates_params(fit_candidate_df, star_df, fit_orbit, self.detrend,
                                                        distribution=distribution,
@@ -291,7 +297,7 @@ class Fitter(ToolWithCandidate):
         return lc[keep].reset_index(drop=True)
 
     def overwrite_settings(self, settings_file, cpus, candidate_df, tolerance, boundaries="single",
-                           secondary_eclipse="True"):
+                           secondary_eclipse="True", fit_orbit=False):
         """
         Writes the allesfitter settings CSV by filling template placeholders with the fit configuration.
 
@@ -309,12 +315,16 @@ class Fitter(ToolWithCandidate):
             The fit boundaries mode (e.g. 'single', 'multi').
         secondary_eclipse : str
             Whether to fit a secondary eclipse ('True' or 'False').
+        fit_orbit : bool
+            Whether the eccentricity is fitted: on the GPU its random walks need more steps.
         """
         shutil.copyfile(resources_dir + "/resources/allesfitter/settings2.csv", settings_file)
         fit_width = Fitter.select_fit_width(candidate_df)
         with open(settings_file, 'r+') as f:
             text = f.read()
             text = re.sub('\\${sherlock:cores}', str(cpus), text)
+            text = re.sub('\\${sherlock:gpu}', str(bool(self.gpu)), text)
+            text = re.sub('\\${sherlock:walks}', str(self.GPU_WALKS_CIRCULAR) if self.gpu and not fit_orbit else '', text)
             text = re.sub('\\${sherlock:fit_width}', str(fit_width), text)
             text = re.sub('\\${sherlock:fit_ttvs}', "False", text)
             text = re.sub('\\${sherlock:names}', ' '.join(candidate_df["name"].astype('str')), text)

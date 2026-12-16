@@ -83,6 +83,9 @@ the same code as the CPU search. ``gputls`` 2.2.7 and SHERLOCK 1.8.1 or earlier 
 versions the per-transit depths, transit count, odd/even mismatch, depth error and FAP of a GPU search were wrong, so
 revalidate GPU candidates found with them.
 
+The Bayesian fit can run its nested sampling on the GPU with the same CuPy installation: ``python3 -m sherlockpipe.fit --gpu``
+(see :doc:`fit-module`).
+
 -------------
 Docker usage
 -------------

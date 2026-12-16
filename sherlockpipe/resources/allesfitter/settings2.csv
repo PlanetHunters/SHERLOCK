@@ -18,6 +18,8 @@ phase_curve,False
 # only_planets: the transit is computed with batman instead of ellc (alexfitter >= 1.2.22; 1.2.23 also computes the host density without astropy units): a planet around a sphere does not need ellc,
 # which costs microseconds per point. The TTV fit turns it off (ttvs.py), because the analytic model does not do TTVs,
 only_planets,True
+# gpu: the nested sampling runs on an NVIDIA GPU (sherlockpipe.fit --gpu). It needs only_planets and alexfitter >= 1.2.24 (1.2.25 also estimates the noise on it),
+gpu,${sherlock:gpu}
 shift_epoch,True
 #inst_for_${sherlock:name}_epoch,all
 use_stellar_density_prior,True
@@ -35,6 +37,8 @@ ns_modus,dynamic
 ns_nlive,500
 ns_bound,${sherlock:boundaries}
 ns_sample,rwalk
+# ns_walks: steps of each random walk. Empty: the default of dynesty on the CPU (20 + parameters), 100 on the GPU,
+ns_walks,${sherlock:walks}
 ns_tol,${sherlock:tolerance}
 ###############################################################################,
 # Limb darkening law per object and instrument,

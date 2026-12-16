@@ -42,8 +42,13 @@ def fit_parse_args(args=None):
     ap.add_argument('--odd_even_tolerance', type=float, default=None,
                     help="The tolerance for odd/even nested sampling (defaults to --tolerance if not set).",
                     required=False)
+    ap.add_argument('--gpu', dest='gpu', action='store_true',
+                    help="Whether to run the noise estimation and the nested sampling on an NVIDIA GPU (needs CuPy). Not available with --mcmc.")
     ap.add_argument('--properties', help="The YAML file to be used as input.", required=False)
-    return ap.parse_args(args)
+    parsed_args = ap.parse_args(args)
+    if parsed_args.gpu and parsed_args.mcmc:
+        ap.error("--gpu runs the nested sampling: it cannot be used with --mcmc")
+    return parsed_args
 
 
 if __name__ == '__main__':
