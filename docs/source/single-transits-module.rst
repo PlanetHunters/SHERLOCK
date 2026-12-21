@@ -100,7 +100,8 @@ What is reported and what the colours mean
 * **Red**: a mandatory filter of the calibrated search fails: the a priori rules or the characterization (``Rules``),
   the S/N corrected for red noise (at least 5), the transit shape (delta BIC at least 25.64), the distance to a gap of
   0.5 d or more, or to a segment edge (at least 0.5 d), and the background veto (the background rises between 0.5 and
-  1.5 times the depth during the event, with p < 0.01).
+  1.5 times the depth during the event, with p < 0.01). The background is measured within two durations of the
+  mid-time, so scattered light hours away from the event does not count.
 * **Amber**: an optional check warns (centroids, pointing, known asteroids, neighbours, the photometry and the location
   of the dip in the full-frame images, the other epochs...), even strongly (its note then says ``strong``), or the
   network score is below its calibrated threshold (0.90 for cadences below 1200 s, 0.55 from 1200 s).
@@ -114,7 +115,8 @@ event, check whether other stars of the same sector show a dip at the same time.
 
 The background card adds the background of ``lc_data.csv`` back to the flux that lcbuilder keeps, which is the PDCSAP
 flux (there is no SAP flux in the results directory), so in a crowded aperture that check is approximate. The
-background veto of the search is the calibrated one.
+background veto of the search has the calibrated limits; the catalogue search of the paper measured the background in a
+wider window when the data allowed it, so a few events can have another background value than in that search.
 
 Results
 -------
