@@ -20,6 +20,9 @@
 
 ### Fixed
 
+- Exomoon detrending: the docstring of `resolved_detrend_mask` gives the costs of the two masks measured with the current code on
+  Kepler-1514 b (whole window: 3.4 times more variability on the moon-transit time scale; planet only: 34-42 % of a moon outside the
+  mask absorbed by the biweight), instead of November numbers. No change in behaviour.
 - Target info report: a tall picture (the high RMS mask plot can be) did not fit in a page and the whole report was not
   written. No picture is now wider or taller than a page.
 - Target info report: the pixel light curves of each sector were drawn 8.3 cm wide, three to a row, and could not be read.

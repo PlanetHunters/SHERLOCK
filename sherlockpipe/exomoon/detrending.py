@@ -66,12 +66,13 @@ class Detrending:
         Masking the whole moon window protects any moon from the biweight, but where the window is
         much wider than the biweight window the trend inside it is one straight line, and stellar
         variability on shorter time scales stays in the data the search sees (on Kepler-1514 b with a
-        5.3 M_J planet, a 5.8 d window against a 2.7 d biweight left 170 ppm offsets between epochs).
+        5.3 M_J planet, a 7.5 d window against a 2.7 d biweight leaves 3.4 times more variability on
+        the time scale of a moon transit than far from the transits, and 175 ppm offsets between epochs).
         Masking only the planet transit lets the biweight follow the star there, at the cost of the
-        part of a moon outside the mask that the biweight absorbs: little for a moon whose points
-        stand out from the noise (about 20 % on Kepler-1514 b at 30-min cadence), up to half for one
-        within the point-to-point noise. 'auto' takes the planet mask only when the moon window is
-        more than AUTO_PLANET_MASK_RATIO biweight windows wide.
+        part of a moon outside the mask that the biweight absorbs: 34-42 % on Kepler-1514 b at 30-min
+        cadence for a moon of duration T14 entirely outside the mask, the more the fainter the moon
+        (measured 2026-12-21 for depths of 0.25-4 times the point-to-point noise). 'auto' takes the
+        planet mask only when the moon window is more than AUTO_PLANET_MASK_RATIO biweight windows wide.
         """
         if self.detrend_mask != 'auto':
             return self.detrend_mask
