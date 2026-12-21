@@ -4,6 +4,10 @@
 
 ### Added
 
+- Search report: `<object_id>_search.pdf` (A4 landscape) in the execution directory, with a table of the signal that every Run
+  selected and then the Run sheet of each, one per page. It is written again after every Run, so an interrupted search has it,
+  and `python -m sherlockpipe.search.search_report <execution_dir>` makes it for an existing execution. A failure in it is
+  logged and never stops the search.
 - `python3 -m sherlockpipe.ir --properties matrix.yaml`: injection and recovery with MATRIX. It runs `tkmatrix`, now installed
   with SHERLOCK (`tkmatrix==0.19.1`), as it is: the same options, its own properties file and the same results.
 - `python3 -m sherlockpipe.fit --gpu`: the noise estimation and the nested sampling of the fit (main, odd and even) on an NVIDIA GPU, off by default. It
@@ -16,6 +20,10 @@
 
 ### Fixed
 
+- Target info report: a tall picture (the high RMS mask plot can be) did not fit in a page and the whole report was not
+  written. No picture is now wider or taller than a page.
+- Target info report: the pixel light curves of each sector were drawn 8.3 cm wide, three to a row, and could not be read.
+  Each sector now has a page of its own, as wide as the page.
 - **The single-transit search (`python -m sherlockpipe.moriarty`) could reject a clean transit because of scattered light hours away from it.**
   The background was measured in a wide window whose baseline a ramp could bend. It is now measured within two durations of the
   event (`exoml==1.6.4`, `dearwatson==2.5.4`). On the known transits of the calibration, those lost to the background veto go

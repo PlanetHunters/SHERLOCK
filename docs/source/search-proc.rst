@@ -159,6 +159,7 @@ Reporting
 SHERLOCK writes the results of every analysed object into a new directory named after it and the sectors, for example
 ``TIC305048087_[2]`` (``_all`` when all of them are used):
 
+* **<name>_search.pdf**: The results of the search in one document, the one to read first: a table with the signal that every run selected and then the sheet of each, one per page (folded transit, TLS spectrum, parameter checks and the individual transits). It is written again after every run. For an older execution: ``python3 -m sherlockpipe.search.search_report <directory>``.
 * **candidates.csv**: One row per accepted signal, in the order that SHERLOCK found it. **The row number, starting at 1, is the candidate number that the fit, vetting, stability, plan and exomoon modules ask for.** The main columns are ``curve`` (the detrend it was found in), ``period`` (days), ``per_err``, ``duration`` (minutes), ``t0``, ``depth`` (ppt), ``snr``, ``sde``, ``border_score`` (the closer to 1, the farther the transits are from gaps and borders), ``oi`` (the TOI or KOI that matches it), ``rad_p`` (planet radius in Earth radii), ``rp_rs``, ``a``, ``hz`` (habitable zone), ``run``, ``score``, ``fap``, ``harmonic``, ``depth_err``, ``depth_sig``, ``transits`` and ``sectors``.
 * **Object report and candidates logs**: ``<name>_report.log`` is the entire log of the run and ``<name>_candidates.log`` lists the most promising candidates at the end. Example content:
 

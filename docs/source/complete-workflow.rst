@@ -43,7 +43,7 @@ Look first at the preparation of the light curve, and then run the search:
 
 For more properties files see the
 `examples/properties <https://github.com/PlanetHunters/SHERLOCK/tree/master/examples/properties>`_ directory. Then move into
-the results directory and read ``candidates.csv``:
+the results directory, look through ``<name>_search.pdf`` (every run and its selected signal) and read ``candidates.csv``:
 
 .. code-block:: bash
 

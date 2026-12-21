@@ -154,6 +154,13 @@ decisions to tune the execution parameters. Just launch SHERLOCK with:
  
  and it will end as soon as it has processed the preparation stages for each object.
 
+## Search results
+Each object gets its own directory. Start with `<object_id>_search.pdf`: a table with the signal that every run
+selected, followed by one page per signal with its folded transit, TLS spectrum, parameter checks and individual
+transits. `candidates.csv` holds the same signals as a table. For an execution made before this report existed:
+
+```python3 -m sherlockpipe.search.search_report <object directory>```
+
 ## Updates
 SHERLOCK uses third party data to know TOIs, KOIs, EPICs and to handle FFIs and the vetting process.
 This data gets frequently updated from the active missions and therefore SHERLOCK will perform better

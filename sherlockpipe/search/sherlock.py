@@ -258,6 +258,17 @@ class Sherlock:
         except (Exception, SystemExit):
             logging.exception("The target info report could not be written")
 
+    def __write_search_report(self, object_dir, sherlock_id):
+        """
+        Writes the search report with the Runs done so far. It is a convenience for the user, so whatever goes wrong
+        with it, even importing it, is logged and never stops the search.
+        """
+        try:
+            from sherlockpipe.search.search_report import write_search_report
+            write_search_report(object_dir, sherlock_id)
+        except (Exception, SystemExit):
+            logging.exception("The search report could not be written")
+
     def __fov_then_target_info_report(self, fov_job, object_dir, sherlock_id, sherlock_target, window_lengths):
         """
         Makes the field of view plots and then writes the target info report, which includes them. Both are a
@@ -446,6 +457,7 @@ class Sherlock:
                         candidates_df = pandas.concat([candidates_df, pandas.DataFrame([report])], ignore_index=True)
                         i = i + 1
                     candidates_df.to_csv(object_dir + "candidates.csv", index=False)
+                    self.__write_search_report(object_dir, sherlock_id)
         except InvalidNumberOfSectorsError:
             logging.exception("Invalid number of sectors exception")
             self.__remove_object_dir(sherlock_id)

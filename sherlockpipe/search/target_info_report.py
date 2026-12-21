@@ -493,10 +493,17 @@ def _table(rows, widths, header=True, extra_style=None):
     return table
 
 
+#: The tallest that a picture can be and still fit in a page, under a heading.
+IMAGE_MAX_HEIGHT = 16 * cm
+
+
 def _image(path, width):
+    """The picture as wide as asked, or narrower when it would be taller than a page: reportlab gives up the whole document
+    for one picture that does not fit."""
     from PIL import Image as PilImage
     with PilImage.open(path) as image:
         w, h = image.size
+    width = min(width, IMAGE_MAX_HEIGHT * w / h)
     return Image(path, width=width, height=width * h / w)
 
 
@@ -729,13 +736,12 @@ class TargetInfoReport:
                       Table(rows, colWidths=[cell + 0.2 * cm] * 2,
                             style=[("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]),
                       PageBreak()]
-        pixels = sorted(_glob(self.object_dir, os.path.join("fov", "fov_Flux_pixels*.png")))
-        if pixels:
-            cell = 8.3 * cm
-            cells = [_image(p, cell) for p in pixels]
-            rows = [cells[i:i + 3] + [""] * (3 - len(cells[i:i + 3])) for i in range(0, len(cells), 3)]
-            story += [Paragraph("Pixel light curves per sector", self.styles["h2"]),
-                      Table(rows, colWidths=[8.5 * cm] * 3), PageBreak()]
+        pixels = _glob(self.object_dir, os.path.join("fov", "fov_Flux_pixels*.png"))
+        # One sector per page, as wide as the page: the figure holds a light curve per pixel and is unreadable any smaller.
+        for path in sorted(pixels, key=lambda p: [int(n) for n in re.findall(r"\d+", os.path.basename(p))]):
+            sector = re.search(r"pixels\[?(\w+?)\]?\.png", os.path.basename(path))
+            title = "Pixel light curves" + (f", sector {sector.group(1)}" if sector else "")
+            story += [Paragraph(title, self.styles["h2"]), _image(path, width - 0.2 * cm), PageBreak()]
         return story
 
     def _preprocessing_pages(self, width):
