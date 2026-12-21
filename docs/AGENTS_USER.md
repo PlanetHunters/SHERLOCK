@@ -144,6 +144,7 @@ Each target gets a directory named `TIC305048087_[2]` (`_all` when all the secto
 
 | File or directory | Content |
 |-------------------|---------|
+| `<name>_search.pdf` | **Read this first**: a table with the signal that every run selected and, one per page, the sheet of each (folded transit, TLS spectrum, parameter checks and the individual transits). Written again after every run; for an older execution: `python -m sherlockpipe.search.search_report <target directory>`. |
 | `candidates.csv` | One row per accepted signal. **The candidate number `N` used by every other command is the row number, starting at 1.** |
 | `<name>_candidates.log`, `<name>_report.log` | The log of the run and the table of the most promising candidates. |
 | `1/`, `2/`, ... | One directory per search run, with a plot per detrended curve and `Run_N_SELECTED_...png`, the chosen one. |

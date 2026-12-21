@@ -4,6 +4,10 @@
 
 ### Added
 
+- Search report: `<object_id>_search.pdf` (A4 landscape) in the execution directory, with a table of the signal that every Run
+  selected and then the Run sheet of each, one per page. It is written again after every Run, so an interrupted search has it,
+  and `python -m sherlockpipe.search.search_report <execution_dir>` makes it for an existing execution. A failure in it is
+  logged and never stops the search.
 - `python3 -m sherlockpipe.ir --properties matrix.yaml`: injection and recovery with MATRIX. It runs `tkmatrix`, now installed
   with SHERLOCK (`tkmatrix==0.19.1`), as it is: the same options, its own properties file and the same results.
 - `python3 -m sherlockpipe.fit --gpu`: the noise estimation and the nested sampling of the fit (main, odd and even) on an NVIDIA GPU, off by default. It

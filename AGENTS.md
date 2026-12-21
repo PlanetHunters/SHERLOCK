@@ -122,7 +122,8 @@ sherlockpipe/
    - **Identify signals**: run TLS/BLS on original + detrended curves.
    - **Select best signal** using configured `SignalSelector`.
    - **Mask / subtract** the best signal and repeat up to `max_runs`.
-4. Results written to per-object directories (`candidates.csv`, plots, logs).
+4. Results written to per-object directories (`candidates.csv`, plots, logs). After every run `search/search_report.py` rewrites
+   `<object_id>_search.pdf` from `candidates.csv` and the run sheets; it can never stop a search.
 
 ## Entrypoints
 
