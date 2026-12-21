@@ -36,6 +36,9 @@ def test_one_summary_page_and_one_page_per_run(tmp_path):
     assert len(pages) == 4
     assert "3 Runs, 2 with a signal above the thresholds" in " ".join(pages[0].split())
     assert "3.00000" in pages[0] and "4.50000" in pages[0]
+    assert "PDCSAP" in pages[0]
+    (tmp_path / "plain").write_text("")
+    assert os.stat(path).st_mode == os.stat(tmp_path / "plain").st_mode
     assert not [name for name in os.listdir(object_dir) if name.startswith("tmp")]
 
 

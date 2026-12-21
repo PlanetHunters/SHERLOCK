@@ -20,6 +20,10 @@
 
 ### Fixed
 
+- Target info report: a tall picture (the high RMS mask plot can be) did not fit in a page and the whole report was not
+  written. No picture is now wider or taller than a page.
+- Target info report: the pixel light curves of each sector were drawn 8.3 cm wide, three to a row, and could not be read.
+  Each sector now has a page of its own, as wide as the page.
 - **The single-transit search (`python -m sherlockpipe.moriarty`) could reject a clean transit because of scattered light hours away from it.**
   The background was measured in a wide window whose baseline a ramp could bend. It is now measured within two durations of the
   event (`exoml==1.6.4`, `dearwatson==2.5.4`). On the known transits of the calibration, those lost to the background veto go

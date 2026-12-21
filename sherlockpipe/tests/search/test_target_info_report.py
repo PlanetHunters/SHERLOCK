@@ -1,3 +1,4 @@
+import pytest
 import os
 import shutil
 import sys
@@ -425,3 +426,19 @@ class TestFailuresNeverStopTheSearch(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@pytest.mark.parametrize("size", [(400, 2000), (3000, 200), (1760, 946)])
+def test_no_picture_is_larger_than_a_page(tmp_path, size):
+    """A picture that does not fit made reportlab give up the whole report."""
+    from PIL import Image as PilImage
+    from reportlab.platypus import SimpleDocTemplate
+    from reportlab.lib.pagesizes import A4, landscape
+
+    from sherlockpipe.search.target_info_report import _image
+
+    PilImage.new("RGB", size, "white").save(tmp_path / "picture.png")
+    picture = _image(str(tmp_path / "picture.png"), 26 * 28.35)
+    assert picture.drawWidth / picture.drawHeight == pytest.approx(size[0] / size[1])
+    # The margins of the report leave a frame of about 17.8 cm of height.
+    SimpleDocTemplate(str(tmp_path / "page.pdf"), pagesize=landscape(A4), topMargin=40, bottomMargin=40).build([picture])

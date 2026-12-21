@@ -28,7 +28,7 @@ GRID = "#e3e7ec"
 PASSED_BG = "#dcebf5"
 MARGIN = 0.8 * cm
 #: column title, candidates.csv column, format
-COLUMNS = [("Run", "run", "{:.0f}"), ("Curve", "curve", "{}"), ("Period (d)", "period", "{:.5f}"),
+COLUMNS = [("Run", "run", "{:.0f}"), ("Curve", "curve_name", "{}"), ("Period (d)", "period", "{:.5f}"),
            ("T0 (BTJD)", "t0", "{:.3f}"), ("Duration (min)", "duration", "{:.0f}"), ("Depth (ppt)", "depth", "{:.3f}"),
            ("SNR", "snr", "{:.1f}"), ("SDE", "sde", "{:.1f}"), ("FAP", "fap", "{:.3g}"),
            ("Border", "border_score", "{:.2f}"), ("R (Earth)", "rad_p", "{:.2f}"), ("HZ", "hz", "{}"),
@@ -53,6 +53,14 @@ def read_runs(object_dir):
     if "run" not in candidates.columns:
         return []
     return candidates.sort_values("run").to_dict("records")
+
+
+def _curve_name(curve):
+    """``candidates.csv`` has the number of the curve: 0 is the PDCSAP flux and N the detrend in ``lc_N.csv``."""
+    number = pd.to_numeric(curve, errors="coerce")
+    if pd.isna(number):
+        return curve
+    return "PDCSAP" if number == 0 else f"detrend {int(number)}"
 
 
 def run_sheet_of(object_dir, run):
@@ -85,6 +93,8 @@ def create_search_report(object_dir, object_id):
     runs = read_runs(object_dir)
     if not runs:
         return None
+    for run in runs:
+        run["curve_name"] = _curve_name(run.get("curve"))
     page_width, page_height = landscape(A4)
     width, height = page_width - 2 * MARGIN, page_height - 2 * MARGIN
     title = ParagraphStyle("title", fontName="Helvetica-Bold", fontSize=14, leading=18, textColor=colors.HexColor(INK))
@@ -112,6 +122,9 @@ def create_search_report(object_dir, object_id):
     try:
         SimpleDocTemplate(temporary, pagesize=landscape(A4), leftMargin=MARGIN, rightMargin=MARGIN, topMargin=MARGIN,
                           bottomMargin=MARGIN, title=f"{object_id} search results").build(story)
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(temporary, 0o666 & ~umask)  # mkstemp makes it readable by its owner only
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
