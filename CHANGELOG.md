@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- **The single-transit search (`python -m sherlockpipe.moriarty`) could reject a clean transit because of scattered light hours away from it.**
+  The background was measured in a wide window whose baseline a ramp could bend. It is now measured within two durations of the
+  event (`exoml==1.6.4`, `dearwatson==2.5.4`). On the known transits of the calibration, those lost to the background veto go
+  from 0.87 to 0.58 per cent.
 - **GPU searches (`SEARCH_ENGINE: 'gpu'`) reported wrong statistics.** Every per-transit depth was the mean of all the
   transits (a periodic mask), epochs without data counted as transits, the odd/even mismatch was always about 0, the
   per-transit depths were flux levels instead of ppt, the depth error was too small by about the square root of the number
