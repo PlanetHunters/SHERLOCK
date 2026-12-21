@@ -147,12 +147,15 @@ def write_search_report(object_dir, object_id):
 
 def main(argv=None):
     """Creates the search report of an existing execution: ``python -m sherlockpipe.search.search_report DIR``."""
-    argv = sys.argv[1:] if argv is None else argv
-    if not argv:
-        print("usage: python -m sherlockpipe.search.search_report <execution_dir> [object_id]")
-        return 1
-    object_dir = os.path.abspath(argv[0])
-    object_id = argv[1] if len(argv) > 1 else os.path.basename(object_dir)
+    import argparse
+    parser = argparse.ArgumentParser(prog="python -m sherlockpipe.search.search_report",
+                                     description="Creates the search report PDF of an existing SHERLOCK execution.")
+    parser.add_argument("execution_dir", help="directory of the execution, the one with candidates.csv and the Run_<n> sheets")
+    parser.add_argument("object_id", nargs="?", default=None,
+                        help="name used in the title and the file name (default: the name of the directory)")
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    object_dir = os.path.abspath(args.execution_dir)
+    object_id = args.object_id or os.path.basename(object_dir)
     path = write_search_report(object_dir, object_id)
     print(path or "nothing written")
     return 0 if path else 1

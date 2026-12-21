@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 import pandas as pd
 import pypdfium2
 from matplotlib.figure import Figure
@@ -67,4 +69,6 @@ def test_command_line(tmp_path, capsys):
     object_dir = _execution(tmp_path, [1])
     assert search_report.main([object_dir]) == 0
     assert capsys.readouterr().out.strip().endswith("_search.pdf")
-    assert search_report.main([]) == 1
+    with pytest.raises(SystemExit) as exit_code:
+        search_report.main([])
+    assert exit_code.value.code == 2
