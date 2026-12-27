@@ -68,7 +68,13 @@ class TestsEntrypoints(unittest.TestCase):
         search_dir = results_dir + "TIC305048087_[2]"
         try:
             run_search(properties_dir, False, results_dir, 4)
-            self.assertEquals(19, len(os.listdir(search_dir)))
+            written = set(os.listdir(search_dir))
+            expected = {"1", "TIC305048087_[2]_candidates.log", "TIC305048087_[2]_report.log",
+                        "TIC305048087_[2]_info.pdf", "TIC305048087_[2]_search.pdf", "candidates.csv",
+                        "transits_stats.csv", "properties.yaml", "params_star.csv", "apertures.yaml", "lc.csv",
+                        "lc_0.csv", "lc_1.csv", "lc_data.csv", "lc_predetrends.csv", "detrends", "periodicity",
+                        "rms_mask", "fov"}
+            self.assertEqual(set(), expected - written)
         finally:
             shutil.rmtree(search_dir, ignore_errors=True)
 
