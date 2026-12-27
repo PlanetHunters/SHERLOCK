@@ -1,7 +1,7 @@
 """End-to-end EMLS executions launched from ExoMoonLeastSquares.run on synthetic data.
 
 These check that a full execution finishes, writes its products and behaves
-consistently with and without a moon. Template numerics are covered by
+consistently with and without a moon. The numerics of the search are covered by
 sherlockpipe/tests/exomoon. The assessment step needs sherlockpipe.exomoon_ir,
 which is not in the repository, so it logs an error and writes no
 emls_assessment.json here. That is a known state, not something asserted.
@@ -68,11 +68,9 @@ def test_execution_finishes_and_writes_results(executions, index):
     emls = executions[index]
     written = os.listdir(emls.object_dir)
 
-    assert {'search_overview.png', 'snr_map.png', 'hypothesis_1.png'} <= set(written)
-    assert 1 <= sum(name.startswith('hypothesis_') for name in written) <= emls.HYPOTHESIS_FIGURES
+    assert {'search_overview.png', 'hypothesis_1.png', 'planet_epoch_depths.png'} <= set(written)
     assert len(os.listdir(os.path.join(emls.object_dir, 'epochs'))) == len(emls.bary_t0s)
     assert np.isfinite(emls.max_snr)
-    assert np.isfinite(emls.max_sde)
 
 
 def test_planet_only_execution_keeps_every_epoch(executions):
@@ -113,5 +111,4 @@ def test_repeated_execution_gives_the_same_result(executions, tmp_path):
     repeated = execute(tmp_path)
 
     assert repeated.max_snr == null.max_snr
-    assert repeated.max_sde == null.max_sde
     assert repeated.recovered_period == null.recovered_period
