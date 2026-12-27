@@ -87,9 +87,34 @@ def test_the_biweight_trend_equals_wotan(cadence, window, masked):
     trend = biweight_trend(time, flux, window, mask)
     outside = np.ones(len(time), bool) if mask is None else ~mask
     assert np.array_equal(np.isnan(trend[outside]), np.isnan(expected[outside]))
-    # 1e-6 is the tolerance of the iteration, which a rounding difference may stop one step apart
-    assert np.nanmax(np.abs(trend[outside] - expected[outside])) < 1e-6
-    assert np.nanpercentile(np.abs(trend[outside] - expected[outside]), 99) < 1e-14
+    # to the last bit: the planet fit amplifies a rounding difference in a few targets
+    assert np.array_equal(trend[outside], expected[outside], equal_nan=True)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_a_moon_hidden_by_the_planet_at_every_transit_is_not_missed(seed):
+    """With a period that fits a whole number of times in the planet's, the moon can cross with the planet at every
+    epoch. The planet columns then absorb nearly all of it and the tables are least exact there: the search has to
+    score those hypotheses point by point."""
+    search = Search()
+    search.moving_adaptive_phases, search.moving_phases = True, 8
+    search.grid = np.unique(np.r_[search.grid, search.planet_period / np.arange(5, 60)])
+    rng = np.random.default_rng(seed)
+    prep = dict(prep_for(search, rng, baseline="offset_slope"), max_period=12.0, tau_widest=1.3)
+    period = search.planet_period / (8 + seed)
+    tau = search.moving_taus(prep, [period])[0]
+    moon, _ = search.moving_columns(prep, period, np.array([np.pi / 2]), 1, tau)
+    design, w = prep["design"], prep["weights"]
+    left = moon[0] - design @ (prep["normal_inverse"] @ (design.T @ (w * moon[0])))
+    assert np.sum(w * left ** 2) < 0.1 * np.sum(w * moon[0] ** 2)    # the planet hides it
+    # only what the planet leaves of it, strong enough to be the best hypothesis
+    prep["residual"] = prep["residual"] + 8 * left / np.sqrt(np.sum(w * left ** 2))
+    prep["right"] = design.T @ (w * prep["residual"])
+    prep["k2_max"] = 1.0
+    best = search.moving_scan(prep)
+    turns = search.planet_period / best["period"]
+    assert turns == pytest.approx(round(turns), abs=1e-2)    # hidden too: all these periods look the same
+    assert search.moving_best_snr(prep) == pytest.approx(best["snr"], rel=1e-8)
 
 
 def test_the_gumbel_fit_equals_scipy():

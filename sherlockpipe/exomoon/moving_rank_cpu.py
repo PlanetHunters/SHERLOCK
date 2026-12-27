@@ -10,7 +10,7 @@ and a vectorised version of the exact scan.
 
 How close is "close to the best" is measured in each search: a fixed fraction of the best gain, or a multiple of the
 largest errors seen among the hypotheses scored both ways, whichever is larger, and never fewer than TABLE_LEAST
-hypotheses. The value returned is therefore an exact score; the only approximation is which hypotheses are scored, and
+hypotheses. A moon that the planet hides in every transit gets a wider margin (HIDDEN_MARGIN). The value returned is therefore an exact score; the only approximation is which hypotheses are scored, and
 a wrong choice could only miss the maximum.
 
 `exact_scan` is the scan of the real search: the model and results of `moving._scan_kernel` up to rounding, in loops the
@@ -410,7 +410,7 @@ def _fill_table(tau, omega, n_phase, seg_epoch, seg_start, seg_ns, seg_half, d8,
     themselves (M00, M01, M11) and with the columns of the next phase, so that `_combine` gets the exact products of a
     column interpolated between two phases: the products interpolated on their own do not match the projections that are
     subtracted from them, and the difference is amplified for a moon close to its planet (20 of 67 in gain on
-    KOI-365.01). The first phase is repeated at the end."""
+    KOI-365.01). The last two are M00 before the planet columns are projected out. The first phase is repeated at the end."""
     f4 = np.float32
     n_l, n_s, n, n_g = full.shape[0] - 1, ws.shape[0], len(d8), len(seg_ns)
     c_mid = np.zeros(n, f4); s_mid = np.zeros(n, f4); node = np.zeros(n)
@@ -513,6 +513,7 @@ def _fill_table(tau, omega, n_phase, seg_epoch, seg_start, seg_ns, seg_half, d8,
                 n00 -= x * xh; n01 -= 0.5 * (x * yh + xh * y); n11 -= y * yh
             q = square[e, j]
             q[0] = m00; q[1] = m01; q[2] = m11; q[3] = n00; q[4] = n01; q[5] = n11
+            q[6] = smm[j]; q[7] = smn[j]
             row = linear[e, j]
             row[0] = smr[j]; row[1] = -tau * (c * wcr - s * wsr)
             for a in range(n_s):
@@ -527,14 +528,15 @@ def _add_rows(p, q, wp, wq, out):
         out[i] += wp * p[i] + wq * q[i]
 
 
-def _combine(linear, square, n_table, theta, n_a, n_s, a_max, q_cap, q_per, best_all, acc, gains):
-    """Best gain of one period over its n_a phases, from the tables of the node; gains takes each."""
+def _combine(linear, square, n_table, theta, n_a, n_s, a_max, q_cap, q_per, best_all, acc, gains, share):
+    """Best gain of one period over its n_a phases, from the tables of the node; gains takes each, and share the
+    part of the moon signal that the planet columns do not absorb."""
     f4 = np.float32
     turn = 1.0 / (2 * np.pi)
     best, floor = 0.0, 0.5 * best_all
     for j in range(n_a):
         acc[:] = f4(0.0)
-        m00, m01, m11 = 0.0, 0.0, 0.0
+        m00, m01, m11, whole = 0.0, 0.0, 0.0, 0.0
         for e in range(len(theta)):
             x = theta[e] * turn + j / n_a
             y = (x - np.floor(x)) * n_table
@@ -546,9 +548,11 @@ def _combine(linear, square, n_table, theta, n_a, n_s, a_max, q_cap, q_per, best
             m00 += p * low[0] + r * low[3] + q * high[0]
             m01 += p * low[1] + r * low[4] + q * high[1]
             m11 += p * low[2] + r * low[5] + q * high[2]
+            whole += p * low[6] + r * low[7] + q * high[6]
         for a in range(n_s):
             x, y = float(acc[2 + a]), float(acc[2 + n_s + a])
             m00 -= x * x; m01 -= x * y; m11 -= y * y
+        share[j] = m00 / whole if whole > 0 else 1.0
         gains[j] = _bounded_gain(m00, m11, m01, float(acc[0]), float(acc[1]), a_max, q_cap, q_per, floor)
         best = max(best, gains[j])
     return best
@@ -556,7 +560,7 @@ def _combine(linear, square, n_table, theta, n_a, n_s, a_max, q_cap, q_per, best
 
 def _table_kernel(periods, taus, counts, theta, sense, seg_epoch, seg_start, seg_ns, seg_half, d8, expo, wm, full, ws,
                   wt, tr_lo, tr_hi, q_b, n_e, speed8, b28, u18, u28, i_norm8, a_max, q_max, q_per, shift_max, step,
-                  min_phases, first, gains, out, work):
+                  min_phases, first, gains, out, work, share):
     """Best gain of every period from tables of the epoch contributions at a few periods (nodes).
 
     Within an epoch a small change of the period hardly moves the moon once the phase at the epoch is the same, while
@@ -602,14 +606,14 @@ def _table_kernel(periods, taus, counts, theta, sense, seg_epoch, seg_start, seg
             k = end
             continue
         linear = np.zeros((n_e, n_table + 1, width), np.float32)
-        square = np.zeros((n_e, n_table + 1, 6))
+        square = np.zeros((n_e, n_table + 1, 8))
         _fill_table(taus[middle], sense * 2 * np.pi / periods[middle], n_table, seg_epoch, seg_start, seg_ns, seg_half, d8,
                     expo, dn, wm, full, ws, wt, tr_lo, tr_hi, q_b, speed8, u18, u28, 1.0 - b28, i_norm8, linear, square)
         work[1] += n_table
         for z in range(k, end):
             q_cap = min(q_max, shift_max / taus[z]) if taus[z] > 0 else q_max
             out[z] = _combine(linear, square, n_table, theta[z], counts[z], n_s, a_max, q_cap, q_per, best_all, acc,
-                              gains[first[z]:first[z] + counts[z]])
+                              gains[first[z]:first[z] + counts[z]], share[first[z]:first[z] + counts[z]])
             best_all = max(best_all, out[z])
             work[2] += counts[z]
         k = end
@@ -665,7 +669,7 @@ def compress(epoch_of, dt, expo, nsub, w, r, shared, local, t0col, bin_width):
 def rank_gains(periods, taus, counts, epochs, planet_t0, epoch_of, dt, expo, nsub, w, r, shared, local, t0col, speed,
                impact, u1, u2, i_norm, a_max, q_max, q_per, sense, s_inv, b_mat, d_inv, inv_right, shift_max=np.inf, step=TABLE_STEP,
                bins=BINS_PER_TRANSIT, work=None, detail=None, wanted=None,
-               gains=None, phases=MIN_TABLE_PHASES):
+               gains=None, phases=MIN_TABLE_PHASES, share=None):
     """Approximate best gain of every period over its counts[k] phases: from tables with step > 0, direct otherwise. With
     detail (3, periods) the scan is the exact one, in double precision (see `exact_scan`). gains, when given, takes the
     gain of every hypothesis (period by period), and wanted chooses the ones scored in a direct scan."""
@@ -712,7 +716,7 @@ def rank_gains(periods, taus, counts, epochs, planet_t0, epoch_of, dt, expo, nsu
     first = np.r_[0, np.cumsum(counts)][:-1]
     if step:
         _table_kernel(*kernel, step * 2.0 / speed, phases, first, np.empty(int(np.sum(counts))) if gains is None else gains, out,
-                      work)
+                      work, np.full(int(np.sum(counts)), np.inf) if share is None else share)
     else:
         _rank_kernel(*kernel, first, np.zeros(0, bool) if wanted is None else wanted,
                      np.zeros(0) if gains is None else gains, out, np.zeros((0, 0)) if detail is None else detail,
@@ -732,6 +736,7 @@ TABLE_MARGIN = 0.2      # least margin below the best gain of what is scored aga
 DIRECT_MARGIN = 0.01    # the same after the direct single-precision scores
 TABLE_SAFETY = 2.0      # the margins are at least this many times the ERROR_PERCENTILE of the errors of what is scored again
 DIRECT_SAFETY = 10.0
+HIDDEN_MARGIN = 0.4     # error of the square root of a table gain, times the root of the part of the moon the planet leaves
 ERROR_PERCENTILE = 99.9
 TABLE_LEAST = 3000      # hypotheses scored again after the tables at least, so that their errors are well measured
 
@@ -779,9 +784,15 @@ def best_gain(periods, taus, counts, **scan):
         rank_gains(periods[rows], taus[rows], counts[rows], step=0, bins=0, wanted=wanted, gains=gains, **how, **scan)
         return gains[slot]
 
-    rough = np.empty(first[-1])
-    rank_gains(periods, taus, counts, gains=rough, **scan)
+    rough, share = np.empty(first[-1]), np.full(first[-1], np.inf)
+    rank_gains(periods, taus, counts, gains=rough, share=share, **scan)
     fine = _refine(rough, score, TABLE_MARGIN, TABLE_SAFETY, 0.5, TABLE_LEAST)
+    # A moon hidden by the planet at every transit (its period fits a whole number of times in the planet's) leaves a
+    # small part of its signal, and the error of the tables grows as that part shrinks.
+    reachable = np.sqrt(np.maximum(rough, 0.0)) + HIDDEN_MARGIN / np.sqrt(np.maximum(share, 1e-6))
+    hidden = np.flatnonzero((reachable >= np.sqrt(max(np.max(fine), 0.0))) & np.isneginf(fine))
+    if len(hidden):
+        fine[hidden] = score(hidden)
     final = _refine(fine, lambda index: score(index, detail=np.zeros((3, len(np.unique(period_of[index]))))),
                     DIRECT_MARGIN, DIRECT_SAFETY, 0.05)
     k = int(np.argmax(final))

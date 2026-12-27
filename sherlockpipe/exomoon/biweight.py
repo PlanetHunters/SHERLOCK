@@ -1,16 +1,20 @@
-"""Time-windowed biweight trend, the same estimator as wotan.flatten(method='biweight') (Hippke et al. 2019, AJ 158,
-143), several times faster on one core: the windows are kept sorted while they slide, so the median and the median
-absolute deviation cost a binary search instead of a selection, the points of the trend that the caller does not use
-(the masked ones) are not computed, and the iterations reuse one buffer. The trends agree with wotan to rounding."""
+"""Time-windowed biweight trend, equal to wotan.flatten(method='biweight') (Hippke et al. 2019, AJ 158, 143) and many
+times faster on one core: the windows are kept sorted while they slide, so the median and the median absolute deviation
+cost a binary search instead of a selection, and the points of the trend that the caller does not use (the masked ones)
+are not computed. The trends are the same to the last bit: where the order of the sums could change the rounding, the
+point is computed by wotan's own function. It matters because the planet fit amplifies a change of the last bit in a few
+targets."""
 import numpy as np
 
 try:
     from numba import njit
+    from wotan.location_estimates import location_iter
 except ImportError:
     njit = None
 
-CVAL = 5.0          # wotan's default tuning constant of the biweight, in median absolute deviations
+CVAL = 5          # wotan's default tuning constant of the biweight, in median absolute deviations
 TOLERANCE = 1e-6    # wotan's constants.FTOL
+ROUNDING = 5e-16    # bound of the rounding error of a move of the centre, in median absolute deviations
 
 
 def _kth_deviation(ordered, n, centre, split, k):
@@ -32,7 +36,7 @@ def _kth_deviation(ordered, n, centre, split, k):
     return value
 
 
-def _step(data, centre, inverse):
+def _move(data, centre, inverse):
     top, bottom = 0.0, 0.0
     for i in range(len(data)):
         distance = data[i] - centre
@@ -44,10 +48,26 @@ def _step(data, centre, inverse):
     return top / bottom
 
 
-def _segment_trend(time, flux, used, half_window, trend):
-    """Trend of one segment without gaps at its used points (nan elsewhere)."""
+def _iterate(data, centre, mad):
+    """The iteration of wotan.location_estimates.location_iter from the median and the deviation already known.
+    Returns inf where the last bit is in doubt."""
+    inverse, doubt = 1 / (CVAL * mad), ROUNDING * mad
+    while True:
+        move = _move(data, centre, inverse)
+        previous = centre
+        centre = previous + move
+        # what the sum lost: near half a unit of the last place, a rounding error of the move would change the result
+        lost = abs((previous - centre) + move)
+        if abs(lost - 0.5 * np.spacing(centre)) < doubt or abs(lost - 0.25 * np.spacing(centre)) < doubt:
+            return np.inf
+        if not abs(previous - centre) > TOLERANCE:
+            return centre
+
+
+def _segment_trend(time, flux, used, half_window, trend, data, window):
+    """Trend of one segment without gaps at its used points (nan elsewhere, inf where the last bit is in doubt). data
+    takes the points kept and window the range of them that each trend point uses."""
     size = len(time)
-    data = np.empty(size)
     count = np.zeros(size + 1, np.int64)     # points kept before each index
     for i in range(size):
         # wotan drops the masked points and any negative flux
@@ -83,6 +103,7 @@ def _segment_trend(time, flux, used, half_window, trend):
                 ordered[p] = data[z]
                 n += 1
         first, last = new_first, new_last
+        window[i, 0], window[i, 1] = first, last
         if n <= 0:
             n = 0
             trend[i] = np.nan
@@ -96,19 +117,13 @@ def _segment_trend(time, flux, used, half_window, trend):
         if mad == 0:
             trend[i] = centre
             continue
-        inverse = 1 / (CVAL * mad)
-        window = data[first:last]
-        for _ in range(1000):
-            before = centre
-            centre += _step(window, centre, inverse)
-            if not abs(before - centre) > TOLERANCE:
-                break
-        trend[i] = centre
+        trend[i] = _iterate(data[first:last], centre, mad)
 
 
 if njit is not None:
     _kth_deviation = njit(cache=True)(_kth_deviation)
-    _step = njit(cache=True, fastmath=True, error_model="numpy")(_step)
+    _move = njit(cache=True, fastmath=True, error_model="numpy")(_move)
+    _iterate = njit(cache=True)(_iterate)
     _segment_trend = njit(cache=True)(_segment_trend)
 
 
@@ -127,7 +142,11 @@ def biweight_trend(time, flux, window_length, mask=None):
     cuts = np.r_[0, np.flatnonzero(np.diff(t) > window_length / 2) + 1, len(t)]
     for a, b in zip(cuts[:-1], cuts[1:]):
         if b > a:
-            _segment_trend(t[a:b], f[a:b], used[a:b], window_length / 2, out[a:b])
+            data, window = np.empty(b - a), np.zeros((b - a, 2), np.int64)
+            _segment_trend(t[a:b], f[a:b], used[a:b], window_length / 2, out[a:b], data, window)
+            # called from here, not from the compiled loop: compiled into it, wotan's function rounds in another way
+            for i in np.flatnonzero(np.isposinf(out[a:b])):
+                out[a + i] = location_iter(data[window[i, 0]:window[i, 1]], CVAL, 1)
     out[out == 0] = np.nan
     trend[valid] = out
     return trend
