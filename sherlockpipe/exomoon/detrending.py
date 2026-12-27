@@ -3,7 +3,7 @@
 import logging
 import batman
 import numpy as np
-import wotan
+from sherlockpipe.exomoon.biweight import biweight_trend
 from sherlockpipe.exomoon.constants import R_earth_to_R_sun
 
 
@@ -43,15 +43,13 @@ class Detrending:
         scheme = self.resolved_detrend_mask()
         if scheme == 'none':
             star = flux / self.detrend_planet_flux(time)
-            _, trend = wotan.flatten(time, star, method='biweight', window_length=self.detrend_window,
-                                     return_trend=True)
+            trend = biweight_trend(time, star, self.detrend_window)
             finite = np.isfinite(trend) & (trend > 0)
         else:
             half_width = self.moon_window_half_width() if scheme == 'moon_window' \
                 else self.PLANET_MASK_HALF_WIDTH * self.planet_duration
             mask = self.epoch_distance(time) < half_width
-            _, trend = wotan.flatten(time, flux, method='biweight', window_length=self.detrend_window,
-                                     return_trend=True, mask=mask)
+            trend = biweight_trend(time, flux, self.detrend_window, mask)
             # Inside a mask the biweight only sees one side of the window, which is noisy; the
             # trend there is the straight line between the mask edges instead.
             finite = np.isfinite(trend) & (trend > 0) & ~mask

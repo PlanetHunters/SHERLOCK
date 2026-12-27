@@ -167,6 +167,24 @@ def _bounded_best(m00, m11, m01, v0, v1, a_max, q_max, q_per):
     return best_g, best_a, best_q
 
 
+def _grid_periods(min_period, max_period, baseline, max_step, phases, max_phases, tau_widest, duration):
+    """The period loop of `moving_grid`, with the phase count of `moving_phase_need` (tau_widest 0: fixed phases)."""
+    periods, size = np.empty(1024), 0
+    period = min_period
+    while period <= max_period:
+        if size == len(periods):
+            periods = np.append(periods, np.empty(size))
+        periods[size] = period
+        size += 1
+        count = phases
+        if tau_widest > 0:
+            need = 8 * np.pi * (tau_widest * (period / max_period) ** (2 / 3)) / duration
+            count = int(min(max(2 ** np.ceil(np.log2(max(need, 1.0))), phases), max_phases))
+        step = period / (count * baseline) if baseline > 0 else max_step
+        period *= 1 + min(step, max_step)
+    return periods[:size].copy()
+
+
 def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_of, dt, expo, nsub, w, r, shared,
                  local, t0col, speed, impact, u1, u2, i_norm, a_max, q_max, q_per, sense, s_inv, b_mat, d_inv,
                  inv_right, shift_max=np.inf):
@@ -322,6 +340,7 @@ def _scan_kernel(periods, taus, cos_alpha, sin_alpha, epochs, planet_t0, epoch_o
 if njit is not None:
     _gain2 = njit(cache=True)(_gain2)
     _bounded_best = njit(cache=True)(_bounded_best)
+    _grid_periods = njit(cache=True)(_grid_periods)
     _scan_kernel = njit(cache=True, fastmath=True)(_scan_kernel)
 
 
@@ -576,6 +595,13 @@ class MovingMoonSearch:
                                                   self.planet_radius, self.max_radius)
         epochs = self.moving_epochs()
         baseline = float(epochs[-1] - epochs[0]) if len(epochs) > 1 else 0.0
+        if njit is not None:
+            adaptive = tau_widest is not None and getattr(self, "moving_adaptive_phases", False) \
+                and self.planet_duration > 0
+            grid = _grid_periods(float(min_period), float(max_period), baseline, float(self.MOVING_MAX_STEP), phases,
+                                 max(phases, int(getattr(self, "moving_max_phases", 128))),
+                                 float(tau_widest) if adaptive else 0.0, float(self.planet_duration or 0.0))
+            return grid, np.linspace(0, 2 * np.pi, phases, endpoint=False)
         periods = []
         period = min_period
         while period <= max_period:
@@ -694,6 +720,10 @@ class MovingMoonSearch:
                 # CPU kernel, which gives the same results.
                 moving_gpu.disable(f"{type(error).__name__}: {error}")
                 logging.warning("Moving scan on the GPU failed (%s); this process continues on the CPU", error)
+        if getattr(self, "moving_fast", True):
+            from sherlockpipe.exomoon import moving_rank_cpu
+            return moving_rank_cpu.exact_scan(np.asarray(periods, float), taus, np.full(len(taus), len(alphas)),
+                                              **self.moving_kernel_inputs(prep, sense))
         return _scan_kernel(
             np.asarray(periods, float), taus, np.cos(alphas), np.sin(alphas), np.asarray(prep["epochs"], float),
             float(self.planet_t0), np.asarray(prep["epoch_of"], np.int64), np.ascontiguousarray(prep["dt"]),
@@ -703,6 +733,18 @@ class MovingMoonSearch:
             np.ascontiguousarray(prep["t0_column"]), float(prep["speed"]), float(prep["impact"]), float(u1),
             float(u2), float(1 - u1 / 3 - u2 / 6), float(prep["k2_max"]), float(prep["q_max"]),
             float(prep["q_per_k15"]), float(sense), *schur, float(prep.get("shift_max", np.inf)))
+
+    def moving_kernel_inputs(self, prep, sense):
+        """The prepared curve as the keyword arguments of the scans of `moving_rank_cpu`."""
+        u1, u2 = prep["u"]
+        s_inv, b_mat, d_inv, inv_right = self.moving_schur(prep)
+        return dict(epochs=np.asarray(prep["epochs"], float), planet_t0=float(self.planet_t0),
+                    epoch_of=prep["epoch_of"], dt=prep["dt"], expo=prep["expo"], nsub=prep["nsub"], w=prep["weights"],
+                    r=prep["residual"], shared=prep["shared"], local=prep["local"], t0col=prep["t0_column"],
+                    speed=float(prep["speed"]), impact=float(prep["impact"]), u1=float(u1), u2=float(u2),
+                    i_norm=float(1 - u1 / 3 - u2 / 6), a_max=float(prep["k2_max"]), q_max=float(prep["q_max"]),
+                    q_per=float(prep["q_per_k15"]), sense=float(sense), s_inv=s_inv, b_mat=b_mat, d_inv=d_inv,
+                    inv_right=inv_right, shift_max=float(prep.get("shift_max", np.inf)))
 
     def moving_use_gpu(self, prep=None):
         """Whether the scan runs on the GPU (`moving_gpu`): moving_device 'gpu' or 'auto' and numba-cuda with a GPU.
@@ -827,6 +869,36 @@ class MovingMoonSearch:
                 q[target[better]] = amps_q[better]
                 sense_of[target[better]] = sense
         return gain, alpha, k2, q, sense_of
+
+    def moving_ranks_nulls(self):
+        """Whether the null and scrambled searches use the fast ranking of `moving_best_snr` (on the CPU)."""
+        return njit is not None and not getattr(self, "moving_numpy", False) and bool(getattr(self, "moving_fast", True))
+
+    def moving_best_snr(self, prep):
+        """SNR of the best hypothesis of the grid, the one `moving_scan` gives (nan without a search).
+
+        The null and the scrambled searches need nothing else, so the grid is ranked first with the fast approximate
+        gains of `moving_rank_cpu` and only the periods that can hold the best one go through the exact kernel, which
+        gives the SNR returned. moving_fast False scores the whole grid with `_scan_kernel`."""
+        if prep is None or not self.moving_ranks_nulls():
+            moving = self.moving_scan(prep)
+            return np.nan if moving is None else float(moving["snr"])
+        from sherlockpipe.exomoon import moving_rank_cpu
+        periods, _ = self.moving_grid(prep["max_period"], prep.get("tau_widest"))
+        best = -np.inf
+        for sense in self.moving_senses():
+            searched = self.moving_sense_periods(prep, periods, sense) if len(periods) else periods
+            if len(searched) == 0:
+                continue
+            taus = self.moving_taus(prep, searched)
+            counts = self.moving_phase_count(taus)
+
+            gain, _, _ = moving_rank_cpu.best_gain(
+                searched, taus, counts, **self.moving_kernel_inputs(prep, sense))
+            best = max(best, gain)
+        if not np.isfinite(best):
+            return np.nan
+        return float(np.sqrt(max(best, 0.0)) / float(getattr(self, "red_noise_factor", 1.0) or 1.0))
 
     def moving_scan(self, prep):
         """Search the moving-moon grid; return {snr, period, alpha, sense, k2, q, hypotheses, periods, ...} or None.

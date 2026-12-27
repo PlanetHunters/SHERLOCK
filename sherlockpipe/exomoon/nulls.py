@@ -11,6 +11,7 @@ import math
 import numpy as np
 from scipy import stats
 from sherlockpipe.exomoon.constants import AU_TO_RSUN, R_earth_to_R_sun
+from sherlockpipe.exomoon.gumbel import gumbel_fit, gumbel_sf
 
 
 MIN_NULL_RUNS = 20
@@ -188,14 +189,16 @@ class NullDistribution:
 
     def parallel_nulls(self):
         """True when the null and scrambled searches run several at once, one per process: more than one CPU, not
-        already inside a worker process, and the moving scan on the CPU. The curves (and scrambled phases) are drawn
+        already inside a worker process, and a null search on the CPU. The curves (and scrambled phases) are drawn
         in the same order as in series and the sequential stops are applied in that order, so the SNRs and the
         stopping point are those of the serial run; a batch can only compute a few searches past the stop, which are
-        discarded. With the moving scan on the GPU the nulls run in this process: a forked worker cannot use the CUDA
-        context of its parent, and spawned workers would rerun the caller's script; run several targets at once to
-        use the CPUs."""
+        discarded. The fast null search (`moving_best_snr`) runs on the CPU, also when the real search uses the GPU.
+        Without it, and with the moving scan on the GPU, the nulls run in this process: a forked worker cannot use the
+        CUDA context of its parent, and spawned workers would rerun the caller's script; run several targets at once
+        to use the CPUs."""
         cpus = getattr(self, "cpus", 1) or 1
-        return bool(cpus > 1 and not multiprocessing.current_process().daemon and not self.moving_use_gpu())
+        return bool(cpus > 1 and not multiprocessing.current_process().daemon
+                    and (self.moving_ranks_nulls() or not self.moving_use_gpu()))
 
     def null_planet_params(self):
         """Return the fitted planet model that the null searches inject and subtract."""
@@ -239,8 +242,7 @@ class NullDistribution:
                 null.time, null.flux, null.flux_err, null.bary_t0s, np.max(null.planet_mass_grid))
             before_subtraction = (null.time, null.flux, null.flux_err)
             null.subtract_planet_transit(null.time, null.flux, null.flux_err, mode=self.subtract_mode)
-            moving = null.moving_scan(null.moving_prepare(*before_subtraction))
-        return np.nan if moving is None else float(moving["snr"])
+            return null.moving_best_snr(null.moving_prepare(*before_subtraction))
 
     def run_nulls(self, before_trim, observed_snr=None):
         """Return the null distribution of the detection SNR from null_runs pseudo-epoch searches (audit item H10).
@@ -442,8 +444,8 @@ class NullDistribution:
         for _ in range(FAP_BOOTSTRAP_SAMPLES):
             sample = rng.choice(nulls, len(nulls))
             try:
-                loc, scale = stats.gumbel_r.fit(sample)
-                faps.append(float(stats.gumbel_r.sf(snr, loc, scale)) if scale > 0 else np.nan)
+                loc, scale = gumbel_fit(sample)
+                faps.append(gumbel_sf(snr, loc, scale) if scale > 0 else np.nan)
             except Exception:
                 faps.append(np.nan)
         faps = np.array(faps)
@@ -589,8 +591,7 @@ class NullDistribution:
         the epochs that set the moon phase permuted by order, so the planet columns and the data of every epoch stay
         and only the moon orbit loses its coherence. phase_map is kept for the record of the permutation."""
         prep = getattr(self, "moving_prep", None)
-        moving = None if prep is None else self.moving_scan(scrambled_moving_prep(prep, order))
-        return np.nan if moving is None else float(moving["snr"])
+        return np.nan if prep is None else self.moving_best_snr(scrambled_moving_prep(prep, order))
 
     def assess_scrambled_false_alarm(self, snr):
         """Set scramble_fap, scramble_fap_empirical, scramble_fap_upper and scramble_passed for an SNR.

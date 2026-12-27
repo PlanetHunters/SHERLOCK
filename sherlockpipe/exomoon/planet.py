@@ -430,7 +430,8 @@ class PlanetModel(TransitFits, TimingPrior, PlanetFigures):
         rp_err = self.planet_radius_err / LcbuilderHelper.convert_from_to(self.star_radius, u.R_sun, u.R_earth)
         duration_window = self.planet_duration * 2
         flux, flux_err = self.normalise_epochs(time, flux, flux_err)
-        fold = self.fold_epochs(time, flux, flux_err, duration_window)
+        # The nulls keep the shape of the real fit (skip_fold_fit): they need neither the fold nor its fit's start.
+        fold = None if self.skip_fold_fit else self.fold_epochs(time, flux, flux_err, duration_window)
         fold_bounds = None
         if fold is not None:
             start_params, fold_guess, fold_bounds = self.fold_fit_start(params, fold, rp_err, duration_window)
