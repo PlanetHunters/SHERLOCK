@@ -20,6 +20,10 @@
 
 ### Fixed
 
+- The catalogs of objects of interest (TOIs, CTOIs, KOIs, K2) were overwritten before the answer of the service was checked, so an
+  error page replaced the good copy in `.sherlockpipe/` and the next search that used it failed. Now the answer must be the expected
+  table; otherwise the previous copy is kept, and without one the other catalogs are loaded.
+- The release runs a failed network test again, twice at most, as the nightly tests did.
 - Exomoon detrending: the docstring of `resolved_detrend_mask` gives the costs of the two masks measured with the current code on
   Kepler-1514 b (whole window: 3.4 times more variability on the moon-transit time scale; planet only: 34-42 % of a moon outside the
   mask absorbed by the biweight), instead of November numbers. No change in behaviour.
