@@ -70,34 +70,6 @@ def test_moon_offset_matches_pandora(b, moon_period):
     assert offset == pytest.approx(crossing, rel=0.01)
 
 
-@pytest.mark.parametrize('b', [0.0, 0.5, 0.8])
-def test_search_hypotheses_use_the_moon_offset(tmp_path, b):
-    emls = system(tmp_path)
-    emls.planet_impact_param = b
-
-    inputs = run_to_search(emls)
-
-    a_planet = SMA * AU_TO_RSUN
-    for item in inputs[::97]:
-        tau = ExoMoonLeastSquares.compute_moon_ts(0.0, item.half_moon_orbit_transit_duration,
-                                                  item.half_moon_transit_duration)
-        a_moon = ExoMoonLeastSquares.compute_semimajor_axis(300.0 * M_earth_to_M_sun, item.moon_period) * AU_TO_RSUN
-        # The speed is the chord over the input T14, a straight-line crossing, so it agrees with
-        # the circular 2 pi a / P to (R* / a)^2 / 6, below 1e-3 here.
-        assert tau == pytest.approx(a_moon * PERIOD / (2 * np.pi * a_planet), rel=1e-3)
-
-
-def test_data_window_holds_the_widest_moon_transit(tmp_path):
-    emls = system(tmp_path)
-    emls.planet_impact_param = 0.5
-
-    inputs = run_to_search(emls)
-
-    widest = max(inputs, key=lambda item: item.moon_period)
-    tau = ExoMoonLeastSquares.compute_moon_ts(0.0, widest.half_moon_orbit_transit_duration,
-                                              widest.half_moon_transit_duration)
-    assert widest.half_moon_max_orbit_transit_duration >= tau + widest.half_moon_transit_duration - 1e-12
-
 
 # --- H4: depth against the out-of-window level -------------------------------------------------------------------
 
@@ -131,38 +103,8 @@ def guard_duration():
     return PERIOD / np.pi * np.arcsin((1 + rp) / (SMA * AU_TO_RSUN))
 
 
-def test_snr_on_noise_has_no_clipping_bias(tmp_path):
-    emls = system(tmp_path)
-    inputs = run_to_search(emls)
-    hypothesis = inputs[len(inputs) // 2]
-    time = np.concatenate([t0 + np.arange(-2.0, 2.0, 5 / 86400) for t0 in emls.bary_t0s])
-    emls.time = time
-    emls.flux_err = np.full(len(time), 1e-3)
-    snrs = []
-    for seed in range(150):
-        emls.flux = 1 + np.random.default_rng(seed).normal(0, 1e-3, len(time))
-        snrs.append(emls.search(hypothesis)[3])
-
-    in_window = emls.search(hypothesis, return_lc=True)[5]
-    assert len(in_window) > 2e4
-    assert abs(np.mean(snrs)) < 2 * np.std(snrs) / np.sqrt(len(snrs))
-
 
 # --- G15: alpha reference epoch ----------------------------------------------------------------------------------
-
-def test_alpha_keeps_its_reference_when_the_first_epoch_is_missing(tmp_path):
-    t0s, time, flux, flux_err, duration, params = guard.planet_curve(3)
-    flux = guard.with_moon(flux, time, t0s, params, 3.0)
-    keep = np.abs(time - t0s[0]) > 3.5
-    emls = guard.build(flux[keep], time[keep], flux_err[keep], tmp_path, t0s, duration)
-    assert emls.bary_t0s[0] == t0s[1]
-
-    emls.run()
-
-    assert abs(emls.recovered_period - guard.moon_period()) / guard.moon_period() < 0.01
-    assert angular_error(emls.recovered_alpha, guard.MOON_ALPHA) < ALPHA_STEP
-    true_times = guard_moon_times(t0s)[1:]
-    assert np.median(np.abs(np.array(emls.recovered_t0s) - true_times)) < 0.05
 
 
 def guard_moon_times(t0s):
@@ -206,49 +148,6 @@ def test_epoch_without_injected_dip_keeps_the_pairing(tmp_path):
 
 
 # --- E4: NaN SNR in one alpha bin --------------------------------------------------------------------------------
-
-def test_refine_alpha_ignores_a_nan_cell():
-    alpha = np.linspace(0, 2 * np.pi - ALPHA_STEP, 25)
-    column = (1 - np.cos(alpha - alpha[10]))[:, None]
-    column[0, 0] = np.nan
-
-    refined = ExoMoonLeastSquares.refine_alpha(alpha, column)
-
-    assert refined[0, 0] == pytest.approx(alpha[10], abs=1e-6)
-
-
-def test_refine_alpha_does_not_fit_through_a_nan_neighbour():
-    alpha = np.linspace(0, 2 * np.pi - ALPHA_STEP, 25)
-    column = (1 - np.cos(alpha - alpha[10]))[:, None]
-    column[11, 0] = np.nan
-
-    refined = ExoMoonLeastSquares.refine_alpha(alpha, column)
-
-    assert np.isfinite(refined[0, 0])
-
-
-def test_nan_snr_in_the_first_alpha_bin_keeps_the_period(tmp_path, caplog):
-    t0s, time, flux, flux_err, duration, params = guard.planet_curve(3)
-    flux = guard.with_moon(flux, time, t0s, params, 3.0)
-    emls = guard.build(flux, time, flux_err, tmp_path, t0s, duration)
-    real_search = ExoMoonLeastSquares.search
-
-    def search_with_empty_first_bin(self, search_input, return_lc=False):
-        result = real_search(self, search_input, return_lc)
-        if search_input.moon_alpha == 0.0 and not return_lc:
-            return result[:3] + (np.nan,) + result[4:]
-        return result
-
-    with mock.patch.object(exomoon.search, 'Pool', SerialPool), \
-            mock.patch.object(ExoMoonLeastSquares, 'search', search_with_empty_first_bin), \
-            caplog.at_level('WARNING'):
-        emls.run()
-
-    expected = f"{guard.PERIOD_GRID}/{guard.PERIOD_GRID * 25} scenarios had no in-window or out-of-window data"
-    assert any(expected in record.getMessage() for record in caplog.records)
-    assert np.isfinite(emls.recovered_alpha)
-    assert abs(emls.recovered_period - guard.moon_period()) / guard.moon_period() < 0.01
-    assert angular_error(emls.recovered_alpha, guard.MOON_ALPHA) < ALPHA_STEP
 
 
 # --- B7: T14 from model contact times ----------------------------------------------------------------------------

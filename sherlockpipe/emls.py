@@ -1,10 +1,20 @@
 """Command line entrypoint for the EMLS exomoon search on a SHERLOCK results directory.
 
-Example: ``python -m sherlockpipe.emls --candidate 3 --mask_candidates 1 2 4``
+Example: ``python -m sherlockpipe.emls --candidate 3 --exposure_time auto --mask_candidates 1 2 4``
 """
-from argparse import ArgumentParser
+from argparse import ArgumentParser, ArgumentTypeError
 
 from sherlockpipe.exomoon.run import run_emls
+
+
+def exposure_time_argument(value):
+    """--exposure_time: 'auto', 'none' or a number of seconds (see run_emls)."""
+    if value.lower() in ("auto", "none"):
+        return value.lower()
+    try:
+        return float(value)
+    except ValueError:
+        raise ArgumentTypeError(f"--exposure_time must be 'auto', 'none' or seconds, got {value!r}")
 
 
 def parse_args(argv=None):
@@ -20,16 +30,19 @@ def parse_args(argv=None):
                     help="Smallest moon radius in Earth radii. Default: planet radius / 20.")
     ap.add_argument('--max_moon_radius', type=float, default=None,
                     help="Largest moon radius in Earth radii. Default: planet radius / 2.")
-    ap.add_argument('--period_grid_size', type=int, default=10000, help="Number of moon periods searched.")
-    ap.add_argument('--radius_grid_size', type=int, default=20, help="Number of moon radius templates.")
     ap.add_argument('--curve', type=int, default=None,
                     help="SHERLOCK curve number (lc_<curve>.csv), used as is unless 0. Default: lc_0.csv, the curve "
                          "before SHERLOCK detrending, detrended by EMLS with the moon windows masked.")
     ap.add_argument('--lc_file', default=None, help="Light curve CSV (time, flux, flux_err). Overrides --curve.")
     ap.add_argument('--no_fit', dest='use_fit', action='store_false',
                     help="Ignore the fit_[n] results even if they exist.")
-    ap.add_argument('--exposure_time', type=float, default=None,
-                    help="Exposure time in seconds. Default: the median point spacing of the light curve.")
+    ap.add_argument('--exposure_time', type=exposure_time_argument, required=True,
+                    help="Required: how long each point integrates. 'auto': the median point spacing of the light "
+                         "curve, for mission data whose exposure spans the cadence (Kepler, TESS); 'none': an "
+                         "instantaneous model, for curves evaluated at their time stamps (e.g. simulations injected "
+                         "with Pandora's default supersampling_factor = 1); or the exposure in seconds. The planet "
+                         "model, the moon templates and the null curves are averaged over it; a wrong exposure leaves "
+                         "a planet residual that can pass as a moon.")
     ap.add_argument('--max_moon_density', type=float, default=5.5, help="Maximum moon density in g/cm3.")
     ap.add_argument('--subtract_mode', choices=['subtract', 'mask'], default='subtract',
                     help="Whether the planet transit is subtracted or masked.")
@@ -67,14 +80,27 @@ def parse_args(argv=None):
     ap.add_argument('--fix_impact_param', action='store_true',
                     help="Keep the impact parameter in the planet fold fit instead of fitting it.")
     ap.add_argument('--cpus', type=int, default=None, help="The number of CPU cores to be used.")
+    ap.add_argument('--null_clear_fap', type=float, default=1e-3,
+                    help="Stop the null and scrambled searches once the signal is clear: none of at least 20 reaches "
+                         "the observed SNR and the upper false-alarm probability is below this value. 0 runs them all.")
+    ap.add_argument('--moving_device', default='cpu', choices=['cpu', 'gpu', 'auto'],
+                    help="Where the moving-moon scan runs: cpu (default), gpu (needs numba-cuda and a CUDA GPU; the CPU "
+                         "when none is usable) or auto. The results agree up to rounding.")
+    ap.add_argument('--no_figures', action='store_true',
+                    help="Fast mode: draw no figure and write no report (same results and emls_results.json).")
+    ap.add_argument('--exclude_epochs', type=float, nargs='+', default=None,
+                    help="Mid-times (days, light-curve time) of planet transits to leave out, for example one cut by "
+                         "a data edge; each epoch and the points nearest to it are removed before the search.")
     return ap.parse_args(argv)
 
 
 if __name__ == '__main__':
     args = parse_args()
     run_emls(args.object_dir, args.candidate, args.mask_candidates, args.planet_mass, args.min_moon_radius,
-             args.max_moon_radius, args.period_grid_size, args.radius_grid_size, args.cpus, args.curve, args.lc_file,
+             args.max_moon_radius, args.cpus, args.curve, args.lc_file,
              args.use_fit, args.max_moon_density, args.subtract_mode, args.exposure_time, args.ttv_prior_minutes,
              args.null_runs, args.fap_threshold, args.detrend_window, args.detrend_mask, args.impact_param,
              args.fix_impact_param, args.null_stop_fap or None, args.scramble_runs,
-             args.scramble_trigger_fap or None)
+             args.scramble_trigger_fap or None, exclude_epochs=args.exclude_epochs,
+             null_clear_fap=args.null_clear_fap or None, moving_device=args.moving_device,
+             figures=not args.no_figures)

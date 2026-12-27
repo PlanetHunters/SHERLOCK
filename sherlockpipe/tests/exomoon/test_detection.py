@@ -35,9 +35,9 @@ def continuous_curve(seed, epochs=6, moon_radius=None):
     return t0s, time, flux, np.full(len(time), guard.NOISE), duration
 
 
-def null_search(tmp_path, moon_radius=None, null_runs=30):
+def null_search(tmp_path, moon_radius=None, null_runs=30, **kwargs):
     t0s, time, flux, flux_err, duration = continuous_curve(3, moon_radius=moon_radius)
-    emls = guard.build(flux, time, flux_err, tmp_path, t0s, duration)
+    emls = guard.build(flux, time, flux_err, tmp_path, t0s, duration, **kwargs)
     emls.null_runs = null_runs
     emls.run()
     return emls
@@ -45,33 +45,11 @@ def null_search(tmp_path, moon_radius=None, null_runs=30):
 
 # --- H7 / H8: one hypothesis -------------------------------------------------------------------------------------
 
-def test_best_hypothesis_is_the_grid_maximum(tmp_path):
-    t0s, time, flux, flux_err, duration, _ = guard.planet_curve(3)
-    emls = guard.build(flux, time, flux_err, tmp_path, t0s, duration)
-    periods, alphas = np.array([1.0, 2.0, 3.0]), np.array([0.0, 1.0])
-    matrix = np.array([[1.0, np.nan, 2.0], [0.5, 4.0, 1.0]])
-    emls.search = lambda search_input, return_lc=False: (0, 0, 0, -np.inf, False)  # refinement never wins
-
-    assert emls.select_best(periods, alphas, matrix) == (1, 2.0, 1.0, 4.0)
-    assert emls.select_best(periods, alphas, np.full((2, 3), np.nan)) is None
-
 
 @pytest.fixture(scope='module')
 def moon_run(tmp_path_factory):
-    return guard.execute(tmp_path_factory.mktemp('moon'), moon_radius=3.0)
+    return guard.execute(tmp_path_factory.mktemp('moon'), moon_radius=3.0, exposure_time='auto')  # module scope: old default
 
-
-@pytest.mark.slow
-def test_reported_statistics_come_from_one_search(moon_run):
-    emls = moon_run
-    # The selected (P, alpha) reproduces the reported SNR and radius in a single search call.
-    grid_max = emls.max_moon_period(emls.planet_mass)
-    best = emls.search_input(emls.recovered_period, emls.recovered_alpha, emls.planet_mass, grid_max,
-                             emls.planet_impact_param)
-    result = emls.search(best, return_lc=True)
-    assert result[3] == pytest.approx(emls.max_snr, rel=1e-9)
-    assert result[2] == pytest.approx(emls.best_snr_radius, rel=1e-9)
-    assert emls.sde is not None and emls.sde > 0
 
 
 # --- H10: false-alarm probability --------------------------------------------------------------------------------
@@ -195,12 +173,12 @@ def test_no_upper_value_without_enough_nulls(tmp_path):
 
 @pytest.fixture(scope='module')
 def noise_with_nulls(tmp_path_factory):
-    return null_search(tmp_path_factory.mktemp('noise_nulls'))
+    return null_search(tmp_path_factory.mktemp('noise_nulls'), exposure_time='auto')  # module scope: old default
 
 
 @pytest.fixture(scope='module')
 def moon_with_nulls(tmp_path_factory):
-    return null_search(tmp_path_factory.mktemp('moon_nulls'), moon_radius=3.0)
+    return null_search(tmp_path_factory.mktemp('moon_nulls'), moon_radius=3.0, exposure_time='auto')
 
 
 @pytest.mark.slow
@@ -220,9 +198,11 @@ def test_noise_is_not_a_detection(noise_with_nulls):
 def test_moon_is_a_detection(moon_with_nulls):
     emls = moon_with_nulls
     assert emls.max_snr > 10
-    assert emls.null_stopped_early is False and len(emls.null_snrs) == 30
+    # The signal is clear after the first 20 nulls, so the other 10 are not run (null_clear_fap).
+    assert emls.null_stopped_early is False and emls.null_stopped_clear is True
+    assert len(emls.null_snrs) == exomoon.MIN_NULL_RUNS
     assert emls.fap < 1e-6
-    assert emls.fap_empirical == pytest.approx(1 / 31)
+    assert emls.fap_empirical == pytest.approx(1 / (exomoon.MIN_NULL_RUNS + 1))
     assert emls.detected is True
     assert emls.single_event is False
 
@@ -255,6 +235,43 @@ def test_a_sequential_stop_never_changes_the_full_null_verdict():
                 assert stats.gumbel_r.sf(observed, *stats.gumbel_r.fit(nulls[:n])) > 0.01
                 break
     assert stops > 500
+
+
+def test_nulls_stop_when_the_signal_is_clear(tmp_path):
+    emls = gumbel_nulls(tmp_path, 40)
+    nulls = list(emls.null_snrs)
+    clear = exomoon.nulls.MIN_CLEAR_NULL_RUNS
+    assert emls.null_is_clear(nulls[:clear], 12.0)
+    assert not emls.null_is_clear(nulls[:clear - 1], 12.0)  # too few nulls yet
+    assert not emls.null_is_clear(nulls[:clear - 1] + [12.5], 12.0)  # one null reaches the observed SNR
+    assert not emls.null_is_clear(nulls[:clear], 4.5)  # not clear: the upper fap is not below 1e-3
+    assert not emls.null_is_clear(nulls[:clear], np.nan)
+    emls.null_clear_fap = None
+    assert not emls.null_is_clear(nulls[:clear], 12.0)
+
+
+def test_a_clear_stop_never_changes_the_full_null_verdict(tmp_path, monkeypatch):
+    """Whenever the nulls stop as clear, all 100 nulls would also have given a detection (fap_upper < 0.01)."""
+    monkeypatch.setattr(exomoon.nulls, "FAP_BOOTSTRAP_SAMPLES", 200)
+    emls = gumbel_nulls(tmp_path, 0)
+    rng = np.random.default_rng(6)
+    clear = exomoon.nulls.MIN_CLEAR_NULL_RUNS
+    stops = 0
+    for _ in range(60):
+        nulls = list(stats.gumbel_r.rvs(loc=4.0, scale=0.5, size=100, random_state=rng))
+        observed = rng.uniform(6.0, 12.0)
+        if emls.null_is_clear(nulls[:clear], observed):
+            stops += 1
+            upper, _ = emls.false_alarm_upper(observed, nulls)
+            assert upper < emls.fap_threshold
+    assert stops > 20
+
+
+def test_the_clear_value_must_be_below_the_detection_threshold(tmp_path):
+    t0s, time, flux, flux_err, duration, _ = guard.planet_curve(3)
+    with pytest.raises(ValueError, match="null_clear_fap"):
+        guard.build(flux, time, flux_err, tmp_path, t0s, duration, null_clear_fap=0.05)
+    assert guard.build(flux, time, flux_err, tmp_path, t0s, duration, null_clear_fap=None).null_clear_fap is None
 
 
 def test_the_stop_value_must_be_above_the_detection_threshold(tmp_path):

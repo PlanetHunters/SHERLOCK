@@ -152,7 +152,7 @@ def build_emls(out, cpus, planet, star, time, flux, flux_err, t0, null_runs, exp
         planet["planet_semimajor_axis"], planet["planet_inc"], planet["planet_inc_err"], planet["planet_ecc"],
         planet["planet_ecc_err"], planet["planet_arg_periastron"], planet["planet_impact_param"],
         planet["min_radius"], planet["max_radius"], epochs_in_span(t0, planet["planet_period"], time),
-        time, flux, flux_err, 5.5, period_grid_size=10000, radius_grid_size=20, subtract_mode="subtract",
+        time, flux, flux_err, 5.5, subtract_mode="subtract",
         fit_rp_per_transit=False, min_transit_completeness=0.75, max_subtraction_rms_ratio=1.5,
         null_runs=null_runs, detrend_window=3 * planet["planet_duration"], detrend_mask="auto",
         exposure_time=exposure_time)

@@ -33,7 +33,7 @@ by the search (the injection and recovery does not read it: it has its own prope
      - ``python3 -m sherlockpipe.plan --candidate N --observatories obs.csv``
      - :doc:`plan-module`
    * - Exomoon search (EMLS)
-     - ``python3 -m sherlockpipe.emls --candidate N``
+     - ``python3 -m sherlockpipe.emls --candidate N --exposure_time auto``
      - :doc:`exomoon-module`
    * - Single transits (MORIARTY)
      - ``python3 -m sherlockpipe.moriarty``

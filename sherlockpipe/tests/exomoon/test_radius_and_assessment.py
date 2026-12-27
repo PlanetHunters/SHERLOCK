@@ -7,6 +7,8 @@ the run states that no false-alarm assessment is applied instead of logging a tr
 import logging
 import os
 
+import pytest
+
 from sherlockpipe.tests.exomoon import test_search_integrity as guard
 
 MAX_RADIUS = 4.0  # the guard system searches moons of 1-4 R_earth
@@ -97,3 +99,33 @@ def test_moon_below_the_tidal_survival_radius_is_not_warned(tmp_path, caplog, mo
     messages = [record.getMessage() for record in caplog.records]
     assert not any('survive tidal migration' in message or 'survives tidal migration' in message
                    for message in messages)
+
+
+def test_measured_radius_has_an_error_and_the_dip_carries_an_injected_moon(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING):
+        emls = guard.execute(tmp_path, moon_radius=3.0)
+
+    assert 0 < emls.best_snr_radius_err < emls.best_snr_radius
+    assert emls.best_snr_radius_upper > emls.best_snr_radius
+    assert emls.moon_dip_fraction >= 0.5
+    assert not any('planet wobble carries' in record.getMessage() for record in caplog.records)
+
+
+def test_no_dip_is_reported_as_an_upper_limit_not_as_zero():
+    from types import SimpleNamespace
+    from sherlockpipe.exomoon.report import _radius_text
+    assert _radius_text(SimpleNamespace(best_snr_radius=0.0, best_snr_radius_err=float("nan"),
+                                        best_snr_radius_upper=2.17)) == "no dip, < 2.17 R_earth (2 sigma)"
+    assert _radius_text(SimpleNamespace(best_snr_radius=1.45, best_snr_radius_err=0.16,
+                                        best_snr_radius_upper=1.86)) == "1.45 +- 0.16 R_earth"
+
+
+def test_a_signal_the_wobble_carries_has_no_dip_share():
+    """A brightening where the moon should dip (v0 < 0) with a planet shift pattern (v1 > 0), as on Kepler-108 c: the
+    joint bounded fit still finds a signal, through the smallest moon the wobble bound allows, the dip alone none."""
+    from sherlockpipe.exomoon.moving import _bounded_best
+    m00, m11, m01, v0, v1 = 1.0e8, 50.0, -5.0e3, -2.0e4, 400.0
+    joint = _bounded_best(m00, m11, m01, v0, v1, 3e-4, 0.2, 2e5)
+    dip = _bounded_best(m00, 0.0, 0.0, v0, 0.0, 3e-4, 0.0, 2e5)
+    assert joint[0] > 0 and joint[2] > 0 and joint[2] == pytest.approx(min(0.2, 2e5 * joint[1] ** 1.5), rel=1e-6)
+    assert dip[0] == 0.0

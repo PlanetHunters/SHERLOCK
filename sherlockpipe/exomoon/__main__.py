@@ -285,7 +285,7 @@ if __name__ == '__main__':
                                        planet_radius, planet_radius_err, planet_mass, planet_period, planet_t0, planet_duration,
                                        planet_semimajor_axis, planet_inc, planet_inc_err, planet_ecc, planet_ecc_err, planet_arg_periastron, planet_impact_param,
                                        min_radius, max_radius, t0s, times, flux, flux_err, max_moon_density,
-                                       period_grid_size=10000, radius_grid_size=20, subtract_mode='subtract', fit_rp_per_transit=False,
+                                       subtract_mode='subtract', fit_rp_per_transit=False,
                                        min_transit_completeness=0.75, max_subtraction_rms_ratio=1.5,
                                        null_runs=NULL_RUNS, detrend_window=DETREND_DURATIONS * planet_duration,
                                        detrend_mask='auto', exposure_time='auto', scramble_runs=NULL_RUNS)

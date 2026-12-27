@@ -88,10 +88,11 @@ class ExposureHandling:
             return median, "median point spacing"
         if exposure_time is None:
             if median is not None and cls.SUBEXPOSURE_DAYS < median <= 1:
-                logging.warning("exposure_time=None: the planet and moon models are instantaneous although the points "
-                                "are spaced by %.1f min. A long exposure smears the planet ingress, and the residual "
-                                "of an unsmeared planet model can look like a moon; use exposure_time='auto'",
-                                median * 1440)
+                logging.info("exposure_time=None: instantaneous planet and moon models, with points spaced by %.1f "
+                             "min. Right for curves evaluated at their time stamps (e.g. simulations injected without "
+                             "supersampling); for mission data whose exposure spans the cadence use 'auto', since an "
+                             "unsmeared planet model leaves an ingress residual that can look like a moon",
+                             median * 1440)
             return None, "none (instantaneous model)"
         if not (np.isfinite(exposure_time) and 0 < exposure_time <= 1):
             raise ValueError(f"exposure_time must be a positive number of days up to 1, got {exposure_time}")

@@ -32,8 +32,7 @@ def system(tmp_path, planet_mass, planet_radius, period, ecc=0.0, w=90.0, max_ra
     max_radius = planet_radius / 2 if max_radius is None else max_radius
     return ExoMoonLeastSquares(str(tmp_path), 1, SUN, 1.0, [0.4, 0.2], planet_radius, 0.1 * planet_radius,
                                planet_mass, period, 0.0, duration, a_au, 90.0, 0.5, ecc, 0.0, w, 0.0,
-                               planet_radius / 20, max_radius, t0s, time, flux, np.full(len(time), 1e-4), 5.5,
-                               period_grid_size=40, radius_grid_size=4)
+                               planet_radius / 20, max_radius, t0s, time, flux, np.full(len(time), 1e-4), 5.5)
 
 
 # --- G5 / G6 -----------------------------------------------------------------------------------------------------
@@ -53,13 +52,12 @@ def test_outer_moon_orbit_is_the_domingos_prograde_limit(ecc, ratio):
 def test_outer_limit_is_logged(tmp_path, caplog, retrograde, logged):
     emls = system(tmp_path, JUPITER, 11.2, 300.0)
     emls.search_retrograde = retrograde
-    emls.models = [(1.0, np.array([-1.0, 1.0]), np.array([0.999, 0.999]))]
-    emls.cpus = 1
+    time = np.asarray(emls.time, float)
 
     with caplog.at_level(logging.INFO):
-        period_grid, _, _, _ = emls.grid_search(progress=False)
+        prep = emls.moving_prepare(time, np.ones_like(time), np.full(len(time), 1e-4))
 
-    assert period_grid[-1] == pytest.approx(emls.max_moon_period(JUPITER), rel=1e-9)
+    assert prep["max_period"] == pytest.approx(emls.max_moon_period(JUPITER), rel=1e-9)
     assert any('Outer moon limit: a = ' + logged in r.getMessage() for r in caplog.records)
 
 
@@ -185,42 +183,16 @@ def test_screening_model_warns_for_wide_moons_of_a_giant(tmp_path, caplog):
     assert jupiter.model_validity['q'] == pytest.approx(0.087, abs=0.01)
     assert neptune.model_validity['q'] < 0.01
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert sum('Moon timing model' in message for message in warnings) == 1
+    # The moving moon is modelled, so the timing note is information only.
+    assert sum('Moon timing model' in message for message in warnings) == 0
+    assert any('the moving-moon model follows it' in r.getMessage() for r in caplog.records)
     assert sum('q = M_m / M_p' in message for message in warnings) == 1
 
 
 # --- G17 ---------------------------------------------------------------------------------------------------------
 
-def test_neptune_at_30_days_always_overlaps_the_planet_transit(tmp_path):
-    """Acceptance: the overlap fraction is 1.0 for Neptune at 30 d, where tau_max / T is about 0.3."""
-    emls = system(tmp_path, NEPTUNE, 3.9, 30.0)
-    widest = emls.max_moon_period(NEPTUNE)
-    for period in (widest / 10, widest):
-        for alpha in np.linspace(0, 2 * np.pi, 7, endpoint=False):
-            hypothesis = emls.search_input(period, alpha, NEPTUNE, widest, 0.0)
-            moon_t0s = [ExoMoonLeastSquares.compute_moon_t0(
-                emls.planet_t0, t0, period, alpha,
-                ExoMoonLeastSquares.compute_moon_ts(t0, hypothesis.half_moon_orbit_transit_duration,
-                                                    hypothesis.half_moon_transit_duration))[0]
-                for t0 in emls.bary_t0s]
-            emls.assess_planet_overlap(moon_t0s, hypothesis.half_moon_orbit_transit_duration,
-                                       hypothesis.half_moon_transit_duration)
-            assert emls.planet_overlap_fraction == 1.0
-        assert emls.period_constrained == bool(emls.best_tau >= emls.planet_duration / 4)
-    emls.assess_planet_overlap(moon_t0s, hypothesis.half_moon_transit_duration * 1.05,
-                               hypothesis.half_moon_transit_duration)
-    assert emls.period_constrained is False
-
 
 # --- G19 ---------------------------------------------------------------------------------------------------------
-
-def test_default_period_grid_is_10000(tmp_path):
-    emls = system(tmp_path, NEPTUNE, 3.9, 30.0)
-    default = ExoMoonLeastSquares(str(tmp_path), 1, SUN, 1.0, [0.4, 0.2], 3.9, 0.39, NEPTUNE, 30.0, 0.0,
-                                  emls.planet_duration, emls.planet_semimajor_axis, 90.0, 0.5, 0.0, 0.0, 90.0, 0.0,
-                                  0.2, 2.0, emls.bary_t0s, emls.time, emls.flux, emls.flux_err, 5.5)
-
-    assert default.period_grid_size == 10000
 
 
 def test_search_duration_gives_way_to_the_fold_fit(tmp_path):

@@ -72,6 +72,27 @@ class MoonInjection:
             index = np.where(nearer_left, index - 1, index)
         return values[index]
 
+    def shifted_barycentre_light_curve(self, params, time, exposure, t0s, bary_shifts, moon_period):
+        """Pandora fluxes (total, planet, moon) with the barycentre of each epoch moved by bary_shifts (days).
+
+        Pandora places the barycentre on a linear ephemeris, so each epoch is evaluated at the time minus its shift;
+        the moon keeps its own clock in real time, so the moon phase of that epoch is advanced by the same shift
+        (its time of periapsis tau_moon moved back by shift / P_moon). Before 2026-12-09 the moon was shifted with the
+        barycentre, which delays its orbit by the companion timing variation, the convention the search also had."""
+        time = np.asarray(time, dtype=float)
+        epoch_index = self.nearest_epoch_values(time, t0s, np.arange(len(t0s)))
+        total, planet, moon = (np.ones(len(time)) for _ in range(3))
+        for index, shift in enumerate(bary_shifts):
+            points = epoch_index == index
+            if not np.any(points):
+                continue
+            shifted = copy.copy(params)
+            shifted.tau_moon = (params.tau_moon - float(shift) / moon_period) % 1
+            exposure_points = exposure if exposure is None or np.ndim(exposure) == 0 else np.asarray(exposure)[points]
+            total[points], planet[points], moon[points] = self.pandora_light_curve(
+                pandora.moon_model(shifted), time[points] - float(shift), exposure_points)
+        return total, planet, moon
+
     def inject_moon(self, time, flux, flux_err, t0s, planet_semimajor_axis, planet_ecc, moon_radius,
                     moon_period, moon_mass, initial_alpha=0, plot=False, inject_planet=False, inject_moon=True,
                     retrograde=False, planet_ttv=False, barycentre_ttv=None):
@@ -165,6 +186,7 @@ class MoonInjection:
         params.occult_small_threshold = 0.1  # [0..1]
         params.hill_sphere_threshold = 1
         model = pandora.moon_model(params)
+        self.injected_pandora_params = params
         self.injected_planet_ttvs = None
         self.injected_time = None
         exposure = self.exposure_at(time)
@@ -187,11 +209,12 @@ class MoonInjection:
             logging.info("Planet moved by the injection: TTV amplitude %.2f min (RMS %.2f min over %d epochs), of which "
                          "the barycentre %.2f min", np.max(np.abs(shifts)) * 1440, np.std(shifts) * 1440, len(shifts),
                          np.max(np.abs(bary_shifts)) * 1440)
-        # The moon follows the barycentre: Pandora places it on the linear ephemeris, so it is evaluated
-        # at the time minus the barycentre shift of its epoch.
-        moon_time = time - self.nearest_epoch_values(time, t0s, bary_shifts) if barycentre_ttv else time
-        injected_flux_total, injected_flux_planet, injected_flux_moon = \
-            self.pandora_light_curve(model, moon_time, exposure)
+        if barycentre_ttv:
+            injected_flux_total, injected_flux_planet, injected_flux_moon = self.shifted_barycentre_light_curve(
+                params, time, exposure, t0s, bary_shifts, moon_period)
+        else:
+            injected_flux_total, injected_flux_planet, injected_flux_moon = \
+                self.pandora_light_curve(model, time, exposure)
         self.injected_flux_moon_pandora = injected_flux_moon
         self.injected_flux_planet_pandora = injected_flux_planet
         self.injected_moon_period = moon_period
@@ -311,8 +334,8 @@ class MoonInjection:
         repeat those phases. The mirror aliases 1/P' = k/P_planet - 1/P repeat them negated, and
         with alpha' = -alpha give the same offsets, cos(-theta_n) = cos(theta_n), up to the orbit
         size, which scales as P'^(2/3): they are the negative-frequency branch of the same family.
-        For the same reason a retrograde moon at (P, alpha) has the offsets of a prograde one at
-        (P, -alpha).
+        A retrograde moon at (P, alpha) has the sky positions, and so the offsets, of a prograde one at
+        (P, alpha + pi) (Pandora's orbit reversal mirrors the sky x about the planet).
 
         Parameters
         ----------
@@ -395,71 +418,3 @@ class MoonInjection:
         exact = close and k == 0 and not mirror
         return bool(exact), bool(close and not exact), k, alias_period, error, mirror
 
-    def measure_absorbed_fraction(self, before_planet_fit, best_input, moon_t0s):
-        """Measure the fraction of the best moon signal that the planet fit absorbs (audit item B3).
-
-        A moon that stays inside the planet transit looks like extra planet depth, so the planet
-        fit takes part of it. The best hypothesis, with the fitted transit geometry, is injected into
-        the data before the planet fit and the fit is repeated. The absorbed fraction is one minus
-        the depth gained in the moon window after the fit, over the depth gained when the moon is
-        added after the fit, over the epochs both fits kept. It assumes the absorption is linear.
-        When the data already contain this moon, it measures the absorption of a second copy, which
-        is a lower bound once the first copy has pushed the planet radius to its bound.
-
-        Parameters
-        ----------
-        before_planet_fit : ExoMoonLeastSquares
-            Copy of this search taken just before the planet fit.
-        best_input : SearchInput
-            Best hypothesis.
-        moon_t0s : list of float
-            Moon mid-transit times of the best hypothesis, one per epoch.
-
-        Returns
-        -------
-        float or None
-            Absorbed fraction, or None when it cannot be measured.
-        """
-        radius = self.best_snr_radius if np.isfinite(self.best_snr_radius) and self.best_snr_radius > 0 \
-            else self.min_radius
-        radius = max(radius, self.min_radius)
-        try:
-            injected = copy.copy(before_planet_fit)
-            logging.info("Absorbed-fraction test: repeating the planet fit with the best moon (%.2f R_earth) "
-                         "injected; its own fit messages are not logged", radius)
-            previous_disable = logging.root.manager.disable
-            logging.disable(logging.WARNING)
-            try:
-                with tempfile.TemporaryDirectory() as plots_dir:
-                    injected.object_dir = plots_dir
-                    # The injected and the reference moon both use the fitted geometry, so they are
-                    # the same signal; the copy still holds the input geometry.
-                    flux = before_planet_fit.flux + self.moon_signal(before_planet_fit.time, moon_t0s, radius) - 1
-                    time, flux, flux_err = injected.subtract_planet_transit(before_planet_fit.time, flux,
-                                                                            before_planet_fit.flux_err,
-                                                                            mode=self.subtract_mode)
-            finally:
-                logging.disable(previous_disable)
-            logging.info("Absorbed-fraction test: fold fit converged=%s, at bound: %s; %d of %d transits kept",
-                         injected.fold_fit_status["converged"] if injected.fold_fit_status else None,
-                         (", ".join(injected.fold_fit_status["at_bound"]) or "none") if injected.fold_fit_status
-                         else "-",
-                         len(injected.bary_t0s), len(before_planet_fit.bary_t0s))
-            # All three depths cover the epochs both fits kept.
-            epochs = [t0 for t0 in self.bary_t0s if t0 in set(injected.bary_t0s)]
-            original = self.window_depth(best_input, self.time, self.flux, self.flux_err, epochs)
-            added = self.window_depth(best_input, self.time, self.flux + self.moon_signal(self.time, moon_t0s, radius)
-                                      - 1, self.flux_err, epochs)
-            fitted = self.window_depth(best_input, time, flux, flux_err, epochs)
-        except Exception as error:
-            logging.warning("Could not measure the moon fraction absorbed by the planet fit: %s", error)
-            return None
-        if not (np.isfinite(original) and np.isfinite(added) and np.isfinite(fitted)) or added - original <= 0:
-            logging.warning("Could not measure the moon fraction absorbed by the planet fit: no depth gained")
-            return None
-        absorbed = float(1 - (fitted - original) / (added - original))
-        logging.info("The planet fit absorbs %.0f%% of the best moon signal (%.2f R_earth, injected at the best "
-                     "period and phase); the reported radius and SNR are biased low by that much in depth. If the "
-                     "data already hold this moon, the value is a lower bound, because the planet radius may "
-                     "already sit at its bound", 100 * absorbed, radius)
-        return absorbed

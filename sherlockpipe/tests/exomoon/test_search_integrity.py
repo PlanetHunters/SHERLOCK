@@ -32,7 +32,7 @@ def build(flux, time, flux_err, output_dir, t0s, duration, **kwargs):
         str(output_dir), 2, 1.0, STAR_RADIUS, LIMB_DARKENING, PLANET_RADIUS, 0.5, PLANET_MASS, PLANET_PERIOD, 0.0,
         duration, PLANET_SEMIMAJOR_AXIS, PLANET_INC, 0.5, 0.0, 0.0, 90.0,
         PLANET_SEMIMAJOR_AXIS * AU_TO_RSUN * np.cos(np.deg2rad(PLANET_INC)), 1.0, 4.0, t0s, time, flux, flux_err, 5.5,
-        period_grid_size=PERIOD_GRID, radius_grid_size=4, fit_rp_per_transit=False, **kwargs)
+        fit_rp_per_transit=False, **kwargs)
 
 
 def planet_curve(seed):
@@ -102,12 +102,14 @@ def execute(output_dir, seed=3, moon_radius=None, error_scale=1.0, **kwargs):
 
 @pytest.fixture(scope='module')
 def null_run(tmp_path_factory):
-    return execute(tmp_path_factory.mktemp('null'))
+    # exposure_time is required since 2026-12-04; module-scoped fixtures run outside the conftest wrapper (None) and
+    # used the old class default 'auto', which they keep.
+    return execute(tmp_path_factory.mktemp('null'), exposure_time='auto')
 
 
 @pytest.fixture(scope='module')
 def moon_run(tmp_path_factory):
-    return execute(tmp_path_factory.mktemp('moon'), moon_radius=3.0)
+    return execute(tmp_path_factory.mktemp('moon'), moon_radius=3.0, exposure_time='auto')
 
 
 @pytest.mark.parametrize('seed', [1, 2, 3])
@@ -139,7 +141,11 @@ def test_snr_grows_with_moon_depth(moon_run, tmp_path):
     assert larger.max_snr / moon_run.max_snr == pytest.approx((4.0 / 3.0) ** 2, rel=0.25)
 
 
-def test_snr_and_period_do_not_depend_on_error_bar_scale(tmp_path):
+def test_the_snr_is_in_units_of_the_error_bars(tmp_path):
+    """The moving search weights the points by their error bars, so error bars three times too large give a third of
+    the SNR (and the nulls on the same curve a third too, which keeps the false-alarm probability) and the same moon.
+    (2026-12-09: a robust rescaling of the weights made the SNR independent of the error scale but let a deep moon cut
+    its own SNR; dropped after the stepwise benchmark.)"""
     # Both runs are built here: the module fixture moon_run is created before the autouse
     # exposure_time=None patch of conftest, so it models a different exposure.
     (tmp_path / 'reference').mkdir()
@@ -147,5 +153,7 @@ def test_snr_and_period_do_not_depend_on_error_bar_scale(tmp_path):
     reference = execute(tmp_path / 'reference', moon_radius=3.0)
     scaled = execute(tmp_path / 'scaled', moon_radius=3.0, error_scale=3.0)
 
-    assert scaled.max_snr == pytest.approx(reference.max_snr, rel=0.02)
+    # 4 %: the planet fit has a flat direction in b near 0 (b 0.00-0.07 within chi2 0.3 here), and where the
+    # optimizer stops in it moves the moon SNR by 2-3 %.
+    assert scaled.max_snr == pytest.approx(reference.max_snr / 3.0, rel=0.04)
     assert scaled.recovered_period == pytest.approx(reference.recovered_period, rel=0.01)

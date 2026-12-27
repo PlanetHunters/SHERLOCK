@@ -168,7 +168,7 @@ def _robust_limits(ax, values, model=None, margin=0.25):
 
 @paper_figure
 def hypothesis_figure(path, heading, it_time, it_flux, oot_time, oot_flux, model, moon_duration, epochs):
-    """The light curve stacked at the moon times of one hypothesis, with its template.
+    """The light curve stacked at the moon times of one hypothesis, with its moving-moon model.
 
     Top: the whole stacked moon window. Bottom: a zoom of +-1 moon transit duration.
     Times are relative to the moon mid-transit in each epoch.
@@ -177,9 +177,10 @@ def hypothesis_figure(path, heading, it_time, it_flux, oot_time, oot_flux, model
     flux = np.concatenate([np.asarray(it_flux, dtype=float), np.asarray(oot_flux, dtype=float)])
     model_flux = np.concatenate([np.asarray(model, dtype=float), np.ones(len(oot_time))])
     order = np.argsort(time)
-    time, flux, model_flux = time[order], flux[order], model_flux[order]
+    # Hours, like the planet figures, so the moon dip and the planet transit (T14) compare directly.
+    time, flux, model_flux = time[order] * 24, flux[order], model_flux[order]
     fig, axs = plt.subplots(2, 1, figsize=(9, 9.5))
-    zoom = np.abs(time) <= moon_duration
+    zoom = np.abs(time) <= moon_duration * 24
     for ax, mask, bins, title in ((axs[0], np.ones(len(time), dtype=bool), 60, "Whole moon window"),
                                   (axs[1], zoom, 30, r"Zoom: $\pm$1 moon transit duration")):
         if not np.any(mask):
@@ -187,12 +188,14 @@ def hypothesis_figure(path, heading, it_time, it_flux, oot_time, oot_flux, model
         _data_points(ax, time[mask], _ppm(flux[mask]))
         centres, means, errors = binned(time[mask], flux[mask], bins)
         _binned_points(ax, centres, _ppm(means), errors * 1e6, r"Binned mean $\pm$ standard error")
-        ax.plot(time[mask], _ppm(model_flux[mask]), color=MODEL_COLOR, linestyle=MODEL_STYLE, linewidth=3,
-                label="EMLS moon template")
+        # The model differs between epochs (the moon moves): its binned mean, like the data.
+        model_centres, model_means, _ = binned(time[mask], model_flux[mask], bins)
+        ax.plot(model_centres, _ppm(model_means), color=MODEL_COLOR, linestyle=MODEL_STYLE, linewidth=3,
+                label="MYCROFT moving-moon model (binned mean over the epochs)")
         ax.axhline(0, color=REFERENCE_COLOR, linewidth=1)
         _robust_limits(ax, _ppm(means) if len(means) else _ppm(flux[mask]), _ppm(model_flux[mask]), margin=1.0)
         ax.set_title(title)
-        ax.set_xlabel("Time from the moon mid-transit (d)")
+        ax.set_xlabel("Time from the moon mid-transit (h)")
         ax.set_ylabel("Relative flux (ppm)")
         _style(ax)
     fig.suptitle(wrap(f"{heading}\n{epochs} epochs stacked"))
@@ -217,72 +220,33 @@ def alias_periods(moon_period, planet_period, period_min, period_max, max_k=3):
 
 
 @paper_figure
-def search_overview_figure(path, period_grid, snr_spectrum, residual_spectrum, sde_snr, sde_residuals,
-                           best_period, best_snr, snr_threshold=None, fap_threshold=None, injected_period=None,
-                           aliases=(), sde_selected=None, sde_peak=None):
-    """SNR spectrum (the detection statistic) and the diagnostic spectra over the moon period grid."""
-    fig, axs = plt.subplots(3, 1, figsize=(10, 11), sharex=True, gridspec_kw={'height_ratios': [2, 1, 1]})
-    axs[0].plot(period_grid, snr_spectrum, color=REFERENCE_COLOR, linewidth=1, rasterized=True,
-                label="Best SNR over alpha at each period")
-    axs[0].set_ylabel("SNR")
-    axs[0].set_title("SNR spectrum (detection statistic)")
-    axs[1].plot(period_grid, residual_spectrum, color=REFERENCE_COLOR, linewidth=1, rasterized=True)
-    axs[1].set_ylabel(wrap("Residual (rel. to no moon)", 16))
-    axs[1].set_title("Least-squares residual (lower is better)")
-    axs[2].plot(period_grid, sde_snr, color=REFERENCE_COLOR, linewidth=1, rasterized=True,
-                label="SDE of the SNR spectrum")
-    axs[2].plot(period_grid, sde_residuals, color=SECONDARY_COLOR, linewidth=1, linestyle='--', rasterized=True,
-                label="SDE of the residual spectrum")
-    axs[2].set_ylabel("SDE")
-    sde_values = []
-    if sde_selected is not None:
-        sde_values.append(f"{sde_selected:.2f} at the selected period")
-    if sde_peak is not None:
-        sde_values.append(f"residual peak {sde_peak:.2f}")
-    axs[2].set_title("SDE, diagnostic only" + (" (" + ", ".join(sde_values) + ")" if sde_values else ""))
-    axs[2].set_xlabel("Moon period (d)")
-    for ax in axs:
-        ax.axvline(best_period, color=MODEL_COLOR, linestyle=MODEL_STYLE, linewidth=2.5,
-                   label=f"Selected P = {best_period:.3f} d (SNR {best_snr:.1f})")
-        if injected_period is not None:
-            ax.axvline(injected_period, color=INJECTED_COLOR, linestyle=INJECTED_STYLE, linewidth=2.5,
-                       label=f"Injected P = {injected_period:.3f} d")
-        alias_color = INJECTED_COLOR if injected_period is not None else MODEL_COLOR
-        alias_of = "injected" if injected_period is not None else "selected"
-        for index, (k, alias) in enumerate(aliases):
-            ax.axvline(alias, color=alias_color, linestyle=ALIAS_STYLE, linewidth=2,
-                       label=f"Sampling aliases of the {alias_of} P" if index == 0 else None)
-        _style(ax)
+def search_overview_figure(path, periods, snr, best_period, best_snr, snr_threshold=None, fap_threshold=None,
+                           injected_period=None, aliases=()):
+    """The moving-moon SNR spectrum, the detection statistic: the best SNR over the phases at each moon period, with
+    the selected period, its sampling aliases and the SNR at the false-alarm threshold of the nulls."""
+    fig, ax = plt.subplots(figsize=(10, 5.5))
+    ax.plot(periods, snr, color=REFERENCE_COLOR, linewidth=1, rasterized=True,
+            label="Best moving-moon SNR over the phases at each period")
+    ax.axvline(best_period, color=MODEL_COLOR, linestyle=MODEL_STYLE, linewidth=2.5,
+               label=f"Selected P = {best_period:.3f} d (SNR {best_snr:.1f})")
+    alias_color = INJECTED_COLOR if injected_period is not None else MODEL_COLOR
+    alias_of = "injected" if injected_period is not None else "selected"
+    for index, (k, alias) in enumerate(aliases):
+        ax.axvline(alias, color=alias_color, linestyle=ALIAS_STYLE, linewidth=2,
+                   label=f"Sampling aliases of the {alias_of} P" if index == 0 else None)
+    if injected_period is not None:
+        ax.axvline(injected_period, color=INJECTED_COLOR, linestyle=INJECTED_STYLE, linewidth=2.5,
+                   label=f"Injected P = {injected_period:.3f} d")
     if snr_threshold is not None:
-        axs[0].axhline(snr_threshold, color=NOISE_COLOR, linestyle=THRESHOLD_STYLE, linewidth=2.5,
-                       label=f"SNR at FAP = {fap_threshold:g}")
-    fig.tight_layout()
-    legend_below(fig, axs)
-    _save(fig, path)
-
-
-@paper_figure
-def grid_map_figure(path, period_grid, alpha_grid, matrix, colour_label, title, best=None, injected=None):
-    """A statistic over the (moon period, initial phase) grid, with the selected and injected hypotheses."""
-    fig, ax = plt.subplots(figsize=(10, 5))
-    mesh = ax.pcolormesh(period_grid, alpha_grid, np.ma.masked_invalid(matrix), cmap=COLORMAP, shading='nearest',
-                         rasterized=True)
-    fig.colorbar(mesh, ax=ax, label=colour_label, pad=0.01)
-    # White-edged markers stay visible on every colour of the map.
-    if best is not None:
-        ax.scatter([best[0]], [best[1]], marker='o', s=220, facecolors='none', edgecolors='white', linewidths=5)
-        ax.scatter([best[0]], [best[1]], marker='o', s=220, facecolors='none', edgecolors=MODEL_COLOR, linewidths=2.5,
-                   label=f"Selected: P = {best[0]:.3f} d, alpha = {best[1]:.2f} rad")
-    if injected is not None:
-        point = ([injected[0]], [np.mod(injected[1], 2 * np.pi)])
-        ax.scatter(*point, marker='X', s=220, color=INJECTED_COLOR, edgecolors='white', linewidths=1.5,
-                   label=f"Injected: P = {injected[0]:.3f} d, alpha = {injected[1]:.2f} rad")
+        ax.axhline(snr_threshold, color=NOISE_COLOR, linestyle=THRESHOLD_STYLE, linewidth=2.5,
+                   label=f"SNR at FAP = {fap_threshold:g}")
+    ax.set_xscale('log')
     ax.set_xlabel("Moon period (d)")
-    ax.set_ylabel(r"Moon phase $\alpha$ (rad)")
-    ax.set_title(wrap(title))
-    ax.tick_params(which='both', color='white')
+    ax.set_ylabel("SNR")
+    ax.set_title("Moving-moon SNR spectrum (detection statistic)")
+    _style(ax)
     fig.tight_layout()
-    legend_below(fig, ax, ncol=1)
+    legend_below(fig, ax)
     _save(fig, path)
 
 
@@ -320,31 +284,36 @@ def null_distribution_figure(path, null_snrs, snr, fap, fap_upper, fap_empirical
 @paper_figure
 def epoch_figure(path, epoch_t0, planet_duration, time, flux, model_time, model_flux, recovered_t0, heading,
                  injected_time=None, injected_flux=None, injected_t0=None, timing_tolerance=None):
-    """One planet transit after the planet subtraction, with the recovered and injected moon."""
+    """One planet transit after the planet subtraction (with the corrections and the planet shift fitted with the
+    moon), with the moon model and, for an injection, the injected moon."""
+    # Times in hours from the planet mid-transit, like the planet figures (inputs stay in days).
+    hours = 24.0
     time, flux = np.asarray(time, dtype=float), np.asarray(flux, dtype=float)
     fig, ax = plt.subplots(figsize=(10, 6.5))
-    ax.axvspan(-planet_duration / 2, planet_duration / 2, facecolor=PLANET_COLOR, alpha=0.15, edgecolor=PLANET_COLOR,
+    ax.axvspan(-planet_duration / 2 * hours, planet_duration / 2 * hours, facecolor=PLANET_COLOR, alpha=0.15, edgecolor=PLANET_COLOR,
                linewidth=1.5, label=f"Planet transit (T14 = {planet_duration * 24:.1f} h)")
     if injected_t0 is not None and timing_tolerance is not None:
-        ax.axvspan(injected_t0 - epoch_t0 - timing_tolerance, injected_t0 - epoch_t0 + timing_tolerance,
+        ax.axvspan((injected_t0 - epoch_t0 - timing_tolerance) * hours, (injected_t0 - epoch_t0 + timing_tolerance) * hours,
                    facecolor='none', edgecolor=INJECTED_COLOR, hatch='//', alpha=0.5, linewidth=0,
                    label="Timing tolerance of the recovery")
-    _data_points(ax, time - epoch_t0, _ppm(flux), size=10, alpha=0.5)
-    centres, means, errors = binned(time - epoch_t0, flux, max(10, int((np.ptp(time) if len(time) else 1) * 24 / 2)))
+    _data_points(ax, (time - epoch_t0) * hours, _ppm(flux), size=10, alpha=0.5)
+    centres, means, errors = binned((time - epoch_t0) * hours, flux, max(10, int((np.ptp(time) if len(time) else 1) * 24 / 2)))
     _binned_points(ax, centres, _ppm(means), errors * 1e6, r"Binned mean (2 h) $\pm$ standard error")
     if injected_time is not None:
         order = np.argsort(injected_time)
-        ax.plot(np.asarray(injected_time)[order] - epoch_t0, _ppm(np.asarray(injected_flux)[order]),
+        ax.plot((np.asarray(injected_time)[order] - epoch_t0) * hours, _ppm(np.asarray(injected_flux)[order]),
                 color=INJECTED_COLOR, linestyle=INJECTED_STYLE, linewidth=3, label="Injected moon (Pandora)")
         if injected_t0 is not None:
-            ax.axvline(injected_t0 - epoch_t0, color=INJECTED_COLOR, linestyle=ALIAS_STYLE, linewidth=2,
+            ax.axvline((injected_t0 - epoch_t0) * hours, color=INJECTED_COLOR, linestyle=ALIAS_STYLE, linewidth=2,
                        label="Injected moon mid-transit")
-    ax.plot(np.asarray(model_time) - epoch_t0, _ppm(model_flux), color=MODEL_COLOR, linestyle=MODEL_STYLE,
-            linewidth=3, label="EMLS template at the recovered time")
-    ax.axvline(recovered_t0 - epoch_t0, color=MODEL_COLOR, linestyle=THRESHOLD_STYLE, linewidth=2,
-               label="Recovered moon mid-transit")
+    order = np.argsort(model_time)
+    ax.plot((np.asarray(model_time)[order] - epoch_t0) * hours, _ppm(np.asarray(model_flux)[order]), color=MODEL_COLOR,
+            linestyle=MODEL_STYLE, linewidth=3, label="MYCROFT moving-moon model (moon)")
+    if recovered_t0 is not None:
+        ax.axvline((recovered_t0 - epoch_t0) * hours, color=MODEL_COLOR, linestyle=THRESHOLD_STYLE, linewidth=2,
+                   label="Recovered moon mid-transit")
     ax.axhline(0, color=REFERENCE_COLOR, linewidth=1)
-    ax.set_xlabel(f"Time from the planet mid-transit at {epoch_t0:.2f} d (d)")
+    ax.set_xlabel(f"Time from the planet mid-transit at {epoch_t0:.2f} d (h)")
     ax.set_ylabel("Relative flux (ppm)")
     ax.set_title(wrap(heading))
     _style(ax)
