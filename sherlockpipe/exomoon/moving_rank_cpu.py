@@ -1,15 +1,20 @@
-"""Fast ranking of the moving-moon hypotheses on one CPU core, so only the best few need the exact kernel.
+"""The moving-moon search on one CPU core: the best SNR of a null search without the exact score of every hypothesis,
+and a vectorised version of the exact scan.
 
-The null and the scrambled searches only need their best hypothesis. `rank_gains` scores the whole grid with a cheap
-version of `moving._scan_kernel`, and `best_periods` picks from it the periods that the exact kernel has to score, so
-the SNR of the search is the exact one. The cheap version is the same model with these differences:
+`best_gain` (null and scrambled searches, which only need their best hypothesis) works in three steps:
 
-- the planet design is whitened once per light curve, so the projection of a hypothesis is a sum of squares;
-- points without exposure averaging (1-min data) are gathered in bins of T14 / BINS_PER_TRANSIT per epoch, at the
-  weighted mean time of their points, where that leaves fewer elements;
-- single precision for the sums within an epoch, in loops the compiler turns into vector instructions, with its own
-  cosine and sine;
-- only the elements where the moon of the hypothesis can be on the star are summed.
+1. every hypothesis is scored from tables of the per-epoch sums over the moon phase, filled at a few periods and
+   interpolated between them (single precision, 1-min points gathered in bins of T14 / BINS_PER_TRANSIT);
+2. the hypotheses close to the best are scored again point by point, still in single precision, without tables or bins;
+3. the few finalists get the exact score, in double precision, which is the one returned.
+
+How close is "close to the best" is measured in each search: a fixed fraction of the best gain, or a multiple of the
+largest errors seen among the hypotheses scored both ways, whichever is larger, and never fewer than TABLE_LEAST
+hypotheses. The value returned is therefore an exact score; the only approximation is which hypotheses are scored, and
+a wrong choice could only miss the maximum.
+
+`exact_scan` is the scan of the real search: the model and results of `moving._scan_kernel` up to rounding, in loops the
+compiler turns into vector instructions, summing only the points where the moon of the hypothesis can be on the star.
 """
 import numpy as np
 

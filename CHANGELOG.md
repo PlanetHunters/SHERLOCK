@@ -4,6 +4,14 @@
 
 ### Changed
 
+- EMLS moving-moon search, much faster on one CPU core, same model and same results up to rounding. The null and
+  scrambled searches, which only need their best SNR, rank the whole grid from tables, score again the hypotheses close
+  to the best and return the exact score of the finalists (`moving_rank_cpu.best_gain`); how many are scored again is
+  set by the errors measured in that search. The real search uses a vectorised exact scan (`exact_scan`). The period
+  grid, the biweight trend (`biweight`, the wotan algorithm) and the Gumbel fit (`gumbel`, the scipy maximum
+  likelihood) are compiled, and the planet model is computed only near the transit. The null searches no longer use the
+  GPU, so they can run in parallel with `moving_device='gpu'`. The attribute `moving_fast = False` restores the plain
+  scan of every hypothesis.
 - EMLS planet-timing check: the wobble amplitude is bounded by the moon found (`min(q_max, q_per_k15 k2^1.5)` at the
   largest moon density and the wobble bound of the search, times its offset tau), the same bound as the photometric
   fit, and p is a one-sided t test of that amplitude against the scatter of the measured offsets. It replaces the

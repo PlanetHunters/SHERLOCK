@@ -272,9 +272,8 @@ class ExoMoonLeastSquares(MoonOrbits, ExposureHandling, PlanetModel, SearchStati
         moving_device : str, optional
             Where the moving-moon scan runs: 'cpu' (default, the compiled kernel), 'gpu' (numba-cuda on a CUDA GPU,
             `moving_gpu`; the CPU kernel when none is usable, with a warning) or 'auto' (the GPU when usable). The
-            results agree up to rounding. With the GPU the periods are scanned in one call and the null and
-            scrambled searches run in this process (a forked worker cannot use its parent's CUDA context); run
-            several targets at once to use the CPUs.
+            results agree up to rounding. With the GPU the periods of the real search are scanned in one call. The
+            null and scrambled searches use the fast CPU search (`moving_rank_cpu.best_gain`) either way.
         moving_retro_min_speed : float, optional
             With both senses, the retrograde sense is searched only at periods where the moon's own sky velocity
             during the transit, v_m / v_p = 2 pi tau / P, reaches this value (default 0.05; 0 searches it at every
