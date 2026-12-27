@@ -52,7 +52,7 @@ def execute(output_dir, inject_params=None):
     emls = ExoMoonLeastSquares(
         str(output_dir), 2, STAR_MASS, STAR_RADIUS, LIMB_DARKENING, PLANET_RADIUS, 0.5, PLANET_MASS, PLANET_PERIOD,
         0.0, duration, PLANET_SEMIMAJOR_AXIS, PLANET_INC, 0.5, 0.0, 0.0, 90.0, 0.0, 1.0, 4.0, t0s, time, flux,
-        flux_err, 5.5, period_grid_size=60, radius_grid_size=4)
+        flux_err, 5.5, exposure_time='auto')
     emls.run(inject_params=inject_params)
     return emls
 

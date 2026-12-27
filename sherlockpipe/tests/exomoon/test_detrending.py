@@ -16,6 +16,8 @@ import numpy as np
 import pytest
 import wotan
 
+from sherlockpipe.exomoon import detrending
+
 from sherlockpipe.exomoon import AU_TO_RSUN, ExoMoonLeastSquares, R_earth_to_R_sun
 from sherlockpipe.tests.exomoon import test_planet_fit as fit
 from sherlockpipe.tests.exomoon import test_search_integrity as guard
@@ -50,8 +52,7 @@ def emls_for(t0s, time, flux, t14, planet_mass=3000.0, detrend_mask='moon_window
     # A heavy planet, so the widest moon window (+-0.46 d) holds a moon at 1.5 T14.
     return ExoMoonLeastSquares(tempfile.mkdtemp(), 1, 1.0, 1.0, [0.4, 0.2], PLANET_RADIUS, 0.5, planet_mass, PERIOD,
                                0.0, t14, A_AU, 90.0, 0.5, 0.0, 0.0, 90.0, 0.0, 0.25, 2.5, list(t0s), time, flux,
-                               np.full(len(time), 1e-3), 5.5, period_grid_size=40, radius_grid_size=4,
-                               detrend_window=3 * t14 if detrend_window is None else detrend_window,
+                               np.full(len(time), 1e-3), 5.5, detrend_window=3 * t14 if detrend_window is None else detrend_window,
                                detrend_mask=detrend_mask, retrograde=retrograde)
 
 
@@ -109,13 +110,13 @@ def test_masks_cover_every_moon_window():
     emls = emls_for(t0s, time, flux, t14)
     half = emls.moon_window_half_width()
     captured = {}
-    real_flatten = wotan.flatten
+    real_trend = detrending.biweight_trend
 
     def spy(*args, **kwargs):
-        captured['mask'] = kwargs['mask']
-        return real_flatten(*args, **kwargs)
+        captured['mask'] = args[3]
+        return real_trend(*args, **kwargs)
 
-    with mock.patch.object(wotan, 'flatten', spy):
+    with mock.patch.object(detrending, 'biweight_trend', spy):
         sorted_time = emls.detrend(time, flux, None)[0]
     for t0 in t0s:
         assert np.all(captured['mask'][np.abs(sorted_time - t0) < half])
@@ -139,13 +140,13 @@ def test_planet_mask_covers_only_the_planet_transit():
     t0s, time, flux, _, _, t14 = audit_fixture(0.25, 0)
     emls = emls_for(t0s, time, flux, t14, detrend_mask='planet')
     captured = {}
-    real_flatten = wotan.flatten
+    real_trend = detrending.biweight_trend
 
     def spy(*args, **kwargs):
-        captured['mask'] = kwargs['mask']
-        return real_flatten(*args, **kwargs)
+        captured['mask'] = args[3]
+        return real_trend(*args, **kwargs)
 
-    with mock.patch.object(wotan, 'flatten', spy):
+    with mock.patch.object(detrending, 'biweight_trend', spy):
         sorted_time = emls.detrend(time, flux, None)[0]
     distance = emls.epoch_distance(sorted_time)
     half = ExoMoonLeastSquares.PLANET_MASK_HALF_WIDTH * t14
@@ -157,13 +158,13 @@ def test_no_mask_divides_the_planet_out_first():
     t0s, time, flux, planet, moon, t14 = audit_fixture(0.25, 0)
     emls = emls_for(t0s, time, flux, t14, detrend_mask='none')
     captured = {}
-    real_flatten = wotan.flatten
+    real_trend = detrending.biweight_trend
 
     def spy(*args, **kwargs):
-        captured['flux'], captured['mask'] = np.array(args[1]), kwargs.get('mask')
-        return real_flatten(*args, **kwargs)
+        captured['flux'], captured['mask'] = np.array(args[1]), args[3] if len(args) > 3 else None
+        return real_trend(*args, **kwargs)
 
-    with mock.patch.object(wotan, 'flatten', spy):
+    with mock.patch.object(detrending, 'biweight_trend', spy):
         _, flat, _ = emls.detrend(time, flux, None)
 
     assert captured['mask'] is None

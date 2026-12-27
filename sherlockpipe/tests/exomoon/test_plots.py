@@ -36,11 +36,8 @@ def test_every_figure_is_written(tmp_path):
     alphas = np.linspace(0, 2 * np.pi, 8)
     matrix = rng.normal(3, 0.5, (len(alphas), len(periods)))
     spectrum = matrix.max(axis=0)
-    exomoon_plots.search_overview_figure(tmp_path / "overview.png", periods, spectrum, 1 - spectrum / 100,
-                                         spectrum - 3, spectrum - 3, 2.0, 4.0, snr_threshold=5.0,
+    exomoon_plots.search_overview_figure(tmp_path / "overview.png", periods, spectrum, 2.0, 4.0, snr_threshold=5.0,
                                          fap_threshold=0.01, aliases=exomoon_plots.alias_periods(2.0, 10.0, 1, 5))
-    exomoon_plots.grid_map_figure(tmp_path / "map.png", periods, alphas, matrix, "SNR", "map", best=(2.0, 1.0),
-                                  injected=(2.1, 7.0))
     time = np.linspace(-0.3, 0.3, 200)
     flux = 1 + rng.normal(0, 1e-4, 200)
     inside = np.abs(time) < 0.05
@@ -56,7 +53,7 @@ def test_every_figure_is_written(tmp_path):
     exomoon_plots.epoch_depth_figure(tmp_path / "depths.png", t0s, rng.normal(0, 5e-5, 20) + share, share,
                                      np.full(20, 5e-5), 2.0, 1.0)
     written = sorted(os.listdir(tmp_path))
-    assert written == sorted(["overview.png", "map.png", "hypothesis.png", "nulls.png", "epoch.png", "depths.png"])
+    assert written == sorted(["overview.png", "hypothesis.png", "nulls.png", "epoch.png", "depths.png"])
     assert all(os.path.getsize(tmp_path / name) > 10000 for name in written)
 
 

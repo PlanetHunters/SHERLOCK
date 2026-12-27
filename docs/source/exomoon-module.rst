@@ -4,8 +4,9 @@ Exomoon search (EMLS)
 
 The ``emls`` module searches for the transit signature of a moon around a candidate found by SHERLOCK. EMLS, the
 exomoon least-squares search, takes the light curve of the candidate, subtracts (or masks) the planet transit in every
-epoch, and looks in the window around each transit for the dip that a moon would cause, over a grid of moon periods,
-radii and orbital phases. The moon models are computed with ``pandoramoon``.
+epoch, and follows a moon through all the transits together: for every moon period and orbital phase it predicts where the
+moon is in each epoch and fits one moon depth and one planet wobble to all of them. ``pandoramoon`` is used only to inject
+moons in tests.
 
 What the search does:
 
@@ -20,6 +21,11 @@ What the search does:
   from its sampling and mirror aliases, so the results list the aliases of the selected period with their SNR
   (``alias_family``).
 
+The search needs one CPU core: a whole search with its 100 null searches takes about 10 s to 80 s on a current desktop core,
+depending on the light curve. More cores share the null searches. The null and scrambled searches rank all the hypotheses
+with a fast approximate score and return the exact score of the best ones; the search of the real transits scores every
+hypothesis exactly.
+
 Usage
 -----
 
@@ -29,10 +35,10 @@ Run it from the results directory of the target, or give it with ``--object_dir`
 .. code-block:: bash
 
    # A moon search around candidate 3, masking the transits of candidates 1, 2 and 4
-   python3 -m sherlockpipe.emls --candidate 3 --mask_candidates 1 2 4
+   python3 -m sherlockpipe.emls --candidate 3 --exposure_time auto --mask_candidates 1 2 4
 
    # More null searches to confirm a candidate (see below)
-   python3 -m sherlockpipe.emls --candidate 3 --null_runs 1000 --cpus 8
+   python3 -m sherlockpipe.emls --candidate 3 --exposure_time auto --null_runs 1000 --cpus 8
 
 The inputs are read from the results directory: ``candidates.csv``, ``params_star.csv`` and, by default, ``lc_0.csv``,
 the light curve before the SHERLOCK detrending, which EMLS detrends itself keeping the planet and the moon out of the
@@ -56,14 +62,14 @@ Options
      - Planet mass in Earth masses. If omitted it is forecast from the radius (Chen and Kipping 2017).
    * - ``--min_moon_radius``, ``--max_moon_radius``
      - Moon radii searched, in Earth radii. Defaults: planet radius / 20 and / 2.
-   * - ``--period_grid_size`` [10000], ``--radius_grid_size`` [20]
-     - Number of moon periods and of moon radius templates.
    * - ``--max_moon_density`` [5.5]
      - Maximum moon density in g/cm3, for the Roche limit.
    * - ``--subtract_mode`` [subtract]
      - ``subtract`` or ``mask`` the planet transit.
-   * - ``--exposure_time``
-     - Exposure time in seconds. By default the median point spacing of the light curve.
+   * - ``--exposure_time`` (required)
+     - How long each point integrates: ``auto`` (the median point spacing, for Kepler or TESS data), ``none`` (points evaluated
+       at their time stamps, as in some simulations) or the seconds. A wrong exposure leaves a planet residual that can pass as
+       a moon.
    * - ``--ttv_prior_minutes``
      - Timing variation allowed around the ephemeris in the prior on the time of every transit. By default the largest planet
        variation a searched moon can cause; 0 removes the prior.
@@ -76,6 +82,9 @@ Options
        must be below it too.
    * - ``--null_stop_fap`` [0.1]
      - Stops the null searches once the FAP cannot end below this value. 0 runs all of them.
+   * - ``--null_clear_fap`` [0.001]
+     - Stops the null and scrambled searches once the signal is clear: none of at least 20 reaches the observed SNR and the
+       upper FAP is below this value. 0 runs all of them.
    * - ``--scramble_runs`` [100], ``--scramble_trigger_fap`` [0.1]
      - Scrambled-phase searches, run when the FAP is below the trigger. 0 skips them.
    * - ``--detrend_window``, ``--detrend_mask`` [auto]
@@ -83,6 +92,13 @@ Options
        ``moon_window``, ``planet``, ``none`` or ``auto``.
    * - ``--impact_param``, ``--fix_impact_param``
      - Planet impact parameter to use instead of the fit, and whether to keep it fixed in the planet fold fit.
+   * - ``--exclude_epochs``
+     - Mid-times of planet transits to leave out, for example one cut by a data edge.
+   * - ``--moving_device`` {cpu,gpu,auto} [cpu]
+     - Where the search of the real transits runs. The GPU needs ``numba-cuda`` and saves little time, because the null searches
+       run on the CPU either way.
+   * - ``--no_figures``
+     - Draws no figure and writes no report; the results are the same.
    * - ``--cpus``
      - Processes of the search. By default all the CPUs but one.
 

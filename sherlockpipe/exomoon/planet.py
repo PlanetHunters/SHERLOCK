@@ -13,7 +13,6 @@ from scipy import stats
 from scipy.signal import lombscargle
 from sherlockpipe.exomoon.constants import AU_TO_RSUN, MIN_RP_OVER_RSTAR, M_earth_to_M_sun, NoUsableEpochsError
 from sherlockpipe.exomoon.orbits import forecast_moon_mass
-from sherlockpipe.exomoon.planet_derivatives import PlanetDerivatives
 from sherlockpipe.exomoon.planet_figures import PlanetFigures
 from sherlockpipe.exomoon.timing_prior import TimingPrior
 from sherlockpipe.exomoon.transit_fits import TransitFits
@@ -22,10 +21,19 @@ Fold = namedtuple('Fold', ['time', 'flux', 'flux_err', 'exposure'])
 """The epochs of the planet folded on t0: times from t0, fluxes, errors (or None) and exposures."""
 
 
-class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
+class PlanetModel(TransitFits, TimingPrior, PlanetFigures):
     """The planet stage: fold fit of the transit shape, per-epoch mid-times, the planet
     subtraction and the derivatives of the subtracted model that the joint fit corrects.
     """
+
+    PREPASS_MAX_PASSES = 3
+    """Most timing pre-passes with follow_large_ttv (see `measure_epoch_offsets`)."""
+    PREPASS_TOLERANCE = 5.0 / 1440
+    """The pre-pass stops repeating once no offset moves by more than this (days)."""
+    PREPASS_REPEAT_FRACTION = 1 / 8
+    """The pre-pass is repeated only when an offset exceeds this fraction of T14: smaller offsets barely
+    smear the fold, and a repeat would only move the detrending masks of a few-minute TTV by a fraction of a
+    minute (the controls Kepler-1718 b and KOI-1808.01, 5-min sinusoids, changed SNR by 0.1)."""
 
     def check_fitted_duration(self):
         """Warn when the fold-fitted T14 differs from the input one, which sets the planet speed."""
@@ -345,7 +353,52 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         return flux, flux_err
 
     def subtract_planet_transit(self, time, flux, flux_err, mode='subtract', plot=False):
-        """Subtract or mask the planet transit signal from the light curve.
+        """Subtract or mask the planet transit signal, with the fold refitted on the epochs that survive.
+
+        One pass (`planet_fit_pass`) folds every epoch, fits the planet shape on the fold and only then
+        fits each epoch and drops those it cannot use (fit not converged or mid-time at its bound,
+        incomplete coverage). A dropped epoch must not shape the planet: the last transit of Kepler-90 g,
+        26 h late, brought 12 h of flat light curve into the centre of the fold, fitted 2480 ppm against
+        4200 ppm, and the joint fit filled the missing depth with a 3.85 R_earth moon inside the transit.
+        The pass is therefore repeated without the dropped epochs and the points they own (nearest epoch,
+        as `exclude_epochs`, whose epochs never reach this stage), up to max_fold_passes times, so every
+        stage sees only the epochs the search uses. With skip_fold_fit (the nulls, which take the shape
+        of the real fit) one pass is made.
+
+        Parameters and returns as `planet_fit_pass`.
+        """
+        epochs_dropped_fit, epochs_dropped_coverage, report_rejected = [], [], []
+        passes = int(getattr(self, "max_fold_passes", 3))
+        for repeat in range(passes):
+            epochs = [float(t0) for t0 in self.bary_t0s]
+            result = self.planet_fit_pass(time, flux, flux_err, mode=mode, plot=plot)
+            dropped = [float(item["t0"]) for item in self.epochs_dropped_fit + self.epochs_dropped_coverage]
+            epochs_dropped_fit += self.epochs_dropped_fit
+            epochs_dropped_coverage += self.epochs_dropped_coverage
+            records = getattr(self, "report_planet_epochs", None)
+            if self.skip_fold_fit or not dropped or repeat == passes - 1:
+                break
+            if records is not None:
+                report_rejected += [r for r in records if float(r["t0"]) in dropped]
+            epochs_array = np.asarray(epochs)
+            nearest = np.argmin(np.abs(np.asarray(time)[:, None] - epochs_array[None, :]), axis=1)
+            drop_index = [int(np.argmin(np.abs(epochs_array - t0))) for t0 in dropped]
+            keep = ~np.isin(nearest, drop_index)
+            logging.info("Planet fit repeated without %d dropped transit(s) (%s d) and their %d points, so the "
+                         "fold shape comes only from the epochs the search uses", len(dropped),
+                         ", ".join(f"{t0:.4f}" for t0 in dropped), int(np.sum(~keep)))
+            time = np.asarray(time)[keep]
+            flux = np.asarray(flux)[keep]
+            flux_err = None if flux_err is None else np.asarray(flux_err)[keep]
+        self.epochs_dropped_fit = epochs_dropped_fit
+        self.epochs_dropped_coverage = epochs_dropped_coverage
+        records = getattr(self, "report_planet_epochs", None)
+        if records is not None and report_rejected:
+            self.report_planet_epochs = sorted(records + report_rejected, key=lambda r: float(r["t0"]))
+        return result
+
+    def planet_fit_pass(self, time, flux, flux_err, mode='subtract', plot=False):
+        """One pass of the planet fit: subtract or mask the planet transit signal from the light curve.
 
         The stages are: the starting transit parameters (`input_transit_params`), the fold of every
         epoch (`fold_epochs`) and its shape fit (`fold_fit_start`, `fit_planet_fold`), the t0 prior
@@ -377,7 +430,8 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         rp_err = self.planet_radius_err / LcbuilderHelper.convert_from_to(self.star_radius, u.R_sun, u.R_earth)
         duration_window = self.planet_duration * 2
         flux, flux_err = self.normalise_epochs(time, flux, flux_err)
-        fold = self.fold_epochs(time, flux, flux_err, duration_window)
+        # The nulls keep the shape of the real fit (skip_fold_fit): they need neither the fold nor its fit's start.
+        fold = None if self.skip_fold_fit else self.fold_epochs(time, flux, flux_err, duration_window)
         fold_bounds = None
         if fold is not None:
             start_params, fold_guess, fold_bounds = self.fold_fit_start(params, fold, rp_err, duration_window)
@@ -399,6 +453,9 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         result_flux = flux.copy()
         result_flux_err = flux_err.copy() if flux_err is not None else None
         rejected_t0s = []
+        # The epoch data of the vetting report, built here and assigned at the end, never appended to a
+        # list that a copy of this object shares.
+        report_epochs = [] if getattr(self, "keep_report_data", False) else None
         for t0, centre, t0_prior_sigma in zip(self.bary_t0s, *priors):
             window = np.abs(time - t0) < duration_window
             indexes = np.flatnonzero(window)
@@ -407,6 +464,10 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
                                                             duration_window)
             best_t0 = best_theta[0]
             self.ttvs.append(best_t0 - t0)
+            if report_epochs is not None:
+                report_epochs.append({"t0": float(t0), "best_t0": float(best_t0), "time": np.array(time[window]),
+                                      "flux": np.array(flux[window]), "model": np.array(best_model, dtype=float),
+                                      "status": status})
             # C4: a fit that did not converge, or whose t0 stopped at its bound, subtracts the planet
             # at the wrong time, so the epoch is dropped. An rp at its bound is only flagged: it
             # means extra depth, such as a moon inside the transit, which the bound keeps out of
@@ -442,6 +503,8 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
                 result_flux = result_flux[keep]
                 if result_flux_err is not None:
                     result_flux_err = result_flux_err[keep]
+        if report_epochs is not None:
+            self.report_planet_epochs = report_epochs
         self.drop_rejected_epochs(rejected_t0s)
         result_time = self.move_to_barycentre_frame(result_time)
         if mode == 'subtract':
@@ -449,7 +512,8 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
             self.planet_shape_check_inputs = (result_time, result_flux, self.planet_mid_times())
         else:
             self.warn_mask_mode_survival()
-        self.plot_ttvs()
+        if getattr(self, "stage_plots", True):
+            self.plot_ttvs()
         self.ttv_diagnostics()
         return result_time, result_flux, result_flux_err
 
@@ -516,10 +580,23 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         """
         start_params = copy.copy(params)
         start_params.t0 = 0.0
+        start_b = self.impact_parameter(params.a, params.inc, params.ecc, params.w)
         start_t14 = self.model_transit_duration(start_params, duration_window)
+        if getattr(self, "fold_start_from_input_duration", True) and self.planet_duration > 0:
+            # The input T14 is measured on the light curve; the a/R* from Kepler's third law and the
+            # catalog stellar radius may give another duration (by 2-4 times on Kepler-896 b,
+            # Kepler-841 b and Kepler-1495 b), and the fit cannot leave half-to-twice its start.
+            geometry = self.geometry_from_shape(self.planet_duration, min(start_b, 1.0), params.rp, params.per,
+                                                params.ecc, params.w)
+            if geometry is not None:
+                if start_t14 > 0 and abs(start_t14 / self.planet_duration - 1) > 0.1:
+                    logging.info("Fold-fit start: the input T14 %.4f d (the input a/R* %.2f and inclination "
+                                 "%.2f give %.4f d): a/R*=%.2f, inc=%.2f", self.planet_duration, params.a,
+                                 params.inc, start_t14, geometry[0], geometry[1])
+                start_params.a, start_params.inc = geometry
+                start_t14 = self.model_transit_duration(start_params, duration_window)
         if start_t14 <= 0:
             start_t14 = self.planet_duration
-        start_b = self.impact_parameter(params.a, params.inc, params.ecc, params.w)
         if not self.skip_fold_fit and fold.flux_err is not None:
             centre = np.abs(fold.time) < 0.25 * start_t14
             if np.sum(centre) >= 10:
@@ -576,6 +653,10 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         self.planet_impact_param = float(theta[2])
         self.planet_a_over_rstar = float(fold_a)
         self.planet_rp_over_rstar = float(theta[3])
+        if getattr(self, "keep_report_data", False):
+            self.report_fold = {"fold": fold, "start_params": copy.copy(start_params),
+                                "params_best": copy.copy(params_best), "guess": [float(v) for v in guess],
+                                "theta": [float(v) for v in theta]}
         if plot:
             self.plot_fold_fit(fold, start_params, params_best, guess, theta)
 
@@ -743,35 +824,65 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         undetrended curve, each epoch normalised on its own (`normalise_epochs`), and its timing model
         (`observed_timing_prior`), when it finds one, sets epoch_offsets {epoch number: days}, which
         `epoch_distance` and `remove_non_transit_flux` add to the linear ephemeris. The offsets are
-        clipped at T14 / 4 like the prior centres.
+        clipped at T14 / 4 like the prior centres, or at T14 with follow_large_ttv.
+
+        With follow_large_ttv a pre-pass whose timing model moves an epoch by more than
+        PREPASS_REPEAT_FRACTION of T14 is repeated on its own offsets, up to PREPASS_MAX_PASSES times,
+        until they move by less than PREPASS_TOLERANCE: a TTV of hours
+        smears the first fold (Kepler-538 b with 240 min: T14 6.7 h -> 12.9 h), and the mid-times
+        measured with that shape are tens of minutes off, while the next pass folds on the offsets.
         """
         self.epoch_offsets = None
         self.prepass_timing = None
         if not self.moon_windows_follow_ttv or flux_err is None:
             return
-        pre = copy.copy(self)
-        pre.epoch_offsets = None
-        pre.null_runs = 0
-        try:
-            with tempfile.TemporaryDirectory() as plots_dir:
-                pre.object_dir = plots_dir
-                trimmed = pre.remove_non_transit_flux(np.asarray(time), np.asarray(flux), np.asarray(flux_err),
-                                                      pre.bary_t0s, np.max(pre.planet_mass_grid))
-                pre.subtract_planet_transit(*trimmed, mode='subtract')
-        except Exception as error:  # the main planet stage reports its own failures
-            logging.info("Timing pre-pass failed (%s); the windows stay on the linear ephemeris", error)
-            return
-        model = pre.ttv_model
-        self.prepass_timing = self.prepass_timing_summary(pre)
-        if model is None or model["name"] == "none":
-            logging.info("Timing pre-pass: no timing model, the windows stay on the linear ephemeris")
-            return
+        follow = getattr(self, "follow_large_ttv", False)
         numbers = np.round((np.asarray(self.bary_t0s, dtype=float) - self.planet_t0) / self.planet_period)
-        fitted = {"name": model["name"], "period": model["period"],
-                  "coefficients": np.asarray(model["coefficients_min"], dtype=float) / 1440}
-        limit = self.planet_duration / 4
-        offsets = np.clip(self.evaluate_timing_model(fitted, np.asarray(self.bary_t0s, dtype=float), numbers),
-                          -limit, limit)
+        limit = self.planet_duration if follow else self.planet_duration / 4
+        offsets, model, summary, passes = None, None, None, 0
+        for passes in range(1, (self.PREPASS_MAX_PASSES if follow else 1) + 1):
+            pre = copy.copy(self)
+            pre.epoch_offsets = None if offsets is None else {int(n): float(o) for n, o in zip(numbers, offsets)}
+            pre.null_runs = 0
+            pre.stage_plots = False  # its figures went to a temporary folder: not drawn (2026-12-08, speed)
+            try:
+                with tempfile.TemporaryDirectory() as plots_dir:
+                    pre.object_dir = plots_dir
+                    trimmed = pre.remove_non_transit_flux(np.asarray(time), np.asarray(flux), np.asarray(flux_err),
+                                                          pre.bary_t0s, np.max(pre.planet_mass_grid))
+                    pre.subtract_planet_transit(*trimmed, mode='subtract')
+            except Exception as error:  # the main planet stage reports its own failures
+                if offsets is None:
+                    logging.info("Timing pre-pass failed (%s); the windows stay on the linear ephemeris", error)
+                    return
+                logging.info("Timing pre-pass %d failed (%s); the offsets of pass %d are kept", passes, error,
+                             passes - 1)
+                break
+            new_model = pre.ttv_model
+            if new_model is None or new_model["name"] == "none":
+                if offsets is not None:
+                    logging.info("Timing pre-pass %d: no timing model; the offsets of pass %d are kept", passes,
+                                 passes - 1)
+                    break
+                self.prepass_timing = self.prepass_timing_summary(pre)
+                logging.info("Timing pre-pass: no timing model, the windows stay on the linear ephemeris")
+                return
+            fitted = {"name": new_model["name"], "period": new_model["period"],
+                      "coefficients": np.asarray(new_model["coefficients_min"], dtype=float) / 1440}
+            new_offsets = np.clip(self.evaluate_timing_model(fitted, np.asarray(self.bary_t0s, dtype=float),
+                                                             numbers), -limit, limit)
+            change = np.inf if offsets is None else float(np.max(np.abs(new_offsets - offsets)))
+            offsets, model, summary = new_offsets, new_model, self.prepass_timing_summary(pre)
+            if follow:
+                logging.info("Timing pre-pass %d: %s timing model, offsets up to %.1f min%s", passes, model["name"],
+                             np.max(np.abs(offsets)) * 1440,
+                             "" if not np.isfinite(change) else ", changed by up to %.1f min" % (change * 1440))
+            if change < self.PREPASS_TOLERANCE or \
+                    np.max(np.abs(offsets)) <= self.PREPASS_REPEAT_FRACTION * self.planet_duration:
+                break
+        self.prepass_timing = summary
+        if follow:
+            self.prepass_timing["passes"] = passes
         self.epoch_offsets = {int(n): float(o) for n, o in zip(numbers, offsets)}
         self.prepass_timing["offsets_t0s"] = [float(t0) for t0 in self.bary_t0s]
         self.prepass_timing["offsets_minutes"] = [float(o) * 1440 for o in offsets]
@@ -786,7 +897,8 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         The timing model written as ttv_timing_model is fitted by the main planet stage after the windows
         follow the pre-pass offsets, so it holds only the residual timing; this keeps the variation of the
         planet itself: the pre-pass model, its epochs and their measured times and precisions (minutes).
-        offsets_minutes, the shifts applied to the windows at offsets_t0s (clipped at T14 / 4), is set when a
+        offsets_minutes, the shifts applied to the windows at offsets_t0s (clipped at T14 / 4, or T14 with
+        follow_large_ttv), is set when a
         model is found.
         """
         measured = getattr(pre, "ttv_measured", None)
@@ -838,7 +950,10 @@ class PlanetModel(TransitFits, TimingPrior, PlanetDerivatives, PlanetFigures):
         periods = 1 / freqs
         best_idx = np.argmax(power)
         logging.info("TTV periodogram: best P=%.4f d, power=%.4f", periods[best_idx], power[best_idx])
-        self.plot_ttv_periodogram(periods, power)
+        if getattr(self, "keep_report_data", False):
+            self.report_ttv_periodogram = (np.asarray(periods), np.asarray(power))
+        if getattr(self, "stage_plots", True):
+            self.plot_ttv_periodogram(periods, power)
 
     def is_skip_t0(self, time):
         """Check if a transit epoch should be skipped due to insufficient cadences.

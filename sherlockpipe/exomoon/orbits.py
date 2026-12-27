@@ -42,8 +42,9 @@ def forecast_moon_mass(radius, max_density):
 class SearchInput:
     """Container for moon search input parameters.
 
-        EMLS searches coplanar, circular, prograde moon orbits (audit item G12): only the moon period
-        and its phase at the reference epoch vary.
+        EMLS searches coplanar, circular moon orbits (audit item G12): only the moon period and its
+        phase at the reference epoch vary. The sense does not enter the transit times or durations (a
+        retrograde moon at alpha has the sky x of a prograde one at alpha + pi).
     """
     def __init__(self, moon_period, moon_alpha, min_radius, impact_param,
                  moon_max_orbit_transit_duration, moon_transit_duration, moon_orbit_transit_duration,
@@ -225,11 +226,10 @@ class MoonOrbits:
     def check_model_validity(self):
         """Log where the screening moon model stops holding (audit items G3, G4, G14, G16).
 
-        The moon model is coplanar and circular, with no sense of rotation (the projected offset
-        cos(alpha + 2 pi t / P) is the same for a retrograde moon at -alpha), the moon phase frozen at the
-        planet mid-transit, one transit duration, a planet-only (not barycentric) moon orbit and
-        no mutual planet-moon events. A photodynamical fit (Pandora) should confirm and refine a
-        candidate. This logs, for the widest searched moons:
+        The moving-moon model is coplanar and circular, with the moon followed through each transit, a
+        planet-only (not barycentric) moon orbit and no mutual planet-moon events; epsilon below describes how
+        much the moon moves during its offset, which the model follows. A photodynamical fit (Pandora) should
+        confirm and refine a candidate. This logs, for the widest searched moons:
 
         - epsilon = tau v_m / (v_p T), the scale of the timing and duration errors in units of the
           planet duration T (G3, G4): small up to Neptune mass, about 0.5 for wide moons of
@@ -250,10 +250,9 @@ class MoonOrbits:
         offset_error = float(1 - (1 + q) ** (-2 / 3))
         self.model_validity = {"epsilon": epsilon, "q": float(q), "offset_error": offset_error}
         if epsilon > 0.1:
-            logging.warning("Moon timing model: for the widest searched moons (P = %.2f d) the moon moves during the "
-                            "planet-moon offset, so moon transit times and durations can be off by up to about %.2f "
-                            "planet durations (tau v_m / (v_p T), audit items G3, G4). Confirm candidates with a "
-                            "photodynamical fit", widest, epsilon)
+            logging.info("Moon timing model: for the widest searched moons (P = %.2f d) the moon moves during the "
+                         "planet-moon offset by up to about %.2f planet durations (tau v_m / (v_p T), audit items G3, "
+                         "G4); the moving-moon model follows it", widest, epsilon)
         else:
             logging.info("Moon timing model valid for the searched moons: tau v_m / (v_p T) = %.3f", epsilon)
         if q > 0.01:
@@ -261,30 +260,6 @@ class MoonOrbits:
                             "planet-only moon orbit puts their offsets %.1f%% too far (audit item G14)", q,
                             offset_error * 100)
 
-    def assess_planet_overlap(self, moon_t0s, half_orbit_duration, half_moon_duration):
-        """Measure how much the best moon window sits on the planet transit (audit item G17).
-
-        Sets planet_overlap_fraction, the share of epochs whose moon window overlaps the planet
-        transit at all, planet_overlap_mean, the mean fraction of the moon window inside it, best_tau, the largest moon offset of the best period, and
-        period_constrained, False when that offset is below T/4: then the moon window barely
-        moves between periods, the signal rests on the planet subtraction, and the period is not
-        constrained by the data even if the dip is detected.
-        """
-        overlaps = []
-        for t0, moon_t0 in zip(self.bary_t0s, moon_t0s):
-            start = max(moon_t0 - half_moon_duration, t0 - self.planet_duration / 2)
-            end = min(moon_t0 + half_moon_duration, t0 + self.planet_duration / 2)
-            overlaps.append(max(0.0, end - start) / (2 * half_moon_duration) if half_moon_duration > 0 else 1.0)
-        self.planet_overlap_fraction = float(np.mean(np.array(overlaps) > 0)) if overlaps else None
-        self.planet_overlap_mean = float(np.mean(overlaps)) if overlaps else None
-        self.best_tau = float(half_orbit_duration - half_moon_duration)
-        self.period_constrained = bool(self.best_tau >= self.planet_duration / 4)
-        logging.log(logging.INFO if self.period_constrained else logging.WARNING,
-                    "Best moon window: overlaps the planet transit in %.0f%% of the epochs (%.0f%% of the window on "
-                    "average), offset up to %.3f d (T14 %.3f d)%s", 100 * (self.planet_overlap_fraction or 0),
-                    100 * (self.planet_overlap_mean or 0), self.best_tau, self.planet_duration,
-                    "" if self.period_constrained else "; below T14/4, so the period is not constrained by the "
-                    "data and the signal rests on the planet subtraction (audit item G17)")
 
     SPEED_MISMATCH = 0.1
 
@@ -516,54 +491,7 @@ class MoonOrbits:
                                                                  planet_period)
         return 2 * max_offset + moon_transit_duration
 
-    @staticmethod
-    def compute_moon_period_grid(min, max, mode="lin", samples=10000):
-        """Generate a grid of moon orbital periods.
 
-        Parameters
-        ----------
-        min : float
-            Minimum period in days.
-        max : float
-            Maximum period in days.
-        mode : str, optional
-            Grid spacing mode, "lin" or "log", default "lin".
-        samples : int, optional
-            Number of grid samples, default 10000.
-
-        Returns
-        -------
-        numpy.ndarray
-            Array of period values.
-        """
-        if min >= max:
-            raise ValueError(f"No valid moon period range: minimum {min} d is not below maximum {max} d")
-        if "log" == mode:
-            return np.logspace(math.log(min, 10), math.log(max, 10), samples, base=10)
-        else:
-            return np.linspace(min, max, samples)
-
-    @staticmethod
-    def compute_moon_ts(planet_t0, half_moon_orbit_transit_duration, half_moon_transit_duration):
-        """Compute the maximum moon T0 offset (tau) for a given transit.
-
-        Parameters
-        ----------
-        planet_t0 : float
-            Planet transit epoch.
-        half_moon_orbit_transit_duration : float
-            Half the moon orbit transit duration in days.
-        half_moon_transit_duration : float
-            Half the moon transit duration in days.
-
-        Returns
-        -------
-        float
-            Maximum moon T0 tau offset in days.
-        """
-        # Half the orbit span is the maximum offset plus half a moon transit, see
-        # compute_moon_orbit_transit_duration.
-        return half_moon_orbit_transit_duration - half_moon_transit_duration
 
     @staticmethod
     def compute_moon_t0(planet_first_t0, planet_t0, moon_period, moon_initial_alpha, max_moon_t0_tau):
@@ -592,6 +520,34 @@ class MoonOrbits:
         moon_tau = np.cos(moon_phase)
         moon_t0 = planet_t0 + moon_tau * max_moon_t0_tau
         return moon_t0, moon_phase
+
+
+    @staticmethod
+    def compute_moon_ts(planet_t0, half_moon_orbit_transit_duration, half_moon_transit_duration):
+        """Compute the maximum moon T0 offset (tau) for a given transit.
+
+        Parameters
+        ----------
+        planet_t0 : float
+            Planet transit epoch.
+        half_moon_orbit_transit_duration : float
+            Half the moon orbit transit duration in days.
+        half_moon_transit_duration : float
+            Half the moon transit duration in days.
+
+        Returns
+        -------
+        float
+            Maximum moon T0 tau offset in days.
+        """
+        # Half the orbit span is the maximum offset plus half a moon transit, see
+        # compute_moon_orbit_transit_duration.
+        return half_moon_orbit_transit_duration - half_moon_transit_duration
+
+
+    # Root tolerance of the implicit moon offsets, in days (0.01 s).
+    MOON_OFFSET_TOLERANCE = 1e-7
+
 
     @staticmethod
     def impact_parameter(a_over_rstar, inc, ecc, arg_periastron):
@@ -677,24 +633,6 @@ class MoonOrbits:
             return self.planet_a_over_rstar * self.star_radius
         return self.planet_semimajor_axis * AU_TO_RSUN
 
-    def moon_template_params(self):
-        """Return the batman parameters that define the moon transit templates.
-
-        Returns
-        -------
-        batman.TransitParams
-            Planet geometry with no radius set.
-        """
-        params = batman.TransitParams()
-        params.t0 = 10  # time of inferior conjunction
-        params.per = self.planet_period
-        params.a = self.transit_semimajor_axis() / self.star_radius  # in stellar radii
-        params.inc = self.planet_inc
-        params.ecc = self.planet_ecc
-        params.w = self.planet_arg_periastron
-        params.u = self.ab
-        params.limb_dark = "quadratic"
-        return params
 
     def search_input(self, moon_period, moon_alpha, planet_mass, max_moon_period, impact_param):
         """Build the search hypothesis for one moon period and initial phase.
@@ -702,6 +640,8 @@ class MoonOrbits:
         See `search_inputs` for the parameters.
         """
         return self.search_inputs(moon_period, [moon_alpha], planet_mass, max_moon_period, impact_param)[0]
+
+
 
     def search_inputs(self, moon_period, moon_alphas, planet_mass, max_moon_period, impact_param):
         """Build the search hypotheses for one moon period and several initial phases.

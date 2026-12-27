@@ -13,6 +13,7 @@ from lcbuilder.helper import LcbuilderHelper
 from sherlockpipe import __version__
 from sherlockpipe.exomoon.constants import AU_TO_RSUN, R_earth_to_R_sun
 from sherlockpipe.exomoon.search import ExoMoonLeastSquares
+from sherlockpipe.exomoon.parameter_figure import moon_parameter_values
 from sherlockpipe.exomoon.tides import TIDAL_SURVIVAL_AGE_GYR, TIDAL_SURVIVAL_K2_Q_FACTOR
 from sherlockpipe.system_stability.mr_forecast import MrForecast
 
@@ -29,6 +30,15 @@ CADENCE_TOLERANCE = 0.05
 CADENCE_MIN_RUN = 5
 MIXED_CADENCE_SHARE = 0.05
 
+
+
+def _float_or_none(value):
+    """A finite float, or None (for the JSON summary)."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value if value == value and abs(value) != float("inf") else None
 
 def read_candidate(object_dir, candidate):
     """Return the row of candidates.csv for a 1-based candidate number.
@@ -281,8 +291,9 @@ def estimate_exposure_time(time, lc_file, exposure_time=None):
         Light-curve times in days.
     lc_file : str
         Light-curve file, named in the source and the messages.
-    exposure_time : float, optional
-        Exposure time in seconds given by the user, which takes precedence.
+    exposure_time : float, "auto" or "none"
+        The user's choice: seconds, "auto" (the median point spacing, below) or "none" (an
+        instantaneous model). None is taken as "auto" for callers of this function alone.
 
     Returns
     -------
@@ -295,6 +306,11 @@ def estimate_exposure_time(time, lc_file, exposure_time=None):
     ValueError
         If the exposure is not a positive number of seconds up to one day.
     """
+    if exposure_time == "auto":
+        exposure_time = None
+    instantaneous = exposure_time == "none"
+    if instantaneous:
+        exposure_time = None
     if exposure_time is not None and not (np.isfinite(exposure_time) and 0 < exposure_time <= MAX_EXPOSURE_SECONDS):
         raise ValueError(f"--exposure_time must be a positive number of seconds up to {MAX_EXPOSURE_SECONDS}, "
                          f"got {exposure_time}")
@@ -303,6 +319,10 @@ def estimate_exposure_time(time, lc_file, exposure_time=None):
     spacing_s = spacing_s[spacing_s > 0]
     cadences = find_cadences(spacing_s)
     found = _describe_cadences(cadences) or "none"
+    if instantaneous:
+        logging.info("Instantaneous model chosen by the user (--exposure_time none); cadences in %s: %s", lc_file,
+                     found)
+        return None, "user", cadences
     if exposure_time is not None:
         exposure_time = float(exposure_time)
         logging.info("Exposure time %.1f s given by the user; cadences in %s: %s", exposure_time, lc_file, found)
@@ -368,8 +388,10 @@ def build_inputs(object_dir, candidate, mask=None, planet_mass=None, min_moon_ra
         Light curve file with time, flux and flux_err columns. Overrides curve.
     use_fit : bool, optional
         Use the fit_[n]/main results when they exist, default True.
-    exposure_time : float, optional
-        Exposure time in seconds. The median point spacing of the light curve when missing.
+    exposure_time : float, "auto" or "none"
+        Required: the exposure in seconds, "auto" (the median point spacing of the light curve,
+        for mission data) or "none" (an instantaneous model, for curves evaluated at their
+        time stamps). None raises a ValueError (see ExoMoonLeastSquares).
 
     Returns
     -------
@@ -520,11 +542,12 @@ def _setup_logging(log_file):
 
 
 def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius=None, max_moon_radius=None,
-             period_grid_size=10000, radius_grid_size=20, cpus=None, curve=None, lc_file=None, use_fit=True,
+             cpus=None, curve=None, lc_file=None, use_fit=True,
              max_moon_density=5.5, subtract_mode='subtract', exposure_time=None, ttv_prior_minutes=None,
              null_runs=100, fap_threshold=0.01, detrend_window=None,
              detrend_mask='auto', impact_param=None, fix_impact_param=False, null_stop_fap=0.1,
-             scramble_runs=100, scramble_trigger_fap=0.1):
+             scramble_runs=100, scramble_trigger_fap=0.1, exclude_epochs=None, null_clear_fap=1e-3,
+             moving_device="cpu", figures=True):
     """Run EMLS for one candidate of a SHERLOCK results directory.
 
     Outputs go to ``<object_dir>/emls_<candidate>``: the EMLS plots, ``emls.log`` and
@@ -538,16 +561,28 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
         SHERLOCK results directory. Defaults to the current directory.
     candidate : int
         1-based candidate number.
-    period_grid_size, radius_grid_size : int, optional
-        EMLS grid sizes, default 10000 and 20.
+    null_clear_fap : float or None, optional
+        Stop the null and scrambled searches once the signal is clear (none of at least 20 reaches the observed
+        SNR and the upper false-alarm probability is below this value), default 1e-3. None runs them all.
+    exclude_epochs : list of float, optional
+        Mid-times (days, light-curve time) of planet transits to leave out, chosen by the user (for example
+        one cut by a data edge); see `ExoMoonLeastSquares`.
+    moving_device : str, optional
+        Where the moving-moon scan runs: 'cpu' (default), 'gpu' (needs numba-cuda and a CUDA GPU; the CPU when none
+        is usable) or 'auto'. The results agree up to rounding (see `ExoMoonLeastSquares`).
+    figures : bool, optional
+        Draw the EMLS figures and write the vetting report, default True; False is the fast mode (same results,
+        see `ExoMoonLeastSquares` figures).
     cpus : int, optional
         Processes for the search. Defaults to all CPUs but one.
     max_moon_density : float, optional
         Maximum moon density in g/cm3 for the Roche limit, default 5.5.
     subtract_mode : str, optional
         'subtract' or 'mask' for the planet transit, default 'subtract'.
-    exposure_time : float, optional
-        Exposure time in seconds. The median point spacing of the light curve when missing.
+    exposure_time : float, "auto" or "none"
+        Required: the exposure in seconds, "auto" (the median point spacing of the light curve,
+        for mission data) or "none" (an instantaneous model, for curves evaluated at their
+        time stamps). None raises a ValueError (see ExoMoonLeastSquares).
     ttv_prior_minutes : float, optional
         Timing variation in minutes allowed around the linear ephemeris, on top of the
         ephemeris uncertainty at each epoch, in the prior on the per-epoch t0. Default None: the largest planet TTV
@@ -582,6 +617,9 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
     dict
         The content written to emls_results.json.
     """
+    if exposure_time is None:
+        raise ValueError("exposure_time must be given: 'auto' (the median point spacing, for mission data), 'none' "
+                         "(an instantaneous model, for curves evaluated at their time stamps) or seconds")
     object_dir = os.getcwd() if object_dir is None else object_dir
     cpus = max(1, (os.cpu_count() or 2) - 1) if cpus is None else int(cpus)
     final_dir = os.path.join(object_dir, f"emls_{candidate}")
@@ -596,10 +634,10 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
     logging.info("Starting EMLS for candidate %d of %s", candidate, object_dir)
     try:
         results = _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, max_moon_radius,
-                       period_grid_size, radius_grid_size, cpus, curve, lc_file, use_fit, max_moon_density,
+                       cpus, curve, lc_file, use_fit, max_moon_density,
                        subtract_mode, exposure_time, ttv_prior_minutes, null_runs, fap_threshold, detrend_window,
                        detrend_mask, impact_param, fix_impact_param, null_stop_fap, scramble_runs,
-                       scramble_trigger_fap)
+                       scramble_trigger_fap, exclude_epochs, null_clear_fap, moving_device, figures)
     except Exception:
         logging.exception("EMLS failed for candidate %d; previous results, if any, are kept in %s", candidate,
                           final_dir)
@@ -613,10 +651,11 @@ def run_emls(object_dir, candidate, mask=None, planet_mass=None, min_moon_radius
     return results
 
 
-def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, max_moon_radius, period_grid_size,
-         radius_grid_size, cpus, curve, lc_file, use_fit, max_moon_density, subtract_mode, exposure_time,
+def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, max_moon_radius,
+         cpus, curve, lc_file, use_fit, max_moon_density, subtract_mode, exposure_time,
          ttv_prior_minutes=None, null_runs=0, fap_threshold=0.01, detrend_window=None, detrend_mask='auto',
-         impact_param=None, fix_impact_param=False, null_stop_fap=0.1, scramble_runs=0, scramble_trigger_fap=0.1):
+         impact_param=None, fix_impact_param=False, null_stop_fap=0.1, scramble_runs=0, scramble_trigger_fap=0.1,
+         exclude_epochs=None, null_clear_fap=1e-3, moving_device="cpu", figures=True):
     inputs = build_inputs(object_dir, candidate, mask, planet_mass, min_moon_radius, max_moon_radius, curve, lc_file,
                           use_fit, exposure_time)
     star, planet, moon = inputs["star"], inputs["planet"], inputs["moon"]
@@ -635,8 +674,7 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
         planet["mass"], planet["period"], planet["t0"], planet["duration"], planet["a"], planet["inc"],
         planet["inc_err"], planet["ecc"], 0.0, planet["arg_periastron"], planet["impact"],
         moon["min_radius"], moon["max_radius"], inputs["t0s"], inputs["time"], inputs["flux"], inputs["flux_err"],
-        max_moon_density, period_grid_size=period_grid_size, radius_grid_size=radius_grid_size,
-        subtract_mode=subtract_mode,
+        max_moon_density, subtract_mode=subtract_mode,
         exposure_time=("auto" if inputs["sources"]["exposure_time"] != "user"
                        and len(significant_cadences(inputs["cadences"])) > 1
                        else None if inputs["exposure_time"] is None else inputs["exposure_time"] / 86400),
@@ -646,13 +684,14 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
         fap_threshold=fap_threshold, duration_from_fit=inputs["sources"].get("duration") != "candidates.csv",
         detrend_window=(DETREND_DURATIONS * planet["duration"] if detrend_window is None else float(detrend_window))
         if inputs["detrend"] else None, detrend_mask=detrend_mask, fix_impact_param=fix_impact_param,
-        null_stop_fap=null_stop_fap, scramble_runs=scramble_runs, scramble_trigger_fap=scramble_trigger_fap)
+        null_stop_fap=null_stop_fap, scramble_runs=scramble_runs, scramble_trigger_fap=scramble_trigger_fap,
+        exclude_epochs=exclude_epochs, null_clear_fap=null_clear_fap, moving_device=moving_device, figures=figures)
     # EMLS keeps an epoch only with at least min_cadences_per_t0 points within two durations.
     kept = list(emls.bary_t0s)
     window = planet["duration"] * 2
     min_points = int(emls.min_cadences_per_t0)
     skipped = [{"t0": t0, "points": int(np.sum(np.abs(inputs["time"] - t0) < window))}
-               for t0 in inputs["t0s"] if t0 not in kept]
+               for t0 in inputs["t0s"] if t0 not in kept and t0 not in emls.excluded_epochs]
     for epoch in skipped:
         logging.info("Epoch T0=%.4f skipped: %d points within two transit durations, fewer than %d", epoch["t0"],
                      epoch["points"], min_points)
@@ -673,11 +712,11 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
                            "best_radius_above_retrograde": emls.best_snr_radius_above_tidal_survival_retrograde,
                            "retrograde_searched": emls.search_retrograde,
                            "age_gyr": TIDAL_SURVIVAL_AGE_GYR, "k2_q_factor": TIDAL_SURVIVAL_K2_Q_FACTOR},
-        "sources": inputs["sources"], "period_grid_size": period_grid_size,
-        "radius_grid_size": radius_grid_size, "epochs_in_span": len(inputs["t0s"]),
+        "sources": inputs["sources"], "epochs_in_span": len(inputs["t0s"]),
         "min_points_per_epoch": min_points, "epochs_kept": len(kept), "epochs_skipped": skipped,
         "epochs_used": len(emls.bary_t0s), "epochs_dropped_fit": emls.epochs_dropped_fit,
         "epochs_dropped_coverage": emls.epochs_dropped_coverage,
+        "excluded_epochs": getattr(emls, "excluded_epochs", []),
         "ttv_prior_minutes": None if emls.ttv_prior_width_used is None else emls.ttv_prior_width_used * 1440,
         "ttv_prior_source": "auto: largest TTV of a searched moon" if ttv_prior_minutes is None
         else ("none" if not ttv_prior_minutes else "user"),
@@ -716,25 +755,31 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
         "mask_mode_survival": emls.mask_mode_survival,
         "epochs_flagged_rms": emls.epochs_flagged_rms, "epochs_flagged_rp": emls.epochs_flagged_rp,
         "planet_fit_absorbed_fraction": emls.absorbed_fraction,
-        "planet_depth_correction_ppm": emls.planet_depth_correction,
-        "planet_t0_shifts": emls.planet_t0_shifts, "planet_epoch_depths": emls.planet_epoch_depths,
+        "planet_epoch_depths": emls.planet_epoch_depths,
         "epoch_depth_comparison": getattr(emls, "epoch_depth_comparison", None),
         "planet_shape_corrections": emls.planet_shape_corrections,
         "fold_fit": {"status": emls.fold_fit_status, "duration": emls.planet_duration,
                      "impact": emls.planet_impact_param, "inc": emls.planet_inc,
                      "a_over_rstar": emls.planet_a_over_rstar},
         "sherlockpipe_version": __version__,
-        "max_snr": emls.max_snr, "sde": emls.sde, "max_sde": emls.max_sde,
+        "max_snr": emls.max_snr, "detection_statistic": emls.detection_statistic,
+        "moving_result": emls.moving_result,
         "best_period": emls.recovered_period, "best_alpha": emls.recovered_alpha,
+        "best_sense": emls.recovered_sense, "best_moon_t0s": emls.recovered_t0s,
+        "best_amplitudes": None if emls.moving_fit is None else {"k2": emls.moving_fit["k2"],
+                                                                "q": emls.moving_fit["q"],
+                                                                "tau": emls.moving_fit["tau"]},
         "fap": emls.fap, "fap_upper": emls.fap_upper, "fap_empirical": emls.fap_empirical,
         "fap_extrapolated": emls.fap_extrapolated, "null_fit_rejected": emls.null_fit_rejected,
         "fap_threshold": emls.fap_threshold,
+        "fap_combined": emls.fap_combined, "moving_timing": emls.moving_timing,
         "detected": emls.detected,
         "null_runs_requested": null_runs, "null_runs_completed": len(emls.null_snrs or []),
         "null_stop_fap": emls.null_stop_fap, "null_stopped_early": emls.null_stopped_early,
         "null_independent_offsets": emls.null_independent_offsets, "null_snrs": emls.null_snrs,
         "scramble_runs_requested": scramble_runs, "scramble_trigger_fap": emls.scramble_trigger_fap,
         "scramble_snrs": emls.scramble_snrs, "scramble_stopped_early": emls.scramble_stopped_early,
+        "null_stopped_clear": emls.null_stopped_clear, "scramble_stopped_clear": emls.scramble_stopped_clear,
         "scramble_fap": emls.scramble_fap, "scramble_fap_upper": emls.scramble_fap_upper,
         "scramble_fap_empirical": emls.scramble_fap_empirical, "scramble_passed": emls.scramble_passed,
         "period_constrained": emls.period_constrained,
@@ -744,31 +789,43 @@ def _run(object_dir, candidate, output_dir, mask, planet_mass, min_moon_radius, 
         "best_radius": float(emls.best_snr_radius),
         "best_radius_above_range": bool(emls.best_snr_radius_above_range),
         "best_radius_below_range": bool(emls.best_snr_radius_below_range),
-        "notes": "max_snr is the detection statistic: it selects the best period and alpha, and sde, best_radius "
-                 "and the epoch statistics describe that same hypothesis (audit items H7, H8). fap is the "
-                 "probability that noise alone gives this SNR, from a Gumbel fit to the SNR of null searches on "
-                 "pseudo-epochs of the same light curve away from the transits; fap_empirical is (k+1)/(N+1). "
-                 "fap_upper is the 95th percentile of the Gumbel fap over bootstrap resamples of the nulls, and "
-                 "detected is fap_upper < fap_threshold, or null without enough null runs. fap_extrapolated "
-                 "marks a fap below 1/(N+1), which no null measures: confirm such a detection with more null "
-                 "runs. null_fit_rejected is an Anderson-Darling rejection of the Gumbel fit at 5 %. single_event flags a "
-                 "signal that one transit carries (leaving one out keeps less than half the SNR); it does not "
-                 "change detected. sde (SNR spectrum at the selected period) and max_sde (residual spectrum) "
-                 "are diagnostics that do not separate moons from noise. best_radius inverts the "
-                 "least-squares template amplitude through the template set (audit items H13, H14). The "
-                 "planet fit can absorb part of a moon inside the planet transit; the search fits one "
-                 "planet depth correction per epoch with each moon hypothesis (planet_epoch_depths at the best "
-                 "one, since real transit depths change between epochs), and "
-                 "planet_depth_correction_ppm is their mean at the best one (negative when the fold fit "
-                 "had taken part of the moon as planet depth), and planet_t0_shifts the mid-time shift it fits for each "
-                 "epoch with that moon; planet_shape_corrections the shared changes of the subtracted squared impact parameter "
-                 "(impact_squared, fitted in b^2 because the flux is even in b; impact is the resulting change of b) "
-                 "and limb darkening (u1, u2) it fits with that moon. planet_shape_correction_large marks a b^2 correction beyond 0.1 (a change of b of 0.1 at b = 0.5), where its first-order column is approximate. planet_shape_check is a flag: its bin errors are scaled by the red-noise factor, and a moon inside the transit fails it as a planet residual does. planet_fit_absorbed_fraction measures what "
-                 "the fold fit absorbs before that correction.",
+        "best_radius_err": _float_or_none(getattr(emls, "best_snr_radius_err", None)),
+        "best_radius_upper_2sigma": _float_or_none(getattr(emls, "best_snr_radius_upper", None)),
+        "moon_dip_snr": _float_or_none(getattr(emls, "moon_dip_snr", None)),
+        "moon_dip_fraction": _float_or_none(getattr(emls, "moon_dip_fraction", None)),
+        "notes": "max_snr (= detection_statistic) is the moving-moon SNR: the square root of the chi-squared gain of "
+                 "the moon (and planet wobble) model over the planet freedoms, divided by the red-noise factor, at "
+                 "the best hypothesis (best_period, best_alpha, best_sense; moving_result holds the search summary "
+                 "and best_amplitudes the fitted (R_m/R_*)^2 = k2, q = M_m/M_p and the moon offset tau). fap is "
+                 "the probability that noise alone gives this SNR, from a Gumbel fit to the SNR of the same search "
+                 "on pseudo-epochs of the light curve away from the transits; fap_empirical is (k+1)/(N+1) and "
+                 "fap_upper the 95th percentile of the Gumbel fap over bootstrap resamples of the nulls. "
+                 "moving_timing checks whether the moon found predicts the measured planet timing (r2, rank p "
+                 "among random hypotheses) and fap_combined is the better of fap_upper and Fisher's combination "
+                 "of fap_upper and p, times 2 (fap_upper without a check). detected is fap_combined < "
+                 "fap_threshold, or null without enough null runs. fap_extrapolated marks a fap below 1/(N+1), "
+                 "which no null measures. null_fit_rejected is an Anderson-Darling rejection of the Gumbel fit "
+                 "at 5 %. The scrambled-phase searches (scramble_*) keep the real epochs and planet residuals and "
+                 "permute the moon phases; scramble_passed is a vetting verdict that does not change detected. "
+                 "epoch_stats gives per epoch the moon mid-time (deepest point of the model), depth, the SNR of "
+                 "that epoch alone and without it (loo_snr) and the share of its moon signal within the planet "
+                 "transit; single_event flags a signal one transit carries (leaving one out keeps less than half "
+                 "the SNR). best_radius is the radius of the fitted amplitude. planet_epoch_depths and "
+                 "planet_shape_corrections are the planet corrections fitted with the best moon (a depth per "
+                 "epoch; shared offset, mid-time, a/R*, b^2 and limb-darkening changes). "
+                 "planet_fit_absorbed_fraction is the share of the best moon that the planet fit absorbs, measured "
+                 "by adding it to the data and repeating the planet fit. planet_overlap_fraction is the share of "
+                 "the moon signal within the planet transit. planet_shape_check is a flag: its bin errors are "
+                 "scaled by the red-noise factor, and a moon inside the transit fails it as a planet residual does.",
     }
+    try:
+        results["moon_parameters"] = moon_parameter_values(emls)
+    except Exception:  # an output for the report must never stop a run
+        logging.exception("EMLS: the moon parameters of the report page could not be gathered")
+        results["moon_parameters"] = None
     with open(os.path.join(output_dir, "emls_results.json"), "w") as file:
         json.dump(_json_safe(results), file, indent=2, allow_nan=False)
-    logging.info("EMLS finished: SNR %.2f at P=%.4f d, alpha=%.3f rad, FAP %s, detected=%s, single event=%s",
+    logging.info("EMLS finished: SNR %.2f at P=%s d, alpha=%s rad, FAP %s, detected=%s, single event=%s",
                  emls.max_snr, emls.recovered_period, emls.recovered_alpha,
                  "n/a" if emls.fap is None else f"{emls.fap:.2g}", emls.detected, emls.single_event)
     return results

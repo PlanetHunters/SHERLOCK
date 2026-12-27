@@ -2,15 +2,23 @@
 """
 import copy
 import logging
+import multiprocessing
 import tempfile
+from multiprocessing import Pool
 import time as clock
 import batman
+import math
 import numpy as np
 from scipy import stats
 from sherlockpipe.exomoon.constants import AU_TO_RSUN, R_earth_to_R_sun
+from sherlockpipe.exomoon.gumbel import gumbel_fit, gumbel_sf
+from sherlockpipe.threads import one_blas_thread_per_worker
 
 
 MIN_NULL_RUNS = 20
+
+
+MIN_CLEAR_NULL_RUNS = MIN_NULL_RUNS
 
 
 FAP_BOOTSTRAP_SAMPLES = 1000
@@ -22,7 +30,9 @@ FAP_UPPER_PERCENTILE = 95
 MIN_INDEPENDENT_OFFSETS = 3
 
 
-MIN_SCRAMBLE_EPOCHS = 8
+# Fewest epochs for the scrambled-phase nulls. With 6 epochs the period grid still finds another orbit for almost any
+# order of the phases, so real moons fail (Kepler-953 b injections, 11 of 11); with 7 they pass (Kepler-1514 b, 5 of 5).
+MIN_SCRAMBLE_EPOCHS = 7
 
 
 
@@ -51,6 +61,54 @@ def log_progress(label, done, total, failed, snrs, start, enabled_level):
                      elapsed / 60, remaining / 60)
     finally:
         logging.disable(silenced)
+
+
+# Null and scrambled searches in parallel (`NullDistribution.parallel_nulls`): each worker process keeps a copy of the
+# search and of the light curve before trimming, set once by the pool initializer.
+_NULL_WORKER = None
+
+
+def _set_null_worker(search, before_trim):
+    """Pool initializer: keep the search and its untrimmed copy in the worker process."""
+    global _NULL_WORKER
+    one_blas_thread_per_worker()
+    _NULL_WORKER = (search, before_trim)
+
+
+def _null_worker(curve):
+    """SNR of one pseudo-epoch null curve (as `run_nulls` in series), NaN on failure, None without a curve."""
+    if curve is None:
+        return None
+    search, before_trim = _NULL_WORKER
+    try:
+        value = search.null_statistic(before_trim, *curve)
+        return tuple(float(v) for v in value) if isinstance(value, tuple) else float(value)
+    except Exception:
+        return float("nan")
+
+
+def _scramble_worker(item):
+    """Statistic of one scrambled-phase search (as `run_scrambled_nulls` in series), NaN on failure."""
+    phase_map, order = item
+    try:
+        return _NULL_WORKER[0].scrambled_statistic(phase_map, order)
+    except Exception:
+        return float("nan")
+
+
+def _scramble_worker_serial(search, item):
+    """`_scramble_worker` on the search itself, without a pool."""
+    try:
+        return search.scrambled_statistic(*item)
+    except Exception:
+        return float("nan")
+
+
+def scrambled_moving_prep(prep, order):
+    """A copy of a moving-moon prepared curve whose epoch e takes the moon phase of epoch order[e]; the data, weights
+    and planet columns stay."""
+    return dict(prep, epochs=np.asarray(prep["epochs"], dtype=float)[np.asarray(order)])
+
 
 class NullDistribution:
     """The null distribution from pseudo-epoch searches and the false-alarm probability.
@@ -109,7 +167,7 @@ class NullDistribution:
         time, flux, flux_err = before_trim.time[order], before_trim.flux[order], before_trim.flux_err[order]
         params = self.null_planet_params()
         pieces, epochs = [], []
-        for t0, valid in zip(self.bary_t0s, valid_offsets):
+        for index, (t0, valid) in enumerate(zip(self.bary_t0s, valid_offsets)):
             if len(valid) == 0:
                 continue
             offset = rng.choice(valid)
@@ -130,6 +188,19 @@ class NullDistribution:
             else None
         return (null_time[order], np.concatenate([piece[1] for piece in pieces])[order],
                 np.concatenate([piece[2] for piece in pieces])[order], epochs, exposures)
+
+    def parallel_nulls(self):
+        """True when the null and scrambled searches run several at once, one per process: more than one CPU, not
+        already inside a worker process, and a null search on the CPU. The curves (and scrambled phases) are drawn
+        in the same order as in series and the sequential stops are applied in that order, so the SNRs and the
+        stopping point are those of the serial run; a batch can only compute a few searches past the stop, which are
+        discarded. The fast null search (`moving_best_snr`) runs on the CPU, also when the real search uses the GPU.
+        Without it, and with the moving scan on the GPU, the nulls run in this process: a forked worker cannot use the
+        CUDA context of its parent, and spawned workers would rerun the caller's script; run several targets at once
+        to use the CPUs."""
+        cpus = getattr(self, "cpus", 1) or 1
+        return bool(cpus > 1 and not multiprocessing.current_process().daemon
+                    and (self.moving_ranks_nulls() or not self.moving_use_gpu()))
 
     def null_planet_params(self):
         """Return the fitted planet model that the null searches inject and subtract."""
@@ -158,6 +229,7 @@ class NullDistribution:
         null.bary_t0s = list(epochs)
         null.null_runs = 0
         null.skip_fold_fit = True
+        null.stage_plots = False  # the planet-stage figures of a null would go to a temporary folder: not drawn
         null.red_noise_factor = self.red_noise_factor
         for name in ("planet_inc", "planet_impact_param", "planet_a_over_rstar", "planet_rp_over_rstar",
                      "planet_duration"):
@@ -170,15 +242,11 @@ class NullDistribution:
                 null.time, null.flux, null.flux_err = null.detrend(null.time, null.flux, null.flux_err)
             null.time, null.flux, null.flux_err = null.remove_non_transit_flux(
                 null.time, null.flux, null.flux_err, null.bary_t0s, np.max(null.planet_mass_grid))
-            null.time, null.flux, null.flux_err = null.subtract_planet_transit(null.time, null.flux, null.flux_err,
-                                                                               mode=self.subtract_mode)
-            null.build_search_templates()
-            period_grid, alpha_grid, _, residuals = null.grid_search(progress=False)
-            best = null.select_best(period_grid, alpha_grid,
-                                    self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
-        return np.nan if best is None else best[3]
+            before_subtraction = (null.time, null.flux, null.flux_err)
+            null.subtract_planet_transit(null.time, null.flux, null.flux_err, mode=self.subtract_mode)
+            return null.moving_best_snr(null.moving_prepare(*before_subtraction))
 
-    def run_nulls(self, before_trim, period_grid, observed_snr=None):
+    def run_nulls(self, before_trim, observed_snr=None):
         """Return the null distribution of the detection SNR from null_runs pseudo-epoch searches (audit item H10).
 
         Each null search uses windows of this light curve placed away from the planet transits
@@ -197,8 +265,6 @@ class NullDistribution:
         ----------
         before_trim : ExoMoonLeastSquares
             Copy of this search before the epochs were trimmed.
-        period_grid : numpy.ndarray
-            Moon period grid of the real search.
         observed_snr : float, optional
             SNR of the real search, needed for the sequential stop.
 
@@ -208,8 +274,10 @@ class NullDistribution:
             The SNR of each completed null search.
         """
         self.null_stopped_early = False
+        self.null_stopped_clear = False
         trim_half_window = self.trim_half_window(np.max(self.planet_mass_grid))
-        search_half_window = self.search_input(period_grid[-1], 0.0, self.planet_mass, period_grid[-1],
+        max_period = self.max_moon_period(np.max(self.planet_mass_grid))
+        search_half_window = self.search_input(max_period, 0.0, self.planet_mass, max_period,
                                                self.planet_impact_param).half_moon_max_orbit_transit_duration
         exclusion = trim_half_window + search_half_window
         offsets = self.null_offsets(trim_half_window, exclusion)
@@ -236,27 +304,57 @@ class NullDistribution:
         previous_disable = logging.root.manager.disable
         start = clock.monotonic()
         logging.disable(logging.WARNING)
+        parallel = self.parallel_nulls()
+        batch = int(self.cpus) if parallel else 1
+        pool = None
         try:
-            for run in range(1, self.null_runs + 1):
-                curve = self.null_curve(before_trim, rng, trim_half_window, valid_offsets)
-                if curve is None:
-                    failed += 1
-                    log_progress("Null searches", run, self.null_runs, failed, snrs, start, previous_disable)
-                    continue
-                try:
-                    snr = self.null_statistic(before_trim, *curve)
-                except Exception:
-                    snr = np.nan
-                if np.isfinite(snr):
-                    snrs.append(float(snr))
+            if parallel:
+                pool = Pool(processes=int(self.cpus), initializer=_set_null_worker, initargs=(self, before_trim))
+            run, stop = 0, False
+            while run < self.null_runs and not stop:
+                # The curves are drawn in the serial order; a batch computes them at once.
+                curves = [self.null_curve(before_trim, rng, trim_half_window, valid_offsets)
+                          for _ in range(min(batch, self.null_runs - run))]
+                if pool is not None:
+                    results = pool.map(_null_worker, curves, chunksize=1)
                 else:
-                    failed += 1
-                log_progress("Null searches", run, self.null_runs, failed, snrs, start, previous_disable)
-                if self.null_can_stop(snrs, observed_snr):
-                    self.null_stopped_early = True
-                    break
+                    results = []
+                    for curve in curves:
+                        if curve is None:
+                            results.append(None)
+                            continue
+                        try:
+                            results.append(self.null_statistic(before_trim, *curve))
+                        except Exception:
+                            results.append(np.nan)
+                for snr in results:
+                    run += 1
+                    if snr is None:
+                        failed += 1
+                        log_progress("Null searches", run, self.null_runs, failed, snrs, start, previous_disable)
+                        continue
+                    if np.isfinite(snr):
+                        snrs.append(float(snr))
+                    else:
+                        failed += 1
+                    log_progress("Null searches", run, self.null_runs, failed, snrs, start, previous_disable)
+                    if self.null_can_stop(snrs, observed_snr):
+                        self.null_stopped_early = True
+                        stop = True
+                        break
+                    if self.null_is_clear(snrs, observed_snr):
+                        self.null_stopped_clear = True
+                        stop = True
+                        break
         finally:
+            if pool is not None:
+                pool.terminate()
+                pool.join()
             logging.disable(previous_disable)
+        if self.null_stopped_clear:
+            logging.info("Null searches stopped after %d of %d: none reaches the observed SNR %.2f and the upper "
+                         "false-alarm probability is already below %.2g", len(snrs), self.null_runs, observed_snr,
+                         self.null_clear_fap)
         if self.null_stopped_early:
             logging.info("Null searches stopped after %d of %d: %d reach the observed SNR %.2f, so the false-alarm "
                          "probability cannot end below %.2g", len(snrs), self.null_runs,
@@ -272,15 +370,38 @@ class NullDistribution:
     def null_can_stop(self, snrs, observed_snr, runs=None):
         """Return whether the null searches can stop: the false-alarm probability cannot end below null_stop_fap.
 
-        True after at least MIN_NULL_RUNS nulls when k of them reach the observed SNR and
-        (k + 1) / (null_runs + 1) > null_stop_fap, the lowest empirical probability the full null_runs
-        could give (see `run_nulls`).
+        True after at least MIN_NULL_RUNS nulls when k of them reach the observed SNR and the lowest probability the
+        full null_runs could give, (k + 1) / (null_runs + 1), stays above null_stop_fap even after its combination
+        with the planet-timing check (`combined_false_alarm`; 2026-12-09: before, a target with a strong timing check
+        could stop with a photometric value near 0.1 that the combination would have brought below the threshold).
         """
         stop_fap = getattr(self, "null_stop_fap", None)
         if stop_fap is None or observed_snr is None or not np.isfinite(observed_snr) or len(snrs) < MIN_NULL_RUNS:
             return False
         reached = int(np.sum(np.asarray(snrs) >= observed_snr))
-        return (reached + 1) / ((self.null_runs if runs is None else runs) + 1) > stop_fap
+        lowest = (reached + 1) / ((self.null_runs if runs is None else runs) + 1)
+        return lowest > stop_fap and self.combined_false_alarm(lowest) > stop_fap
+
+    def null_is_clear(self, snrs, observed_snr):
+        """Return whether the null searches can stop because the signal is clear: the mirror of `null_can_stop`.
+
+        True after at least MIN_CLEAR_NULL_RUNS nulls when none reaches the observed SNR and the upper
+        false-alarm probability of the nulls so far (`false_alarm_upper`) is below null_clear_fap,
+        which is below fap_threshold. More nulls would refine a probability that is already an
+        extrapolation of the Gumbel tail past the largest null, but could not bring it above the
+        threshold unless the nulls so far were unrepresentative; the bootstrap upper value of the first
+        MIN_CLEAR_NULL_RUNS (= MIN_NULL_RUNS, 20) already allows for that, since fewer nulls give a wider
+        bootstrap and a higher upper value. On the 27 real targets with 100 nulls (PLATO and Kepler) a
+        stop at 20 happens on 18 and at 30 on 19, and on 150 Gumbel draws near the limit on 70 and 74,
+        never changing the verdict of all 100. On a PLATO-like target with 128 transits (search 6 min)
+        and SNR 77, it saves 80 of 100 null searches.
+        """
+        clear_fap = getattr(self, "null_clear_fap", None)
+        if clear_fap is None or observed_snr is None or not np.isfinite(observed_snr) \
+                or len(snrs) < MIN_CLEAR_NULL_RUNS or np.any(np.asarray(snrs) >= observed_snr):
+            return False
+        upper, _ = self.false_alarm_upper(observed_snr, snrs)
+        return upper is not None and upper < clear_fap
 
     def false_alarm(self, snr, null_snrs=None):
         """Return (Gumbel, empirical) false-alarm probabilities of an SNR against the null runs.
@@ -325,8 +446,8 @@ class NullDistribution:
         for _ in range(FAP_BOOTSTRAP_SAMPLES):
             sample = rng.choice(nulls, len(nulls))
             try:
-                loc, scale = stats.gumbel_r.fit(sample)
-                faps.append(float(stats.gumbel_r.sf(snr, loc, scale)) if scale > 0 else np.nan)
+                loc, scale = gumbel_fit(sample)
+                faps.append(gumbel_sf(snr, loc, scale) if scale > 0 else np.nan)
             except Exception:
                 faps.append(np.nan)
         faps = np.array(faps)
@@ -340,21 +461,39 @@ class NullDistribution:
         return upper, rejected
 
     def assess_false_alarm(self, snr):
-        """Set fap, fap_empirical, fap_upper, fap_extrapolated, null_fit_rejected and detected for an SNR.
+        """Set fap, fap_empirical, fap_upper, fap_extrapolated, null_fit_rejected, fap_combined and detected.
 
-        detected is fap_upper < fap_threshold, so it holds whichever nulls the bootstrap draws; all are
-        None without enough null runs.
+        fap_combined is fap_upper joined with the planet-timing check of the moving-moon hypothesis
+        (`combined_false_alarm`; fap_upper without one). detected is fap_combined < fap_threshold, so it holds
+        whichever nulls the bootstrap draws; all are None without enough null runs.
         """
         self.fap, self.fap_empirical = self.false_alarm(snr)
         if self.fap is None:
             self.fap_upper = self.fap_extrapolated = self.null_fit_rejected = self.detected = None
+            self.fap_combined = None
             return
         self.fap_upper, self.null_fit_rejected = self.false_alarm_upper(snr)
         if self.fap_upper is None:
             self.fap_upper = self.fap
         completed = int(np.sum(np.isfinite(np.asarray(self.null_snrs, dtype=float))))
         self.fap_extrapolated = bool(self.fap < 1 / (completed + 1))
-        self.detected = bool(self.fap_upper < self.fap_threshold)
+        self.fap_combined = self.combined_false_alarm(self.fap_upper)
+        self.detected = bool(self.fap_combined < self.fap_threshold)
+
+    def combined_false_alarm(self, fap):
+        """The false-alarm probability with the planet-timing check of the moving-moon hypothesis, or fap.
+
+        With a timing check p (`moving_timing_check`), the better of the photometric fap and Fisher's combination
+        of fap and p, times 2 for taking the better of two (Bonferroni): a moon the photometry finds alone is kept
+        (a light moon barely moves its planet), and the wobble of a heavy one adds its evidence. Without a check (no
+        moving search, fewer epochs) it is fap. With a check, a target needs fap < fap_threshold / 2 when the timing
+        adds nothing.
+        """
+        check = getattr(self, "moving_timing", None)
+        if fap is None or not check or check.get("p") is None:
+            return fap
+        fisher = float(stats.combine_pvalues([max(float(fap), 1e-300), float(check["p"])], method="fisher").pvalue)
+        return float(min(1.0, 2 * min(float(fap), fisher)))
 
     def run_scrambled_nulls(self, observed_snr):
         """Return the SNR of searches with the moon phases of the epochs scrambled (referee comment M1).
@@ -368,7 +507,7 @@ class NullDistribution:
         (period_constrained False) moves little under the scrambling and is reproduced too, so
         these nulls are conservative there; they vet candidates and do not enter `detected`.
 
-        Same grid, selection and sequential stop (null_stop_fap) as the real search, on its own
+        Same grid, selection and sequential stops (null_stop_fap, null_clear_fap) as the real search, on its own
         prepared light curve, after every real statistic has been measured.
 
         Parameters
@@ -383,53 +522,92 @@ class NullDistribution:
             epochs, where few permutations differ.
         """
         self.scramble_stopped_early = False
+        self.scramble_stopped_clear = False
         epochs = [float(t0) for t0 in self.bary_t0s]
-        if len(epochs) < MIN_SCRAMBLE_EPOCHS:
+        min_epochs = int(getattr(self, "MIN_SCRAMBLE_EPOCHS", MIN_SCRAMBLE_EPOCHS))
+        if len(epochs) < min_epochs:
             logging.warning("No scrambled nulls: %d epochs, fewer than %d, leave too few distinct phase permutations",
-                            len(epochs), MIN_SCRAMBLE_EPOCHS)
+                            len(epochs), min_epochs)
             return []
         logging.info("Scrambled nulls: up to %d searches on the real epochs with permuted moon phases",
                      self.scramble_runs)
         rng = np.random.default_rng(self.null_seed + 1)
+        drawn = {tuple(range(len(epochs)))}   # distinct permutations, never the identity
+        distinct = math.factorial(len(epochs)) - 1 if len(epochs) <= 12 else None
         snrs = []
         previous_disable = logging.root.manager.disable
         start = clock.monotonic()
         logging.disable(logging.WARNING)
+        parallel = self.parallel_nulls()
+        batch = int(self.cpus) if parallel else 1
+        pool = None
         try:
-            for run in range(1, self.scramble_runs + 1):
-                order = rng.permutation(len(epochs))
-                while np.all(order == np.arange(len(epochs))):
+            if parallel:
+                pool = Pool(processes=int(self.cpus), initializer=_set_null_worker, initargs=(self, None))
+            run, stop = 0, False
+            while run < self.scramble_runs and not stop:
+                # The permutations are drawn in the serial order; a batch searches them at once.
+                maps = []
+                for _ in range(min(batch, self.scramble_runs - run)):
+                    if distinct is not None and len(drawn) > distinct:
+                        break
                     order = rng.permutation(len(epochs))
-                self.moon_phase_map = {epoch: epochs[index] for epoch, index in zip(epochs, order)}
-                try:
-                    period_grid, alpha_grid, _, residuals = self.grid_search(progress=False)
-                    best = self.select_best(period_grid, alpha_grid,
-                                            self.snr_matrix(residuals, len(alpha_grid), len(period_grid)))
-                    snr = np.nan if best is None else best[3]
-                except Exception:
-                    snr = np.nan
-                if np.isfinite(snr):
-                    snrs.append(float(snr))
-                log_progress("Scrambled nulls", run, self.scramble_runs, run - len(snrs), snrs, start,
-                             previous_disable)
-                if self.null_can_stop(snrs, observed_snr, self.scramble_runs):
-                    self.scramble_stopped_early = True
+                    while tuple(order) in drawn:
+                        order = rng.permutation(len(epochs))
+                    drawn.add(tuple(order))
+                    maps.append(({epoch: epochs[index] for epoch, index in zip(epochs, order)}, order))
+                if not maps:
                     break
+                if pool is not None:
+                    results = pool.map(_scramble_worker, maps, chunksize=1)
+                else:
+                    results = [_scramble_worker_serial(self, item) for item in maps]
+                for snr in results:
+                    run += 1
+                    if np.isfinite(snr):
+                        snrs.append(float(snr))
+                    log_progress("Scrambled nulls", run, self.scramble_runs, run - len(snrs), snrs, start,
+                                 previous_disable)
+                    if self.null_can_stop(snrs, observed_snr, self.scramble_runs):
+                        self.scramble_stopped_early = True
+                        stop = True
+                        break
+                    if self.null_is_clear(snrs, observed_snr):
+                        self.scramble_stopped_clear = True
+                        stop = True
+                        break
         finally:
-            self.moon_phase_map = None
-            self._search_stack_cache = None
+            if pool is not None:
+                pool.terminate()
+                pool.join()
             logging.disable(previous_disable)
         if snrs:
             logging.info("Scrambled-null SNR over %d runs%s: median %.2f, 95th percentile %.2f, largest %.2f",
-                         len(snrs), " (stopped early)" if self.scramble_stopped_early else "", np.median(snrs),
+                         len(snrs), " (stopped early)" if self.scramble_stopped_early
+                         else " (stopped, clear)" if self.scramble_stopped_clear else "", np.median(snrs),
                          np.percentile(snrs, 95), np.max(snrs))
         return snrs
+
+    def scrambled_statistic(self, phase_map, order):
+        """Detection statistic of one scrambled-phase search: the moving SNR on the prepared curve (moving_prep) with
+        the epochs that set the moon phase permuted by order, so the planet columns and the data of every epoch stay
+        and only the moon orbit loses its coherence. phase_map is kept for the record of the permutation."""
+        prep = getattr(self, "moving_prep", None)
+        return np.nan if prep is None else self.moving_best_snr(scrambled_moving_prep(prep, order))
 
     def assess_scrambled_false_alarm(self, snr):
         """Set scramble_fap, scramble_fap_empirical, scramble_fap_upper and scramble_passed for an SNR.
 
-        scramble_passed is scramble_fap_upper < fap_threshold, the test `detected` applies to the
-        pseudo-epoch nulls; all stay None without enough scrambled nulls.
+        scramble_passed is the empirical rank: True when the scrambled searches leave
+        scramble_fap_empirical = (k + 1) / (n + 1) below fap_threshold (with 100 runs and 0.01, the real
+        SNR above every scrambled one), or when they stopped because the signal is clear; False when a
+        scrambled search reaches the real SNR otherwise; None when none does but too few runs completed
+        for the rank to reach the threshold. Not the Gumbel upper value: with
+        few epochs a scrambled orbit still catches most of a real moon (PLATO, 8 transits: scrambled
+        median 0.8 of the real SNR, every one below it), and the bootstrap upper value of that narrow
+        tail stays at 0.02-0.07, failing real moons the rank separates (2026-12-04: 41 of 44 real moons
+        pass against 30, with the same small-moon false alarms rejected). All stay None without
+        scrambled nulls.
         """
         self.scramble_fap, self.scramble_fap_empirical = self.false_alarm(snr, self.scramble_snrs or [])
         if self.scramble_fap is None:
@@ -437,4 +615,11 @@ class NullDistribution:
             return
         upper, _ = self.false_alarm_upper(snr, self.scramble_snrs)
         self.scramble_fap_upper = self.scramble_fap if upper is None else upper
-        self.scramble_passed = bool(self.scramble_fap_upper < self.fap_threshold)
+        if self.scramble_stopped_clear:
+            self.scramble_passed = True
+        elif self.scramble_fap_empirical < self.fap_threshold:
+            self.scramble_passed = True
+        elif not np.any(np.asarray(self.scramble_snrs) >= snr):
+            self.scramble_passed = None  # none reached the real SNR, but too few runs for the rank to decide
+        else:
+            self.scramble_passed = False

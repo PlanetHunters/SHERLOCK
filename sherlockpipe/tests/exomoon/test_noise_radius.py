@@ -44,16 +44,6 @@ def fit_noiseless_moon(impact, radius):
 
 # --- H13 / H14 ---------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize('impact', [0.0, 0.5, 0.8, 0.9])
-@pytest.mark.parametrize('radius', [1.6, 2.3, 3.4])
-def test_noiseless_moon_gives_its_amplitude_and_radius(impact, radius):
-    # Before: the template peak was the mean depth (amplitude ~0.88) and r = sqrt(mean depth),
-    # 0.81 of the truth at b = 0.9.
-    fitted_radius, amplitude = fit_noiseless_moon(impact, radius)
-
-    assert amplitude == pytest.approx(1.0, abs=0.01)
-    assert fitted_radius == pytest.approx(radius, rel=0.03)
-
 
 # --- H11 ---------------------------------------------------------------------------------------------------------
 

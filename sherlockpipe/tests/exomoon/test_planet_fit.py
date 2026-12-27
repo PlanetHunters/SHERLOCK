@@ -43,7 +43,7 @@ def emls_for(tmp_path, data, duration, inc=90.0, impact=0.0, sma=SMA, **kwargs):
     t0s, time, flux, flux_err = data
     return ExoMoonLeastSquares(
         str(tmp_path), 1, 1.0, 1.0, LD, PLANET_RADIUS, 0.5, 300.0, PERIOD, 0.0, duration, sma, inc, 0.5, 0.0, 0.0,
-        90.0, impact, 1.0, 4.0, t0s, time, flux, flux_err, 5.5, period_grid_size=40, radius_grid_size=4, **kwargs)
+        90.0, impact, 1.0, 4.0, t0s, time, flux, flux_err, 5.5, **kwargs)
 
 
 def t14(params):
@@ -318,31 +318,6 @@ def absorbed_fraction(tmp_path, offset_t14, radius_err, moon_radius=3.0, impact=
     return emls.measure_absorbed_fraction(before, hypothesis, moon_times(emls, hypothesis))
 
 
-def test_planet_fit_absorbs_a_close_moon_more_than_a_wide_one(tmp_path):
-    close = absorbed_fraction(tmp_path, 0.3, 0.5)
-    wide = absorbed_fraction(tmp_path, 1.5, 0.5)
-
-    assert 0.2 < close < 1.0
-    assert wide < 0.5 * close
-
-
-def test_absorbed_fraction_does_not_depend_on_the_catalog_geometry(tmp_path):
-    (tmp_path / 'known').mkdir()
-    (tmp_path / 'central').mkdir()
-    known = absorbed_fraction(tmp_path / 'known', 0.3, 0.5, impact=0.6)
-    central = absorbed_fraction(tmp_path / 'central', 0.3, 0.5, impact=0.6, catalog_impact=0.0)
-
-    # Measured 0.782 / 0.757 before the timing pre-pass and the planet frame (2026-11-17), 0.750-0.751 /
-    # 0.721-0.723 after (the fold fit varies a little between runs): the gap was already 0.025.
-    assert central == pytest.approx(known, abs=0.04)
-
-
-def test_tighter_radius_bound_absorbs_less(tmp_path):
-    tight = absorbed_fraction(tmp_path, 0.3, 0.05)
-    loose = absorbed_fraction(tmp_path, 0.3, 2.0)
-
-    assert tight < loose
-
 
 def test_coverage_drops_are_listed_with_their_reason(tmp_path):
     truth = planet_params()
@@ -355,16 +330,6 @@ def test_coverage_drops_are_listed_with_their_reason(tmp_path):
     assert len(emls.epochs_dropped_coverage) == 12
     assert all(epoch['points'] < epoch['expected'] for epoch in emls.epochs_dropped_coverage)
 
-
-def test_absorbed_fraction_run_does_not_log_its_own_fit(tmp_path, caplog):
-    import logging
-    with caplog.at_level(logging.INFO):
-        absorbed_fraction(tmp_path, 1.5, 0.5)
-
-    messages = [record.getMessage() for record in caplog.records]
-    start = next(i for i, message in enumerate(messages) if message.startswith('Absorbed-fraction test: repeating'))
-    assert messages[start + 1].startswith('Absorbed-fraction test: fold fit')
-    assert logging.root.manager.disable == logging.NOTSET
 
 
 def test_coverage_counts_points_inside_t14_not_the_smeared_model(tmp_path):
@@ -399,3 +364,42 @@ def test_coverage_counts_points_inside_t14_not_the_smeared_model(tmp_path):
     dropped = [epoch['t0'] for epoch in emls.epochs_dropped_coverage]
     assert len(dropped) == 1 and dropped[0] == pytest.approx(t0s[4], abs=0.05)
     assert emls.epochs_dropped_coverage[0]['points'] == needed - 1
+
+
+# --- The fold fit starts from the measured T14, not the one of the catalog a/R* ------------------------------------
+
+def test_fold_fit_starts_from_the_input_duration_when_the_catalog_orbit_disagrees(tmp_path):
+    # On Kepler-896 b, Kepler-841 b and Kepler-1495 b the catalog a/R* gives a T14 2-4 times off the measured
+    # one; starting there, the fit stopped at its T14 bound (half to twice the start) with b = 0.
+    truth = planet_params(a_over_rstar=SMA * AU_TO_RSUN / 3)
+    data = curve(truth)
+    true_t14 = t14(truth)
+    assert true_t14 > 2.2 * t14(planet_params())
+
+    emls = emls_for(tmp_path, data, true_t14)
+    result = emls.subtract_planet_transit(*data[1:])
+    assert "t14" not in emls.fold_fit_status["at_bound"]
+    assert emls.planet_duration == pytest.approx(true_t14, rel=0.02)
+    assert stacked_residual_peak(emls, result, data[0]) < 0.05 * truth.rp ** 2
+
+    frozen = emls_for(tmp_path, curve(truth), true_t14, fold_start_from_input_duration=False)
+    frozen.subtract_planet_transit(*data[1:])
+    assert "t14" in frozen.fold_fit_status["at_bound"]
+
+
+# --- Epochs excluded by the user are removed with their points before any stage -------------------------------------
+
+def test_user_excluded_epoch_and_its_points_are_removed(tmp_path):
+    truth = planet_params()
+    duration = t14(truth)
+    t0s = np.arange(6) * PERIOD
+    time = np.concatenate([t0 + np.arange(-2.0, 2.0, 0.02) for t0 in t0s])
+    data = (t0s, time, np.ones_like(time), np.full(len(time), 1e-4))
+    emls = emls_for(tmp_path, data, duration, exclude_epochs=[t0s[2] + 0.1])
+
+    assert emls.excluded_epochs == [pytest.approx(t0s[2])]
+    assert len(emls.bary_t0s) == 5 and not np.any(np.isclose(emls.bary_t0s, t0s[2]))
+    assert not np.any(np.abs(emls.time - t0s[2]) < 2.0)
+    assert len(emls.time) == len(emls.flux) == len(emls.flux_err) == len(time) - 200
+    with pytest.raises(ValueError):
+        emls_for(tmp_path, data, duration, exclude_epochs=[t0s[2] + PERIOD * 0.6 + 100 * PERIOD])

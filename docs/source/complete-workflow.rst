@@ -102,7 +102,7 @@ Step 6: Exomoons
 
 .. code-block:: bash
 
-   python3 -m sherlockpipe.emls --candidate 1
+   python3 -m sherlockpipe.emls --candidate 1 --exposure_time auto
 
 See :doc:`exomoon-module` for the options and for how to read the result.
 
@@ -119,7 +119,7 @@ All in one script
    python3 -m sherlockpipe.fit --candidate 1
    python3 -m sherlockpipe.vet --candidate 1
    python3 -m sherlockpipe.plan --candidate 1 --observatories observatories.csv
-   python3 -m sherlockpipe.emls --candidate 1
+   python3 -m sherlockpipe.emls --candidate 1 --exposure_time auto
 
 The search can run for hours and the fit and the vetting for hours or days, so launch the script in the background and read
 its log, for example with ``nohup bash workflow.sh > workflow.log 2>&1 &``.

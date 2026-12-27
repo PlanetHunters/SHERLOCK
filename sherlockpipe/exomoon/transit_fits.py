@@ -6,6 +6,7 @@ import batman
 import numpy as np
 
 
+
 class TransitFits:
     """Transit model fits used by the planet stage."""
 
@@ -44,6 +45,31 @@ class TransitFits:
         return {"converged": bool(result.success) and bool(np.isfinite(result.fun)), "at_bound": at_bound}
 
     @classmethod
+    def transit_reach(cls, transit_params, half_window, exposure_time=None, samples=2001):
+        """Largest distance to transit_params.t0 (days) at which the model can dim, for points of this exposure: the
+        outermost dimmed sample of a grid over +-half_window plus one grid step and half the longest exposure. inf when
+        the transit is not seen inside the grid."""
+        offsets = np.linspace(-half_window, half_window, samples)
+        dims = batman.TransitModel(transit_params, transit_params.t0 + offsets).light_curve(transit_params) < 1.0
+        if not np.any(dims) or dims[0] or dims[-1]:
+            return np.inf
+        longest = 0.0 if exposure_time is None or np.size(exposure_time) == 0 else float(np.max(exposure_time))
+        return float(np.max(np.abs(offsets[dims]))) + 2 * (offsets[1] - offsets[0]) + longest / 2
+
+    @classmethod
+    def near_transit_flux(cls, transit_params, time, exposure_time, reach):
+        """`transit_model` light curve computed only at the points within reach of transit_params.t0; it is exactly 1 at
+        the others, where the planet is off the star, and most points of a fit are."""
+        if not np.isfinite(reach):
+            return cls.transit_model(transit_params, time, exposure_time).light_curve(transit_params)
+        near = np.abs(time - transit_params.t0) <= reach
+        flux = np.ones(len(time))
+        if np.any(near):
+            flux[near] = cls.transit_model(transit_params, time[near], cls.exposure_subset(exposure_time, near)) \
+                .light_curve(transit_params)
+        return flux
+
+    @classmethod
     def fit_single_t0(cls, time, flux, flux_err, t0_guess, duration_window, transit_params, exposure_time=None,
                       t0_prior_sigma=None):
         """Fit only t0 for a single transit. a, inc, rp must be pre-set on transit_params.
@@ -55,11 +81,13 @@ class TransitFits:
         `fit_status`; with no data, status is None.
         """
         bounds = [(t0_guess - duration_window / 4, t0_guess + duration_window / 4)]
+        time = np.asarray(time, dtype=float)
+        transit_params.t0 = t0_guess
+        reach = cls.transit_reach(transit_params, 2 * duration_window, exposure_time)
 
         def model(t0_val, t):
             transit_params.t0 = t0_val
-            m = cls.transit_model(transit_params, t, exposure_time)
-            return m.light_curve(transit_params)
+            return cls.near_transit_flux(transit_params, t, exposure_time, reach)
 
         def cost(theta):
             m = model(theta[0], time)
@@ -87,12 +115,14 @@ class TransitFits:
         """
         bounds = [(t0_guess - duration_window / 4, t0_guess + duration_window / 4),
                   (max(rp_guess - rp_err, 1e-5), rp_guess + rp_err)]
+        time = np.asarray(time, dtype=float)
+        transit_params.t0, transit_params.rp = t0_guess, rp_guess + abs(rp_err)  # the widest transit of the fit
+        reach = cls.transit_reach(transit_params, 2 * duration_window, exposure_time)
 
         def model(theta, t):
             transit_params.t0 = theta[0]
             transit_params.rp = theta[1]
-            m = cls.transit_model(transit_params, t, exposure_time)
-            return m.light_curve(transit_params)
+            return cls.near_transit_flux(transit_params, t, exposure_time, reach)
 
         def cost(theta):
             m = model(theta, time)
@@ -173,6 +203,9 @@ class TransitFits:
             (best_theta, best_model, geometry, status): best_theta is [t0, t14, b, rp], geometry
             is (a/R*, inclination) and status comes from `fit_status`.
         """
+        time = np.asarray(time, dtype=float)
+        longest = 0.0 if exposure_time is None or np.size(exposure_time) == 0 else float(np.max(exposure_time))
+
         def geometry(theta):
             return cls.geometry_from_shape(theta[1], theta[2], theta[3], transit_params.per,
                                                           transit_params.ecc, transit_params.w)
@@ -180,7 +213,8 @@ class TransitFits:
         def model(theta, t):
             transit_params.t0, transit_params.rp = theta[0], theta[3]
             transit_params.a, transit_params.inc = geometry(theta)
-            return cls.transit_model(transit_params, t, exposure_time).light_curve(transit_params)
+            # half of T14 is 0.5; the rest is a margin for the contacts of eccentric orbits
+            return cls.near_transit_flux(transit_params, t, exposure_time, 0.8 * theta[1] + longest / 2)
 
         def cost(theta):
             if geometry(theta) is None:

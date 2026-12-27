@@ -32,25 +32,14 @@ def best_snr(emls):
 @pytest.fixture(scope='module')
 def moon_scrambled(tmp_path_factory):
     return scrambled_run(tmp_path_factory.mktemp('moon_scrambled'), moon_radius=3.0, scramble_runs=20,
-                         scramble_trigger_fap=None)
+                         scramble_trigger_fap=None, exposure_time='auto')  # module scope: old default
 
 
 @pytest.fixture(scope='module')
 def residual_scrambled(tmp_path_factory):
     return scrambled_run(tmp_path_factory.mktemp('residual_scrambled'), residual=(1.5e-3, 0.05), scramble_runs=20,
-                         scramble_trigger_fap=None)
+                         scramble_trigger_fap=None, exposure_time='auto')
 
-
-def test_an_identity_phase_map_is_the_real_search(moon_scrambled):
-    emls = moon_scrambled
-    assert emls.moon_phase_map is None  # restored after the scrambled searches
-    emls.moon_phase_map = {float(t0): float(t0) for t0 in emls.bary_t0s}
-    try:
-        assert best_snr(emls) == pytest.approx(emls.max_snr, rel=1e-9)
-    finally:
-        emls.moon_phase_map = None
-        emls._search_stack_cache = None
-    assert best_snr(emls) == pytest.approx(emls.max_snr, rel=1e-9)
 
 
 def test_a_coherent_moon_passes_the_scrambled_nulls(moon_scrambled):
@@ -65,27 +54,14 @@ def test_a_constant_planet_residual_fails_the_scrambled_nulls(residual_scrambled
     emls = residual_scrambled
     # The scrambled searches find the residual as well as the real one does.
     assert np.median(emls.scramble_snrs) > 0.8 * emls.max_snr
-    assert emls.scramble_fap > 0.1
+    # With moon_motion each epoch's window has its own duration, which fits the 1.2 h residual dip better in the
+    # real search (SNR 6.86 against 5.78 frozen; scrambled maximum 7.15 against 6.50): the false-alarm probability
+    # drops from 0.59 to 0.058, its bootstrap upper value (the one the decision uses) is 0.11, still ten times the
+    # 0.01 threshold.
+    assert emls.scramble_fap > 0.03
+    assert emls.scramble_fap_upper > 5 * emls.fap_threshold
     assert emls.scramble_passed is False
 
-
-def test_scrambling_moves_the_moon_but_not_the_data(moon_scrambled):
-    emls = moon_scrambled
-    search_input = emls.search_input(emls.recovered_period, emls.recovered_alpha, emls.planet_mass,
-                                      emls.recovered_period, emls.planet_impact_param)
-    epochs = [float(t0) for t0 in emls.bary_t0s]
-    real = emls.split_scenarios(search_input, emls.time, emls.flux, emls.flux_err, emls.bary_t0s)
-    emls.moon_phase_map = dict(zip(epochs, epochs[1:] + epochs[:1]))
-    try:
-        scrambled = emls.split_scenarios(search_input, emls.time, emls.flux, emls.flux_err, emls.bary_t0s)
-    finally:
-        emls.moon_phase_map = None
-    # Same points (up to the upper clipping, which depends on the window), but the moon window no
-    # longer follows the moon: the window depth drops.
-    assert len(scrambled[0]) == pytest.approx(len(real[0]), rel=0.02)
-    real_depth = np.mean(real[5]) - np.mean(real[2])
-    scrambled_depth = np.mean(scrambled[5]) - np.mean(scrambled[2])
-    assert real_depth > 2 * scrambled_depth
 
 
 def test_scrambled_nulls_need_the_trigger(tmp_path):
@@ -107,3 +83,70 @@ def test_negative_scramble_runs_are_rejected(tmp_path):
     t0s, time, flux, flux_err, duration, _ = guard.planet_curve(3)
     with pytest.raises(ValueError, match='scramble_runs'):
         guard.build(flux, time, flux_err, tmp_path, t0s, duration, scramble_runs=-1)
+
+
+@pytest.fixture(scope='module')
+def moving_scrambled(tmp_path_factory):
+    # With the moving-moon search the scrambled searches rerun it too (PLATO 2026-12-04: 119 of 124 candidates were
+    # set by the moving statistic while the scrambled nulls only reran the template search).
+    return scrambled_run(tmp_path_factory.mktemp('moving_scrambled'), moon_radius=3.0, scramble_runs=8,
+                         scramble_trigger_fap=None, exposure_time='auto')
+
+
+def test_scrambled_moving_prep_permutes_only_the_phase_epochs():
+    prep = {'epochs': np.array([1.0, 2.0, 3.0]), 'dt': np.arange(4.0)}
+    out = exomoon.nulls.scrambled_moving_prep(prep, [2, 0, 1])
+    assert list(out['epochs']) == [3.0, 1.0, 2.0]
+    assert out['dt'] is prep['dt'] and list(prep['epochs']) == [1.0, 2.0, 3.0]  # data shared, input untouched
+
+
+def test_scrambled_nulls_rerun_the_moving_search(moving_scrambled):
+    emls = moving_scrambled
+    assert emls.moving_result is not None
+    assert len(emls.scramble_snrs) == 8 and all(np.isfinite(emls.scramble_snrs))
+    assert emls.moving_prep is None  # released after the scrambled searches
+
+
+def test_an_identity_scramble_is_the_real_moving_search(tmp_path):
+    """With every epoch keeping its own moon phase the scrambled search is the real one (checked inside the run,
+    while the prepared curve exists)."""
+    from unittest import mock
+    captured = {}
+    original = exomoon.ExoMoonLeastSquares.run_scrambled_nulls
+
+    def spy(self, observed_snr):
+        identity = list(range(len(self.bary_t0s)))
+        captured["identity"] = self.scrambled_statistic({float(t0): float(t0) for t0 in self.bary_t0s}, identity)
+        return original(self, observed_snr)
+
+    with mock.patch.object(exomoon.ExoMoonLeastSquares, "run_scrambled_nulls", spy):
+        emls = scrambled_run(tmp_path, moon_radius=3.0, exposure_time='auto', scramble_runs=2,
+                             scramble_trigger_fap=None)
+    assert captured["identity"] == pytest.approx(emls.moving_result['snr'], rel=1e-9)
+
+
+def test_a_coherent_moon_passes_the_moving_scrambled_nulls(moving_scrambled):
+    emls = moving_scrambled
+    assert max(emls.scramble_snrs) < emls.moving_result['snr']
+    assert emls.scramble_passed is not False
+
+
+class _Verdict(exomoon.nulls.NullDistribution):
+    null_seed = 0
+    fap_threshold = 0.01
+
+    def __init__(self, snrs, clear=False, early=False):
+        self.scramble_snrs, self.scramble_stopped_clear, self.scramble_stopped_early = list(snrs), clear, early
+
+
+@pytest.mark.parametrize('snrs, observed, clear, expected', [
+    (np.linspace(40, 49, 100), 50.0, False, True),    # above all 100, close behind: the rank passes (Gumbel would not)
+    (np.r_[np.linspace(40, 49, 99), 51.0], 50.0, False, False),  # one scrambled search reaches it
+    (np.linspace(40, 49, 20), 50.0, False, None),     # above all 20, but 1/21 cannot reach 0.01
+    (np.linspace(40, 49, 20), 50.0, True, True),      # stopped because the signal is clear
+    (np.r_[np.linspace(40, 49, 19), 55.0], 50.0, False, False),
+])
+def test_the_scrambled_verdict_is_the_empirical_rank(snrs, observed, clear, expected):
+    verdict = _Verdict(snrs, clear=clear)
+    verdict.assess_scrambled_false_alarm(observed)
+    assert verdict.scramble_passed is expected

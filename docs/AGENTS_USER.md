@@ -24,7 +24,7 @@ confirmed planets: say so in every summary you write.
 | Fit | `python -m sherlockpipe.fit --candidate N` | Bayesian transit fit with allesfitter (nested sampling by default). |
 | Stability | `python -m sherlockpipe.stability --candidate 1,2,3` | N-body stability of the system with REBOUND and SPOCK. |
 | Plan | `python -m sherlockpipe.plan --candidate N --observatories obs.csv` | Observable transits from ground-based observatories. |
-| Exomoons | `python -m sherlockpipe.emls --candidate N` | EMLS exomoon search around candidate N. |
+| Exomoons | `python -m sherlockpipe.emls --candidate N --exposure_time auto` | EMLS exomoon search around candidate N. |
 | Single transits | `python -m sherlockpipe.moriarty --candidates 1,2` | Calibrated MORIARTY search of transits seen once, with WATSON cards and one sheet per event. |
 | Injection and recovery | `python -m sherlockpipe.ir --properties matrix.yaml` | Runs MATRIX (`tkmatrix`): which planets, by period and radius, could be found in the light curve. The YAML is the one of [MATRIX](https://github.com/PlanetHunters/tkmatrix/blob/master/tkmatrix/properties.yaml), not the one of a search, and no results directory is read. Every scenario is a search: ask before launching a large grid. |
 
@@ -172,7 +172,7 @@ python -m sherlockpipe.fit  --candidate N          # allesfitter fit; results in
 python -m sherlockpipe.vet  --candidate N          # WATSON + TRICERATOPS; results in vet_N/
 python -m sherlockpipe.stability --candidate 1,2,3 # stability of the system formed by those candidates
 python -m sherlockpipe.plan --candidate N --observatories observatories.csv
-python -m sherlockpipe.emls --candidate N          # exomoon search; results in emls_N/
+python -m sherlockpipe.emls --candidate N --exposure_time auto  # exomoon search; results in emls_N/
 python -m sherlockpipe.moriarty --candidates 1  # single transits; results in moriarty_1/ (moriarty/ without masks)
 ```
 
