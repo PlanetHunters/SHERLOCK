@@ -966,9 +966,13 @@ class Sherlock:
             mission, mission_id, target_id = LcBuilder().parse_object_info(object_info.mission_id())
             corrected_epoch = LcbuilderHelper.normalize_mission_epoch(mission, epoch)
             existing_period_in_object = self.ois[(self.ois["Object Id"] == object_info.mission_id())]
-            exists_oi = False
             for index, row in existing_period_in_object.iterrows():
-                if HarmonicSelector.is_harmonic(0, (np.abs(corrected_epoch - row['Epoch (BJD)']) % row["Period (days)"]), period, row["Period (days)"]):
+                oi_period = row["Period (days)"]
+                # CTOIs have their epoch in its own column
+                oi_epoch = row['Epoch (BJD)'] if pandas.notna(row['Epoch (BJD)']) else row.get('Transit Epoch (BJD)', np.nan)
+                # signed distance to the closest transit of the OI, between -P/2 and P/2
+                phase = (corrected_epoch - oi_epoch + oi_period / 2) % oi_period - oi_period / 2
+                if HarmonicSelector.is_harmonic(0, phase, period, oi_period):
                     oi = row["OI"]
                     break
         return oi
