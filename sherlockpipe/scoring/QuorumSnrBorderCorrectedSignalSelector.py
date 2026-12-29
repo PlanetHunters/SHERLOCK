@@ -62,7 +62,7 @@ class QuorumSnrBorderCorrectedSignalSelector(BasicSignalSelector):
         """
         basic_signal_selection = super().select(id_run, sherlock_target, star_info, transits_min_count, time, lcs,
                                                 transit_results, wl, cadence)
-        index_snr_period_t0_array = [[key, transit_result.snr * (transit_result.border_score * self.zero_epsilon),
+        index_snr_period_t0_array = [[key, transit_result.snr * (transit_result.border_score + self.zero_epsilon),
                                         transit_result.period, transit_result.t0]
                                         for key, transit_result in transit_results.items()]
         # index_snr_period_t0_array = sorted(index_snr_period_t0_array, key=lambda k: k[2])
