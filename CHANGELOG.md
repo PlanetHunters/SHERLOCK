@@ -42,6 +42,7 @@
 ### Fixed
 
 - `BEST_SIGNAL_ALGORITHM: 'quorum-snr'` multiplied `border_score` by `zero_epsilon` (`1e-6`) instead of adding it, scaling every SNR down by `1e-6` so searches always stopped after run 1.
+- `TlsSearcher` divided `depth_err` by all predicted epochs across the time baseline (including epochs inside multi-year gaps with `NaN` depth), underestimating `depth_err` by 15–20x on separated TESS sectors. It now divides by the number of transits with data.
 - The catalogs of objects of interest (TOIs, CTOIs, KOIs, K2) were overwritten before the answer of the service was checked, so an
   error page replaced the good copy in `.sherlockpipe/` and the next search that used it failed. Now the answer must be the expected
   table; otherwise the previous copy is kept, and without one the other catalogs are loaded.
