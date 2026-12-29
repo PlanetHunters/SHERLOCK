@@ -45,6 +45,7 @@
 - `TlsSearcher` divided `depth_err` by all predicted epochs across the time baseline (including epochs inside multi-year gaps with `NaN` depth), underestimating `depth_err` by 15–20x on separated TESS sectors. It now divides by the number of transits with data.
 - `MIN_TRANSITS_COUNT` had no effect because `Sherlock.__run_object` passed `1` hard-coded to `LcbuilderHelper.calculate_period_grid` and TLS ignores `n_transits_min` when a `period_grid` is supplied. It now passes `min_transits_count`.
 - Known-OI matching (`Sherlock.__find_matching_oi`) folded `abs(epoch - oi_epoch) % P` to `[0, P)` instead of `[-P/2, P/2]` (missing half of all matching TOIs/KOIs when the detected epoch fell slightly before the catalogue epoch) and only read `Epoch (BJD)`, missing CTOIs whose epoch is in `Transit Epoch (BJD)`.
+- K2 OI loading (`OisManager.update_epic_csvs`) misspelled `epic_hostname` as `epic_hosname` (leaving `Object Id` missing for every K2 target) and multiplied `pl_trandep` (in percent) by `1e6` instead of `1e4` (100x too large in ppm).
 - The catalogs of objects of interest (TOIs, CTOIs, KOIs, K2) were overwritten before the answer of the service was checked, so an
   error page replaced the good copy in `.sherlockpipe/` and the next search that used it failed. Now the answer must be the expected
   table; otherwise the previous copy is kept, and without one the other catalogs are loaded.
