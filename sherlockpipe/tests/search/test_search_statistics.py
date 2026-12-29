@@ -8,6 +8,7 @@ from lcbuilder.helper import LcbuilderHelper
 from lcbuilder.star.starinfo import StarInfo
 
 from sherlockpipe.ois.OisManager import OisManager
+from sherlockpipe.scoring.AverageSpectrumSignalSelector import AverageSpectrumSignalSelector
 from sherlockpipe.scoring.QuorumSnrBorderCorrectedSignalSelector import QuorumSnrBorderCorrectedSignalSelector
 from sherlockpipe.search.TlsSearcher import TlsSearcher
 from sherlockpipe.search.sherlock import Sherlock
@@ -130,3 +131,35 @@ def test_k2_objects_of_interest(tmp_path, monkeypatch):
     ois = pd.read_csv(manager.epic_csv)
     assert ois["Object Id"][0] == "EPIC 1"
     assert ois["Depth (ppm)"][0] == pytest.approx(750.0)
+
+
+def test_no_transit_fit_does_not_crash():
+    time = np.arange(1500, 1527, 30 / 1440)
+    flux = 1 + np.random.default_rng(0).normal(0, 3e-6, time.size)
+    assert np.isnan(search(time, flux, np.linspace(1, 12, 200)).depth)
+
+
+def test_average_spectrum_refines_single_period_and_sets_fap_and_per_err():
+    time, flux = light_curve([1500, 1528])
+    grid = np.linspace(3.5, 7.5, 250)
+    r0 = search(time, flux, grid)
+    r1 = search(time, flux, grid)
+    captured_grids = []
+    real_searcher = TlsSearcher()
+
+    class SpySearcher:
+        def search(self, sherlock_target, t, lc, star_info, n_min, run_res, rep, cadence, pgrid, dsp):
+            captured_grids.append(list(pgrid))
+            return real_searcher.search(sherlock_target, t, lc, star_info, n_min, run_res, rep, cadence, pgrid, dsp)
+
+    st = target(searchers={"default": SpySearcher()})
+    selection = AverageSpectrumSignalSelector().select(
+        1, st, STAR, 2, time, {0: flux, 1: flux}, {0: r0, 1: r1}, [0.5, 0.7], 1800
+    )
+    assert len(captured_grids) == 1
+    assert len(captured_grids[0]) == 1
+    assert selection.transit_result.sde > 7.0
+    assert np.isfinite(selection.transit_result.fap)
+    assert selection.transit_result.fap == selection.transit_result.results.FAP
+    assert selection.transit_result.per_err == selection.transit_result.results.period_uncertainty
+    assert np.isfinite(selection.transit_result.per_err)

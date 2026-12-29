@@ -81,7 +81,7 @@ class TlsSearcher(Searcher):
             depth_err = np.sqrt(np.nansum(depths_err ** 2)) / len(depths_calc)
         else:
             t0s = results.transit_times
-            depth = results.transit_depths
+            depth = np.nan if np.ndim(results.transit_depths) == 0 else (1. - np.nanmean(results.transit_depths)) * 1000
             depth_err = np.nan
         t0s = np.array(results.transit_times)
         in_transit = tls.transit_mask(time, results.period, results.duration, results.T0)
