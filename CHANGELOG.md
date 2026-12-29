@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- `BEST_SIGNAL_ALGORITHM: 'quorum-snr'` multiplied `border_score` by `zero_epsilon` (`1e-6`) instead of adding it, scaling every SNR down by `1e-6` so searches always stopped after run 1.
 - The catalogs of objects of interest (TOIs, CTOIs, KOIs, K2) were overwritten before the answer of the service was checked, so an
   error page replaced the good copy in `.sherlockpipe/` and the next search that used it failed. Now the answer must be the expected
   table; otherwise the previous copy is kept, and without one the other catalogs are loaded.
