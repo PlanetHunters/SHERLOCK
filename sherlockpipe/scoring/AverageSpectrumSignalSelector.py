@@ -1,6 +1,6 @@
 import numpy as np
 
-from foldedleastsquares.stats import spectra, period_uncertainty
+from foldedleastsquares.stats import FAP, spectra, period_uncertainty
 from sherlockpipe.scoring.SignalSelector import SignalSelector
 from sherlockpipe.scoring.helper import harmonic_spectrum
 from sherlockpipe.search.transitresult import TransitResult
@@ -67,12 +67,14 @@ class AverageSpectrumSignalSelector(SignalSelector):
         else:
             searcher = sherlock_target.searchers['default']
         result: TransitResult = searcher.search(sherlock_target, time, lcs[best_curve_for_signal], star_info, transits_min_count,
-                                 None, None, cadence, [period, period + 1e-6], None)
+                                 None, None, cadence, [period], None)
         result.results.periods = transit_results[best_curve_for_signal].results.periods
         result.results.period_uncertainty = period_uncertainty(period_grid, power)
         result.results.power = power
         result.sde = SDE
         result.results.SDE = SDE
+        result.fap = result.results.FAP = FAP(SDE)
+        result.per_err = result.results.period_uncertainty
         harmonic_power = harmonic_spectrum(result.results.periods, power)
         result.harmonic_spectrum = harmonic_power
         if result.snr > sherlock_target.snr_min and result.sde > sherlock_target.sde_min:  # and SDE[a] > SDE_min and FAP[a] < FAP_max):

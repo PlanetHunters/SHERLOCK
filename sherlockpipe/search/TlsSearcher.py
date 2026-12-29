@@ -86,13 +86,14 @@ class TlsSearcher(Searcher):
             depth_err = np.sqrt(np.nansum(depths_err ** 2)) / len(depths_calc)
         else:
             t0s = results.transit_times
-            depth = results.transit_depths
+            depth = np.nan if np.ndim(results.transit_depths) == 0 else (1. - np.nanmean(results.transit_depths)) * 1000
             depth_err = np.nan
         t0s = np.array(results.transit_times)
         in_transit = tls.transit_mask(time, results.period, results.duration, results.T0)
         transit_count = results.distinct_transit_count
         # Recalculating duration because of tls issue https://github.com/hippke/tls/issues/83
-        intransit_folded_model = np.where(results['model_folded_model'] < 1.)[0]
+        # model_folded_model is a single NaN when no transit was fit
+        intransit_folded_model = np.where(np.atleast_1d(results['model_folded_model']) < 1.)[0]
         if len(intransit_folded_model) > 1:
             duration = results['period'] * (results['model_folded_phase'][intransit_folded_model[-1]]
                                             - results['model_folded_phase'][intransit_folded_model[0]])
