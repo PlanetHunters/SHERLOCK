@@ -30,6 +30,7 @@
 - `--properties` YAML loading in `sherlockpipe.vet`, `sherlockpipe.fit`, and `sherlockpipe.tidal` called `DataFrame.append` (removed in pandas 2), and `sherlockpipe.fit` also looked up `user_properties["planet"]` (instead of `"planets"`) and passed 2 arguments to 6-argument `HabitabilityCalculator.calculate_semi_major_axis`.
 - `sherlockpipe.fit --detrend no` raised `UnboundLocalError` on `errs_params` in `Fitter.fill_instrument_params`. It now populates `ln_err_flux_lc` using default `DistributionParams`.
 - `BlsSearcher` included masked `NaN` points in `it_flux`/`oot_flux` (yielding `NaN` SNR on runs after a masked transit) and computed `rp_rs` as `(depth * R_star**2)**2` instead of `sqrt(depth / 1000)`.
+- `Sherlock.__detrend` built the detrending window grid with `np.arange(wl_min, wl_max, (wl_max - wl_min) / detrends_number)`, which could produce `detrends_number + 1` windows due to floating-point rounding. It now uses `np.linspace(..., endpoint=False)`.
 - The catalogs of objects of interest (TOIs, CTOIs, KOIs, K2) were overwritten before the answer of the service was checked, so an
   error page replaced the good copy in `.sherlockpipe/` and the next search that used it failed. Now the answer must be the expected
   table; otherwise the previous copy is kept, and without one the other catalogs are loaded.
