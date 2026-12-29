@@ -10,6 +10,7 @@ from lcbuilder.star.starinfo import StarInfo
 from sherlockpipe.ois.OisManager import OisManager
 from sherlockpipe.scoring.AverageSpectrumSignalSelector import AverageSpectrumSignalSelector
 from sherlockpipe.scoring.QuorumSnrBorderCorrectedSignalSelector import QuorumSnrBorderCorrectedSignalSelector
+from sherlockpipe.search.BlsSearcher import BlsSearcher
 from sherlockpipe.search.TlsSearcher import TlsSearcher
 from sherlockpipe.search.sherlock import Sherlock
 
@@ -163,3 +164,11 @@ def test_average_spectrum_refines_single_period_and_sets_fap_and_per_err():
     assert selection.transit_result.fap == selection.transit_result.results.FAP
     assert selection.transit_result.per_err == selection.transit_result.results.period_uncertainty
     assert np.isfinite(selection.transit_result.per_err)
+
+
+def test_bls_after_a_masked_run():
+    time, flux = light_curve([1500])
+    flux[(time > 1501) & (time < 1501.1)] = np.nan
+    result = search(time, flux, np.linspace(5, 6, 300), BlsSearcher)
+    assert result.snr > 5
+    assert result.results.rp_rs == pytest.approx(np.sqrt(3e-3), rel=0.2)
