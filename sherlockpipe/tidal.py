@@ -63,8 +63,8 @@ def run_tidal(object_dir, candidate, properties):
     star_df = pd.read_csv(object_dir + "/params_star.csv")
     if candidate is None:
         user_properties = common.load_from_yaml(properties)
-        candidate = pd.DataFrame(columns=['id', 'period', 'depth', 't0', 'sectors', 'number', 'lc'])
-        candidate = candidate.append(user_properties, ignore_index=True)
+        candidate = pd.DataFrame([user_properties], columns=list(dict.fromkeys(
+            ['id', 'period', 'depth', 't0', 'sectors', 'number', 'lc'] + list(user_properties))))
         candidate['id'] = star_df.iloc[0]["obj_id"]
     else:
         candidate_selection = int(candidate)

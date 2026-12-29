@@ -66,32 +66,29 @@ def run_fit(args):
     star_df = pd.read_csv(object_dir + "/params_star.csv")
     if args.candidate is None:
         user_properties = common.load_from_yaml(args.properties)
-        selected_candidates_df = pd.DataFrame(
-            columns=['id', 'period', 't0', 'duration', 'cpus', 'rp_rs', 'a', 'number', 'name',
-                     'lc'])
-        selected_candidates_df = selected_candidates_df.append(user_properties["planets"], ignore_index=True)
-        user_star_df = pd.DataFrame(columns=['R_star', 'M_star'])
+        selected_candidates_df = pd.DataFrame(user_properties["planets"])
+        for column in ['id', 'period', 't0', 'duration', 'cpus', 'rp_rs', 'a', 'number', 'name', 'lc']:
+            if column not in selected_candidates_df:
+                selected_candidates_df[column] = None
         if "star" in user_properties and user_properties["star"] is not None:
-            user_star_df = user_star_df.append(user_properties["star"], ignore_index=True)
-            if user_star_df.iloc[0]["R_star"] is not None:
+            user_star_df = pd.DataFrame([user_properties["star"]]).reindex(columns=['R_star', 'M_star', 'ld_a', 'ld_b'])
+            if pd.notna(user_star_df.iloc[0]["R_star"]):
                 star_df.at[0, "R_star"] = user_star_df.iloc[0]["R_star"]
-            if user_star_df.iloc[0]["M_star"] is not None:
+            if pd.notna(user_star_df.iloc[0]["M_star"]):
                 star_df.at[0, "M_star"] = user_star_df.iloc[0]["M_star"]
-            if user_star_df.iloc[0]["ld_a"] is not None:
+            if pd.notna(user_star_df.iloc[0]["ld_a"]):
                 star_df.at[0, "ld_a"] = user_star_df.iloc[0]["ld_a"]
-            if user_star_df.iloc[0]["ld_b"] is not None:
+            if pd.notna(user_star_df.iloc[0]["ld_b"]):
                 star_df.at[0, "ld_b"] = user_star_df.iloc[0]["ld_b"]
-            if ("a" not in user_properties["planet"] or user_properties["planet"]["a"] is None) \
-                    and star_df.iloc[0]["M_star"] is not None and not np.isnan(star_df.iloc[0]["M_star"]):
-                selected_candidates_df.at[0, "a"] = HabitabilityCalculator() \
-                    .calculate_semi_major_axis(user_properties["planet"]["period"],
-                                               user_properties["star"]["M_star"])
-            elif ("a" not in user_properties["planet"] or user_properties["planet"]["a"] is None) \
-                    and (star_df.iloc[0]["M_star"] is None or np.isnan(star_df.iloc[0]["M_star"])):
-                raise ValueError("Cannot guess semi-major axis without star mass.")
+        for index, planet in selected_candidates_df.iterrows():
+            if pd.isna(planet["a"]):
+                if pd.isna(star_df.iloc[0]["M_star"]):
+                    raise ValueError("Cannot guess semi-major axis without star mass.")
+                selected_candidates_df.at[index, "a"] = HabitabilityCalculator() \
+                    .calculate_semi_major_axis(planet["period"], 0, 0, star_df.iloc[0]["M_star"], 0, 0)[0]
         selected_candidates_df['number'] = user_properties["number"]
         selected_candidates_df['curve'] = user_properties["curve"]
-        if selected_candidates_df.iloc[0]["a"] is None or np.isnan(selected_candidates_df.iloc[0]["a"]):
+        if selected_candidates_df["a"].isna().any():
             raise ValueError("Semi-major axis is neither provided nor inferred.")
         if selected_candidates_df.iloc[0]["name"] is None:
             raise ValueError("You need to provide a name for your candidate.")
