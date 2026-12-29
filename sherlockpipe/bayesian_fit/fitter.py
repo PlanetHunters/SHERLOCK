@@ -430,7 +430,7 @@ class Fitter(ToolWithCandidate):
 #companion b astrophysical params,,,,,
 ${sherlock:name}_rr,${sherlock:rp_rs},1,uniform ${sherlock:rp_rs_min} ${sherlock:rp_rs_max},$R_b / R_\star$,
 ${sherlock:name}_rsuma,${sherlock:sum_rp_rs_a},1,uniform ${sherlock:sum_rp_rs_a_min} ${sherlock:sum_rp_rs_a_max},$(R_\star + R_b) / a_b$,
-${sherlock:name}_cosi,0.0,1,uniform 0.0 0.06,$\cos{i_b}$,
+${sherlock:name}_cosi,0.0,1,uniform 0.0 ${sherlock:cosi_max},$\cos{i_b}$,
 ${sherlock:name}_epoch,${sherlock:t0},1,uniform ${sherlock:t0_min} ${sherlock:t0_max},$T_{0;b}$,$\mathrm{BJD}$
 ${sherlock:name}_period,${sherlock:period},1,uniform ${sherlock:period_min} ${sherlock:period_max},$P_b$,$\mathrm{d}$
 ${sherlock:name}_f_c,0.0,${sherlock:fit_orbit},uniform -1.0 1.0,$\sqrt{e_b} \cos{\omega_b}$,
@@ -480,6 +480,10 @@ ${sherlock:name}_sbratio_lc,0.001,1,uniform 0.0 1.0,$J_\mathrm{b; lc}$,
         sum_rp_rs_a_min = sum_rp_rs_a - 2 * sum_rp_rs_a_lerr
         sum_rp_rs_a_max = sum_rp_rs_a + 2 * sum_rp_rs_a_uerr
         sum_rp_rs_a_min = sum_rp_rs_a_min if sum_rp_rs_a_min > 0 else 0.0000001
+        # A transit needs cos(i) < (R* + Rp) / a for a circular orbit: 0.06 alone would exclude high impact parameters of
+        # short-period planets (b < 0.25 for P = 1 d around the Sun). An eccentric orbit can transit at a higher cos(i).
+        cosi_max = min(1.0, max(0.06, sum_rp_rs_a_max * (2 if fit_orbit else 1)))
+        candidate_params = re.sub('\\${sherlock:cosi_max}', str(cosi_max), candidate_params)
         candidate_params = re.sub('\\${sherlock:sum_rp_rs_a}', str(sum_rp_rs_a), candidate_params)
         candidate_params = re.sub('\\${sherlock:sum_rp_rs_a_min}', str(sum_rp_rs_a_min), candidate_params)
         candidate_params = re.sub('\\${sherlock:sum_rp_rs_a_max}', str(sum_rp_rs_a_max), candidate_params)
