@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 from lcbuilder.helper import LcbuilderHelper
 from lcbuilder.star.starinfo import StarInfo
@@ -108,3 +109,13 @@ def test_min_transits_count_is_passed_to_period_grid(tmp_path, monkeypatch):
     with pytest.raises(StopAfterGrid):
         sherlock._Sherlock__run_object(sherlock_target)
     assert captured["n_transits_min"] == 4
+
+
+@pytest.mark.parametrize("shift", (-0.005, 0.005))
+@pytest.mark.parametrize("epoch_column", ("Epoch (BJD)", "Transit Epoch (BJD)"))
+def test_matching_oi(shift, epoch_column):
+    sherlock = Sherlock.__new__(Sherlock)
+    oi = {"Object Id": "TIC 1", "OI": "OI 1", "Epoch (BJD)": np.nan, "Transit Epoch (BJD)": np.nan, "Period (days)": 4.2}
+    sherlock.ois = pd.DataFrame([{**oi, epoch_column: 2459001.0}])
+    epoch = 2001.0 + 7 * 4.2 + shift
+    assert sherlock._Sherlock__find_matching_oi(SimpleNamespace(mission_id=lambda: "TIC 1"), 4.2, epoch) == "OI 1"
