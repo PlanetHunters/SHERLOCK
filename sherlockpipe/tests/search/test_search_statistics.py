@@ -3,10 +3,12 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from lcbuilder.helper import LcbuilderHelper
 from lcbuilder.star.starinfo import StarInfo
 
 from sherlockpipe.scoring.QuorumSnrBorderCorrectedSignalSelector import QuorumSnrBorderCorrectedSignalSelector
 from sherlockpipe.search.TlsSearcher import TlsSearcher
+from sherlockpipe.search.sherlock import Sherlock
 
 STAR = StarInfo("x", (0.48, 0.19), 5772, 1, 4.4, 0.1, 1.0, 0.05, 0.05, 1.0, 0.05, 0.05)
 PERIOD = 5.3
@@ -59,3 +61,50 @@ def test_depth_err_does_not_depend_on_the_length_of_the_gap():
     grid = np.linspace(PERIOD * 0.999, PERIOD * 1.001, 201)
     results = [search(*light_curve(starts), grid) for starts in ([1500, 1528], [1500, 1500 + 137 * PERIOD])]
     assert results[1].depth_err == pytest.approx(results[0].depth_err, rel=0.4)
+
+
+def test_min_transits_count_is_passed_to_period_grid(tmp_path, monkeypatch):
+    sherlock = Sherlock.__new__(Sherlock)
+    sherlock.results_dir = str(tmp_path) + "/"
+    sherlock.report = {}
+    sherlock.ois = None
+    sherlock.use_ois = False
+    sherlock._Sherlock__fov_jobs = {}
+
+    time = np.arange(1500, 1527, 30 / 1440)
+    flux = np.ones_like(time)
+    lc_build = SimpleNamespace(
+        lc=SimpleNamespace(
+            time=SimpleNamespace(value=time),
+            flux=SimpleNamespace(value=flux),
+            flux_err=SimpleNamespace(value=np.full_like(time, 5e-4)),
+        ),
+        lc_data=None,
+        star_info=STAR,
+        transits_min_count=None,
+        cadence=1800,
+    )
+    sherlock_target = target(
+        object_info=SimpleNamespace(sherlock_id=lambda: "TIC_1", mission_id=lambda: "TIC 1"),
+        min_transits_count=4,
+        compute_phase_coverage=False,
+    )
+
+    captured = {}
+
+    class StopAfterGrid(BaseException):
+        pass
+
+    def spy_grid(t, pmin, pmax, oversampling, star_info, n_transits_min):
+        captured["n_transits_min"] = n_transits_min
+        raise StopAfterGrid()
+
+    monkeypatch.setattr(sherlock, "_Sherlock__prepare", lambda st: lc_build)
+    monkeypatch.setattr(sherlock, "_Sherlock__init_object_dir", lambda sid: str(tmp_path))
+    monkeypatch.setattr(sherlock, "_Sherlock__write_transit_masks", lambda *a, **k: None)
+    monkeypatch.setattr(sherlock, "_Sherlock__min_transits_count", lambda lcb, st: st.min_transits_count)
+    monkeypatch.setattr(LcbuilderHelper, "calculate_period_grid", staticmethod(spy_grid))
+
+    with pytest.raises(StopAfterGrid):
+        sherlock._Sherlock__run_object(sherlock_target)
+    assert captured["n_transits_min"] == 4

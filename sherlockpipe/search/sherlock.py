@@ -325,7 +325,7 @@ class Sherlock:
                                                                 sherlock_target.period_max,
                                                                 sherlock_target.oversampling,
                                                                 lc_build.star_info,
-                                                                1)
+                                                                min_transits_count)
             id_run = 1
             best_signal_score = 1
             self.report[sherlock_id] = []
