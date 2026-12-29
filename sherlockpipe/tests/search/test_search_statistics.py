@@ -7,6 +7,7 @@ import pytest
 from lcbuilder.helper import LcbuilderHelper
 from lcbuilder.star.starinfo import StarInfo
 
+from sherlockpipe.ois.OisManager import OisManager
 from sherlockpipe.scoring.QuorumSnrBorderCorrectedSignalSelector import QuorumSnrBorderCorrectedSignalSelector
 from sherlockpipe.search.TlsSearcher import TlsSearcher
 from sherlockpipe.search.sherlock import Sherlock
@@ -119,3 +120,13 @@ def test_matching_oi(shift, epoch_column):
     sherlock.ois = pd.DataFrame([{**oi, epoch_column: 2459001.0}])
     epoch = 2001.0 + 7 * 4.2 + shift
     assert sherlock._Sherlock__find_matching_oi(SimpleNamespace(mission_id=lambda: "TIC 1"), 4.2, epoch) == "OI 1"
+
+
+def test_k2_objects_of_interest(tmp_path, monkeypatch):
+    row = dict(epic_hostname="EPIC 1", pl_name="EPIC 1.01", disposition="CANDIDATE", pl_trandep=0.075, ra=1.0, dec=1.0)
+    manager = OisManager(str(tmp_path))
+    monkeypatch.setattr(manager, "_download", lambda url, columns: (None, pd.DataFrame([row])))
+    manager.update_epic_csvs()
+    ois = pd.read_csv(manager.epic_csv)
+    assert ois["Object Id"][0] == "EPIC 1"
+    assert ois["Depth (ppm)"][0] == pytest.approx(750.0)
