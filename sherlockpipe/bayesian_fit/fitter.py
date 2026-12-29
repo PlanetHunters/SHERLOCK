@@ -553,6 +553,11 @@ ${sherlock:baseline_params}
                                   " " + str(distribution_params.lnrho) + " " + str(sigma_lnrho) + "," \
                                   "$\\\\mathrm{gp: \\\\ln{\\\\rho} (lc)}$,"
         else:
+            distribution_params = DistributionParams()
+            errs_params = "ln_err_flux_lc," + str(distribution_params.yerr) + ",1,uniform " + \
+                          str(distribution_params.yerr_lower_err) + " " + \
+                          str(distribution_params.yerr_upper_err) + "," \
+                          "$\\\\log{\\\\sigma_\\\\mathrm{lc}}$,$\\\\log{ \\\\mathrm{rel. flux.} }$"
             baseline_params = ""
         instrument_params = re.sub('\\${sherlock:err_params}', errs_params, instrument_params)
         instrument_params = re.sub('\\${sherlock:baseline_params}', baseline_params, instrument_params)

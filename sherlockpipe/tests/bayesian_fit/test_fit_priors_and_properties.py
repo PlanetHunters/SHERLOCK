@@ -131,3 +131,8 @@ def test_tidal_properties_loads_without_dataframe_append(tmp_path, capsys):
     tidal.run_tidal(str(tmp_path), candidate=None, properties=str(props))
     assert "Tidal Locking Time:" in capsys.readouterr().out
 
+
+def test_fit_without_detrend_has_the_error_parameter():
+    star = pd.DataFrame([dict(ld_a=0.4, ld_b=0.2)])
+    assert "ln_err_flux_lc" in Fitter.__new__(Fitter).fill_instrument_params(star, "no")
+

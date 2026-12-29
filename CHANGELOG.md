@@ -28,6 +28,7 @@
 - `TlsSearcher` crashed with `IndexError`/`TypeError` when TLS returned a no-transit-fit result (scalar `NaN` in `model_folded_model` and `transit_depths`), and `AverageSpectrumSignalSelector` re-searched a two-element period grid `[period, period + 1e-6]` without updating `result.fap` or `result.per_err` from the averaged spectrum.
 - Bayesian fit prior on $\cos i$ (`Fitter.fill_candidate_params`) was hard-coded to `uniform 0.0 0.06`, excluding grazing and high-impact-parameter orbits for short-period planets ($P \lesssim 6\ \mathrm{d}$ around a Sun-like star). The upper bound now scales with `(R_* + R_p) / a` (doubled when fitting eccentricity, capped at `1.0`).
 - `--properties` YAML loading in `sherlockpipe.vet`, `sherlockpipe.fit`, and `sherlockpipe.tidal` called `DataFrame.append` (removed in pandas 2), and `sherlockpipe.fit` also looked up `user_properties["planet"]` (instead of `"planets"`) and passed 2 arguments to 6-argument `HabitabilityCalculator.calculate_semi_major_axis`.
+- `sherlockpipe.fit --detrend no` raised `UnboundLocalError` on `errs_params` in `Fitter.fill_instrument_params`. It now populates `ln_err_flux_lc` using default `DistributionParams`.
 - The catalogs of objects of interest (TOIs, CTOIs, KOIs, K2) were overwritten before the answer of the service was checked, so an
   error page replaced the good copy in `.sherlockpipe/` and the next search that used it failed. Now the answer must be the expected
   table; otherwise the previous copy is kept, and without one the other catalogs are loaded.
