@@ -792,8 +792,8 @@ class Sherlock:
                      "RMS_10min (ppm)")
         logging.info("%-25s%-17s%-15s%-11.2f%-15.2f", "PDCSAP_FLUX", "---", "---", np.std(lc) * 1e6,
                      np.std(bin_means[~np.isnan(bin_means)]) * 1e6)
-        wl_step = (wl_max - wl_min) / sherlock_target.detrends_number
-        wl = np.arange(wl_min, wl_max, wl_step)  # we define all the posibles window_length that we apply
+        # all the window lengths that we apply (np.arange could return one more because of the rounding)
+        wl = np.linspace(wl_min, wl_max, sherlock_target.detrends_number, endpoint=False)
         final_lcs = np.zeros((len(wl), len(lc)))
         flatten_inputs = []
         flattener = Flattener()

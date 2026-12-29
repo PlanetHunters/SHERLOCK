@@ -12,7 +12,7 @@ from sherlockpipe.scoring.AverageSpectrumSignalSelector import AverageSpectrumSi
 from sherlockpipe.scoring.QuorumSnrBorderCorrectedSignalSelector import QuorumSnrBorderCorrectedSignalSelector
 from sherlockpipe.search.BlsSearcher import BlsSearcher
 from sherlockpipe.search.TlsSearcher import TlsSearcher
-from sherlockpipe.search.sherlock import Sherlock
+from sherlockpipe.search.sherlock import Flattener, Sherlock
 
 STAR = StarInfo("x", (0.48, 0.19), 5772, 1, 4.4, 0.1, 1.0, 0.05, 0.05, 1.0, 0.05, 0.05)
 PERIOD = 5.3
@@ -172,3 +172,17 @@ def test_bls_after_a_masked_run():
     result = search(time, flux, np.linspace(5, 6, 300), BlsSearcher)
     assert result.snr > 5
     assert result.results.rp_rs == pytest.approx(np.sqrt(3e-3), rel=0.2)
+
+
+def test_detrend_window_grid_matches_detrends_number(monkeypatch):
+    sherlock = Sherlock.__new__(Sherlock)
+    sherlock.wl_min = {STAR.object_id: 0.3}
+    sherlock.wl_max = {STAR.object_id: 1.4}
+    time = np.arange(1500, 1527, 30 / 1440)
+    flux = np.ones_like(time)
+    st = target(detrends_number=7, detrend_cores=1, detrend_method="biweight", bin_minutes=10)
+    monkeypatch.setattr(Flattener, "flatten_bw", lambda self, fi: (flux, flux, time[:2], np.ones(2), 0.5))
+    monkeypatch.setattr(sherlock, "_Sherlock__plot_detrends", lambda *a, **k: None)
+    lcs, wl = sherlock._Sherlock__detrend(st, time, flux, np.full_like(time, 5e-4), STAR)
+    assert len(wl) == 7
+    assert lcs.shape[0] == 7
