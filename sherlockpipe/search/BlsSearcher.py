@@ -5,7 +5,7 @@ from sherlockpipe.scoring.helper import compute_border_score, harmonic_spectrum
 from sherlockpipe.search.Searcher import Searcher
 import pandas as pd
 import numpy as np
-import foldedleastsquares as tls
+import transitleastsquares as tls
 
 from sherlockpipe.search.transitresult import TransitResult
 

@@ -14,7 +14,7 @@ import sys
 
 from watson.watson import Watson
 
-import foldedleastsquares as tls
+import transitleastsquares as tls
 
 from lcbuilder.HarmonicSelector import HarmonicSelector
 from lcbuilder.helper import LcbuilderHelper

@@ -67,24 +67,11 @@ packages one by one (``lcbuilder``, ``exoml``, ``keras``...): upgrade ``sherlock
 `requirements.txt <https://github.com/PlanetHunters/SHERLOCK/blob/master/requirements.txt>`_ of the repository is a
 freeze of a tested environment, useful to reproduce it, but it also lists the optional GPU packages.
 
-GPU searches are optional. SHERLOCK installs ``gputls==2.2.7``, but does not
-install CuPy or CUDA runtime packages as base dependencies. To use
-``SEARCH_ENGINE: gpu``, install the CuPy distribution and any CUDA runtime
-libraries compatible with the NVIDIA driver and CUDA environment on the host.
-For example, on a CUDA 13 environment::
+The transit search runs on the CPU. The GPU is optional and only used by the Bayesian fit
+(``python3 -m sherlockpipe.fit --gpu``, see :doc:`fit-module`), which needs CuPy. SHERLOCK does not install CuPy or the CUDA
+runtime: install the build that matches the CUDA environment of the host. For example, on a CUDA 13 environment::
 
    python3 -m pip install cupy-cuda13x==14.1.1 nvidia-cuda-nvrtc==13.0.88 nvidia-cuda-runtime==13.0.96
-
-For other CUDA versions, select the matching CuPy build instead. CPU searches
-do not import the GPU backend or require CuPy.
-
-GPU searches use the GPU only to scan the periods; the best period is refitted and all its statistics are computed by
-the same code as the CPU search. ``gputls`` 2.2.7 and SHERLOCK 1.8.1 or earlier do not give the same numbers: in those
-versions the per-transit depths, transit count, odd/even mismatch, depth error and FAP of a GPU search were wrong, so
-revalidate GPU candidates found with them.
-
-The Bayesian fit can run its nested sampling on the GPU with the same CuPy installation: ``python3 -m sherlockpipe.fit --gpu``
-(see :doc:`fit-module`).
 
 -------------
 Docker usage

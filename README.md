@@ -105,34 +105,17 @@ You can run SHERLOCK PIPEline as a standalone package by using:
 
 ### GPU setup
 
-SHERLOCK installs the pinned `gputls==2.2.7` PyPI distribution. CPU searches do
-not require CuPy or a CUDA driver; GPU searches require an NVIDIA GPU, a
-compatible CUDA runtime/driver, and a CuPy build matching that CUDA version.
-CuPy is not installed by SHERLOCK's base dependencies. Select and install the
-appropriate CuPy distribution for your system before enabling
-`SEARCH_ENGINE: 'gpu'`.
-GPU searches use the GPU only to scan the periods; the best period is refitted and all its statistics are computed by
-the same code as the CPU search. `gputls` 2.2.7 and SHERLOCK 1.8.1 or earlier do not give the same numbers: in those
-versions the per-transit depths, transit count, odd/even mismatch, depth error and FAP of a GPU search were wrong, so
-revalidate GPU candidates found with them.
+The transit search runs on the CPU. An NVIDIA GPU is only used by the Bayesian fit
+(`python3 -m sherlockpipe.fit --candidate 1 --gpu`, see [Bayesian fit in the docs](docs/source/fit-module.rst)), which needs a
+CuPy build matching your CUDA version. CuPy is not installed with SHERLOCK:
 
 ```bash
 conda activate sherlock311
 # Example for a CUDA 13 environment; choose the CuPy build for your CUDA version.
 python -m pip install cupy-cuda13x==14.1.1 \
   nvidia-cuda-nvrtc==13.0.88 nvidia-cuda-runtime==13.0.96
-rm -rf ~/.cupy/kernel_cache
 python -c "import cupy; print(cupy.cuda.runtime.getDeviceCount())"
 ```
-
-Set these properties:
-
-```yaml
-SEARCH_ENGINE: 'gpu'
-GPU_DEVICE_ID: 0
-```
-
-The Bayesian fit can use the GPU too, with the same CuPy: `python3 -m sherlockpipe.fit --candidate 1 --gpu` (see [Bayesian fit in the docs](docs/source/fit-module.rst)).
 
 **Always set `EXPTIME`**, the cadence in seconds, for all the targets (`EXPTIME: [120]`) or for each one (`EXPTIME: 120`):
 120 for TESS 2-minute data, 200, 600 or 1800 for FFIs. With the default empty value a TESS target such as TIC 305048087 gets no light curve and the run

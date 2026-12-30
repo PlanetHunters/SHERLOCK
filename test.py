@@ -96,7 +96,7 @@ logging.info(results)
 
 print(str(math.gcd(10, 10.945, 1.14)))
 
-import foldedleastsquares
+import transitleastsquares
 
 
 end = False
@@ -106,7 +106,7 @@ while count < 1:
                                                           chi2red_min, test_statistic_periods, test_statistic_depths,
                                                           self, lc_arr, best_row, periods,
                                                           durations, duration, maxwidth_in_samples)
-    mask = foldedleastsquares.transit_mask(self.t, result.period, result.duration, result.T0)
+    mask = transitleastsquares.transit_mask(self.t, result.period, result.duration, result.T0)
     self.t = self.t[~mask]
     self.y = self.y[~mask]
     self.dy = self.dy[~mask]

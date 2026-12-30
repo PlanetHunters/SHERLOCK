@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Breaking
+
+- The transit search is upstream `transitleastsquares` 2.5.2 instead of the `foldedleastsquares` fork, and `wotan` is 2.1.6.
+  SHERLOCK now needs `dearwatson` 3.0.0, `exoml` 1.7.0, `lcbuilder` 1.0.0 and `tkmatrix` 1.0.0.
+- The GPU search (GTLS) is gone: `SEARCH_ENGINE` is ignored with a warning and `GPU_DEVICE_ID` has no effect. The GPU of the
+  Bayesian fit stays.
+- `FIT_METHOD: tailed` and `CUSTOM_TRANSIT_TEMPLATE` stop with an error: TLS has the `default`, `grazing` and `box` models.
+  `SherlockTarget` no longer takes `custom_transit_template`, `search_engine` or `gpu_device_id`.
+- TLS does not try periods longer than half of the time span of the light curve.
+- The exomoon search keeps its own trend, the biweight of `wotan` 1.9 with which it was validated, now written out in
+  `exomoon/biweight.py`; `wotan` 2 would differ at the 1e-6 level. Against `wotan` 1.9, 205225 points of 60 synthetic light
+  curves differ at most in the last bit.
+
+### Fixed
+
+- Process pools no longer hang after parallel `numba` code: the `workqueue` threading layer is selected.
+
 ### Added
 
 - Search report: `<object_id>_search.pdf` (A4 landscape) in the execution directory, with a table of the signal that every Run
@@ -9,7 +26,7 @@
   and `python -m sherlockpipe.search.search_report <execution_dir>` makes it for an existing execution. A failure in it is
   logged and never stops the search.
 - `python3 -m sherlockpipe.ir --properties matrix.yaml`: injection and recovery with MATRIX. It runs `tkmatrix`, now installed
-  with SHERLOCK (`tkmatrix==0.19.1`), as it is: the same options, its own properties file and the same results.
+  with SHERLOCK (`tkmatrix==1.0.0`), as it is: the same options, its own properties file and the same results.
 - `python3 -m sherlockpipe.fit --gpu`: the noise estimation and the nested sampling of the fit (main, odd and even) on an NVIDIA GPU, off by default. It
   needs CuPy, as the GPU searches do, and `alexfitter==1.2.25`. It is refused with `--mcmc`; without CuPy or a GPU the command
   stops before it deletes the previous fit. The TTV fit (`ttvs.py`) stays on the CPU. On TIC 224298134

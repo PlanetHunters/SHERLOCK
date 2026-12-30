@@ -1,6 +1,5 @@
 import logging
 
-import foldedleastsquares
 import numpy as np
 from lcbuilder.helper import LcbuilderHelper
 

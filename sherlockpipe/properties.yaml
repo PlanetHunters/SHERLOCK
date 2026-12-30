@@ -71,10 +71,6 @@ SNR_MIN: 5
 SDE_MIN: 5
 # Number of processes to be spawned by SHERLOCK search.
 CPU_CORES: 7
-# Choose search engine: cpu|gpu (gpu uses the gputls==2.2.7 PyPI package)
-SEARCH_ENGINE: 'cpu'
-# CUDA device index used by GTLS when SEARCH_ENGINE is 'gpu'
-GPU_DEVICE_ID: 0
 # Search zone can be 'hz' or 'ohz' for habitable and optimistic habitable zones. This will override period_min and
 # period_max values
 SEARCH_ZONE:
@@ -107,10 +103,7 @@ MIN_QUORUM: 0.25
 # User defined python class extending SHERLOCK SignalSelector abstract class. An absolute path to the file must be
 # provided.
 CUSTOM_SELECTION_ALGORITHM:
-# User defined template to be used to perform the least squares algorithm. If provided, it will replace the FIT_METHOD
-# selection.
-CUSTOM_TRANSIT_TEMPLATE:
-# Selection of fit method ("tls", "bls", "bls-periodogram", "grazing", "tailed")
+# Selection of fit method ("tls", "bls", "bls-periodogram", "grazing")
 FIT_METHOD: "tls"
 # Selection of T0 fit percent over the diration (admitted range from 0.01 to 0.1). Default is None so the oversampling
 # is calculated from the entire time lapse taken by the light curve.

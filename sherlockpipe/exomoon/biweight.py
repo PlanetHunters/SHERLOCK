@@ -1,19 +1,19 @@
-"""Time-windowed biweight trend, equal to wotan.flatten(method='biweight') (Hippke et al. 2019, AJ 158, 143) and many
-times faster on one core: the windows are kept sorted while they slide, so the median and the median absolute deviation
+"""Time-windowed biweight trend, equal to wotan.flatten(method='biweight') of wotan 1.9 (Hippke et al. 2019, AJ 158, 143;
+MIT license, Copyright (c) 2019 Michael Hippke), with which the exomoon search was validated. wotan 2 converges with another
+criterion, so its trends differ at the 1e-6 level. It is many times faster on one core: the windows are kept sorted while they slide, so the median and the median absolute deviation
 cost a binary search instead of a selection, and the points of the trend that the caller does not use (the masked ones)
 are not computed. The trends are the same to the last bit: where the order of the sums could change the rounding, the
-point is computed by wotan's own function. It matters because the planet fit amplifies a change of the last bit in a few
+point is computed by the direct iteration of wotan 1.9. It matters because the planet fit amplifies a change of the last bit in a few
 targets."""
 import numpy as np
 
 try:
     from numba import njit
-    from wotan.location_estimates import location_iter
 except ImportError:
     njit = None
 
 CVAL = 5          # wotan's default tuning constant of the biweight, in median absolute deviations
-TOLERANCE = 1e-6    # wotan's constants.FTOL
+TOLERANCE = 1e-6    # wotan 1.9's constants.FTOL
 ROUNDING = 5e-16    # bound of the rounding error of a move of the centre, in median absolute deviations
 
 
@@ -49,7 +49,7 @@ def _move(data, centre, inverse):
 
 
 def _iterate(data, centre, mad):
-    """The iteration of wotan.location_estimates.location_iter from the median and the deviation already known.
+    """The iteration of wotan 1.9's location_iter from the median and the deviation already known.
     Returns inf where the last bit is in doubt."""
     inverse, doubt = 1 / (CVAL * mad), ROUNDING * mad
     while True:
@@ -62,6 +62,25 @@ def _iterate(data, centre, mad):
             return np.inf
         if not abs(previous - centre) > TOLERANCE:
             return centre
+
+
+def _location(data):
+    """location_iter of wotan 1.9 for the biweight, used where the last bit of the sorted version is in doubt."""
+    median_data = np.median(data)
+    mad = np.median(np.abs(data - median_data))
+    centre = previous = median_data
+    if mad == 0:
+        return centre
+    inverse, move = 1 / (CVAL * mad), np.inf
+    while np.abs(move) > TOLERANCE:
+        distance = data - centre
+        x = distance * inverse
+        weight = (1 - x ** 2) ** 2
+        weight[(np.abs(x) >= 1)] = 0
+        centre += np.sum(distance * weight) / np.sum(weight)
+        move = previous - centre
+        previous = centre
+    return centre
 
 
 def _segment_trend(time, flux, used, half_window, trend, data, window):
@@ -124,6 +143,7 @@ if njit is not None:
     _kth_deviation = njit(cache=True)(_kth_deviation)
     _move = njit(cache=True, fastmath=True, error_model="numpy")(_move)
     _iterate = njit(cache=True)(_iterate)
+    _location = njit(cache=True, fastmath=True)(_location)
     _segment_trend = njit(cache=True)(_segment_trend)
 
 
@@ -144,9 +164,9 @@ def biweight_trend(time, flux, window_length, mask=None):
         if b > a:
             data, window = np.empty(b - a), np.zeros((b - a, 2), np.int64)
             _segment_trend(t[a:b], f[a:b], used[a:b], window_length / 2, out[a:b], data, window)
-            # called from here, not from the compiled loop: compiled into it, wotan's function rounds in another way
+            # called from here, not from the compiled loop: compiled into it, the direct iteration rounds in another way
             for i in np.flatnonzero(np.isposinf(out[a:b])):
-                out[a + i] = location_iter(data[window[i, 0]:window[i, 1]], CVAL, 1)
+                out[a + i] = _location(data[window[i, 0]:window[i, 1]])
     out[out == 0] = np.nan
     trend[valid] = out
     return trend

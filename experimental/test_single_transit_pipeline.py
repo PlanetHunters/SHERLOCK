@@ -3,7 +3,7 @@ from __future__ import print_function, division, absolute_import
 import sys
 
 import lightkurve
-import foldedleastsquares as tls
+import transitleastsquares as tls
 import multiprocessing
 import numpy as np
 import wotan

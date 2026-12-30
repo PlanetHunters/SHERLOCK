@@ -1,3 +1,4 @@
+import logging
 import os
 import traceback
 
@@ -124,9 +125,9 @@ def run_search(properties: str, explore: bool, results_dir: None, cpus: int = No
             custom_search_zone = extract_custom_class(
                 get_from_user_or_config(target_configs, sherlock_user_properties, "CUSTOM_SEARCH_ZONE"))
             search_zone = get_from_user_or_config(target_configs, sherlock_user_properties, "SEARCH_ZONE")
-            custom_transit_template = extract_custom_class(
-                get_from_user_or_config(target_configs, sherlock_user_properties,
-                                        "CUSTOM_TRANSIT_TEMPLATE"))
+            if get_from_user_or_config(target_configs, sherlock_user_properties, "CUSTOM_TRANSIT_TEMPLATE"):
+                raise ValueError("CUSTOM_TRANSIT_TEMPLATE is no longer available: the search uses the models of "
+                                 "transitleastsquares (FIT_METHOD 'tls', 'grazing', 'bls' or 'bls-periodogram')")
             custom_selection_algorithm = extract_custom_class(
                 get_from_user_or_config(target_configs, sherlock_user_properties,
                                         "CUSTOM_SELECTION_ALGORITHM"))
@@ -182,7 +183,8 @@ def run_search(properties: str, explore: bool, results_dir: None, cpus: int = No
             compute_phase_coverage = get_from_user_or_config_or_default(target_configs, sherlock_user_properties,
                                                                         "COMPUTE_PHASE_COVERAGE", False)
             search_engine = get_from_user_or_config_or_default(target_configs, sherlock_user_properties, 'SEARCH_ENGINE', 'cpu')
-            gpu_device_id = get_from_user_or_config_or_default(target_configs, sherlock_user_properties, 'GPU_DEVICE_ID', 0)
+            if search_engine != 'cpu':
+                logging.warning("SEARCH_ENGINE is no longer used: the search runs on the CPU")
             if sectors != "all" and len(np.array(sectors).shape) > 1:
                 if mode == "GLOBAL" or mode == "BOTH":
                     for sectors_subset in sectors:
@@ -208,7 +210,6 @@ def run_search(properties: str, explore: bool, results_dir: None, cpus: int = No
                                                          detrend_method, detrend_l_min, detrend_l_max, detrends_number,
                                                          detrend_cores,
                                                          custom_selection_algorithm,
-                                                         custom_transit_template,
                                                          search_zone, custom_search_zone,
                                                          snr_min, sde_min,
                                                          min_sectors, max_sectors,
@@ -222,8 +223,7 @@ def run_search(properties: str, explore: bool, results_dir: None, cpus: int = No
                                                          ignore_original,
                                                          pickle_mode, use_harmonics_spectra, ois_mask=initial_ois_mask,
                                                          min_transits_count=min_transits_count,
-                                                         compute_phase_coverage=compute_phase_coverage,
-                                                          search_engine=search_engine, gpu_device_id=gpu_device_id)
+                                                         compute_phase_coverage=compute_phase_coverage)
                         sherlock_targets.append(sherlock_target)
                 if mode == "SECTOR" or mode == "BOTH" and isinstance(built_object_info, MissionObjectInfo.MissionObjectInfo):
                     if sectors == 'all':
@@ -250,7 +250,6 @@ def run_search(properties: str, explore: bool, results_dir: None, cpus: int = No
                                                          detrend_method, detrend_l_min, detrend_l_max, detrends_number,
                                                          detrend_cores,
                                                          custom_selection_algorithm,
-                                                         custom_transit_template,
                                                          search_zone, custom_search_zone,
                                                          snr_min, sde_min,
                                                          min_sectors, max_sectors,
@@ -264,8 +263,7 @@ def run_search(properties: str, explore: bool, results_dir: None, cpus: int = No
                                                          ignore_original,
                                                          pickle_mode, use_harmonics_spectra, ois_mask=initial_ois_mask,
                                                          min_transits_count=min_transits_count,
-                                                         compute_phase_coverage=compute_phase_coverage,
-                                                          search_engine=search_engine, gpu_device_id=gpu_device_id)
+                                                         compute_phase_coverage=compute_phase_coverage)
                         sherlock_targets.append(sherlock_target)
             else:
                 built_object_info = lcbuilder.build_object_info(target, author, sectors, file, exptime,
@@ -288,7 +286,6 @@ def run_search(properties: str, explore: bool, results_dir: None, cpus: int = No
                                                  detrend_method, detrend_l_min, detrend_l_max, detrends_number,
                                                  detrend_cores,
                                                  custom_selection_algorithm,
-                                                 custom_transit_template,
                                                  search_zone, custom_search_zone,
                                                  snr_min, sde_min,
                                                  min_sectors, max_sectors,
@@ -300,8 +297,7 @@ def run_search(properties: str, explore: bool, results_dir: None, cpus: int = No
                                                  t0_fit_margin, duration_grid_step, properties, cache_dir,
                                                  ignore_original, pickle_mode, use_harmonics_spectra,
                                                  ois_mask=initial_ois_mask, min_transits_count=min_transits_count,
-                                                 compute_phase_coverage=compute_phase_coverage,
-                                                  search_engine=search_engine, gpu_device_id=gpu_device_id)
+                                                 compute_phase_coverage=compute_phase_coverage)
                 if mode == "GLOBAL" or mode == "BOTH":
                     sherlock_targets.append(sherlock_target)
                 if mode == "SECTOR" or mode == "BOTH" and isinstance(built_object_info, MissionObjectInfo.MissionObjectInfo):
@@ -328,7 +324,6 @@ def run_search(properties: str, explore: bool, results_dir: None, cpus: int = No
                                                          detrend_method, detrend_l_min, detrend_l_max, detrends_number,
                                                          detrend_cores,
                                                          custom_selection_algorithm,
-                                                         custom_transit_template,
                                                          search_zone, custom_search_zone,
                                                          snr_min, sde_min,
                                                          min_sectors, max_sectors,
@@ -342,8 +337,7 @@ def run_search(properties: str, explore: bool, results_dir: None, cpus: int = No
                                                          ignore_original,
                                                          pickle_mode, use_harmonics_spectra, ois_mask=initial_ois_mask,
                                                          min_transits_count=min_transits_count,
-                                                         compute_phase_coverage=compute_phase_coverage,
-                                                          search_engine=search_engine, gpu_device_id=gpu_device_id)
+                                                         compute_phase_coverage=compute_phase_coverage)
                         sherlock_targets.append(sherlock_target)
                 if mode != "GLOBAL" and mode != "BOTH" and not (mode == "SECTOR" or mode == "BOTH" and
                                                                 isinstance(built_object_info, MissionObjectInfo.MissionObjectInfo)):

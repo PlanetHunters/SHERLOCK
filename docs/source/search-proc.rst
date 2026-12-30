@@ -133,12 +133,9 @@ of the kind of transit shape to be searched for into the folded light curve:
 * **tls**: A batman-modeled transit shape (the default, ``FIT_METHOD: "tls"``).
 * **bls**: The classical Box-Least Squares model; ``bls-periodogram`` uses its periodogram.
 * **grazing**: A grazing transit model.
-* **tailed**: An approach to a tailed-object transit model like comets or disintegrating planets (this is currently included as an experimental feature).
-* **custom**: You can even implement your own transit model by extending our custom ``foldedleastsquares`` (fork from ``transitleastsquares``) `TransitTemplateGenerator <https://github.com/martindevora/tls/blob/master/foldedleastsquares/template_generator/transit_template_generator.py>`_ class and injecting it with ``CUSTOM_TRANSIT_TEMPLATE``.
-
-The search runs on the CPU by default and uses ``CPU_CORES`` processes, which spread the periods of the search. If you have an
-NVIDIA GPU, ``SEARCH_ENGINE: 'gpu'`` (and ``GPU_DEVICE_ID``) scans the periods of the TLS search on it with GTLS (the best period is then refitted
-and its statistics computed as in a CPU search); see :doc:`installation`.
+The TLS search is the one of `transitleastsquares <https://github.com/hippke/tls>`_ and runs on the CPU with ``CPU_CORES``
+threads. The models ``tailed`` and the user templates (``CUSTOM_TRANSIT_TEMPLATE``) of earlier versions are no longer available,
+and ``SEARCH_ENGINE`` is ignored with a warning. TLS does not try periods longer than half of the time span of the light curve.
 
 The injected *Selection Algorithms* is the selection of the user of the way to decide which signal is the best one for each run
 (``BEST_SIGNAL_ALGORITHM``). The default is ``quorum``:

@@ -77,7 +77,7 @@ sherlockpipe/
 │   ├── sherlock.py          # Sherlock class — central orchestrator
 │   ├── sherlock_target.py   # SherlockTarget configuration DTO
 │   ├── Searcher.py          # ABC for search algorithms
-│   ├── TlsSearcher.py       # TLS via foldedleastsquares
+│   ├── TlsSearcher.py       # TLS via transitleastsquares
 │   ├── BlsSearcher.py       # BLS search
 │   ├── transitresult.py     # Transit search result container
 │   └── run.py               # Orchestrates search from YAML
@@ -103,7 +103,7 @@ sherlockpipe/
 | `Sherlock` | Central orchestrator. Prepares, detrends, identifies signals iteratively. |
 | `SherlockTarget` | Configuration container for a single target (detrend params, search zone, etc.). |
 | `Searcher` (ABC) | Interface for transit search engines. |
-| `TlsSearcher` | TLS search via `foldedleastsquares`. |
+| `TlsSearcher` | TLS search via `transitleastsquares`. |
 | `BlsSearcher` | BLS search. |
 | `SignalSelector` (ABC) | Picks the best signal among detrended curves. |
 | `OisManager` | Downloads/loads TOI/KOI/EPIC metadata. |
@@ -206,7 +206,7 @@ The pins live in `setup.py` (authoritative) and `requirements.txt` (a full freez
 the scientific stack reaches SHERLOCK **through `dearwatson`**, with exact pins at every step:
 
 ```
-foldedleastsquares ──► lcbuilder ──► exoml ──► dearwatson ──► sherlockpipe
+transitleastsquares ──► lcbuilder ──► exoml ──► dearwatson ──► sherlockpipe
 ```
 
 MORIARTY knows the transits that the run deleted from the light curve only through `transit_masks.csv`
@@ -216,18 +216,18 @@ are the calibration of the paper (gap rule included); do not relax them here, ch
 
 `setup.py` pins `dearwatson`, `exoml` (MORIARTY imports `exoml.santo.single_transits` directly: keep this pin equal to the one of
 `dearwatson`), `alexfitter`, `rebound`, `astroplan`, ... (`triceratops` comes through `dearwatson`); `dearwatson` pins `exoml==`, `exoml` pins
-`lcbuilder==` and `lcbuilder` pins `foldedleastsquares==`. **Taking a new `foldedleastsquares` therefore needs a release of
+`lcbuilder==` and `lcbuilder` pins `transitleastsquares==`. **Taking a new `transitleastsquares` therefore needs a release of
 `lcbuilder`, `exoml` and `dearwatson` first**, and then a pin change here. `setup.py` pins neither `lcbuilder` nor
-`foldedleastsquares`; do not add a pin that conflicts with the one of the package that brings them.
+`transitleastsquares`; do not add a pin that conflicts with the one of the package that brings them.
 
-`tkmatrix` (the command `sherlockpipe.ir`) pins `lcbuilder==`, `ellc==` and `gputls==` too, and they must be the versions that SHERLOCK
-gets: otherwise pip refuses to install SHERLOCK. **A change of any of the three needs a release of `tkmatrix` with the same version
+`tkmatrix` (the command `sherlockpipe.ir`) pins `lcbuilder==` and `ellc==` too, and they must be the versions that SHERLOCK
+gets: otherwise pip refuses to install SHERLOCK. **A change of either needs a release of `tkmatrix` with the same version
 before the one of SHERLOCK.** tkmatrix is its own project and knows nothing of SHERLOCK; `sherlockpipe/ir.py` only launches it.
 
 | Package | Purpose |
 |---------|---------|
 | `lcbuilder` | Light curve building/preparation |
-| `foldedleastsquares` | TLS search engine (multi-process over the periods) |
+| `transitleastsquares` | TLS search engine (numba threads over the periods) |
 | `wotan` | Detrending |
 | `alexfitter` | Bayesian transit fitting |
 | `dearwatson` | Vetting (WATSON), brings `exoml` |
@@ -391,7 +391,7 @@ verify the tag and PyPI). What matters here:
    `user.email` in it) when your checkout is dirty or has local branches and tags. `release.sh` refuses a dirty tree and
    requires `origin/master` to be an ancestor of `HEAD`.
 2. SHERLOCK's `release.sh` pushes `HEAD` to `master` and **only the new tag**. The other repositories of the chain
-   (`foldedleastsquares`, `lcbuilder`, `exoml`, `watson`) have scripts that run `git push --tags`: that uploads **every local
+   (`lcbuilder`, `exoml`, `watson`) have scripts that run `git push --tags`: that uploads **every local
    tag** to the public repository, with the commits behind it, and GitHub does not run the upload workflow when more than
    three tags arrive in one push. Compare `git tag` with `git ls-remote --tags origin` before running them, or use a clean clone.
 3. Nothing can be pushed to `master` while a release is running: its final push would not be a fast-forward. Merge
@@ -424,10 +424,11 @@ verify the tag and PyPI). What matters here:
 
 ## Performance and benchmarking
 
-- More than 90 % of the time of a search is `foldedleastsquares`, which spreads the periods over `CPU_CORES` processes.
-  Before `foldedleastsquares` 1.1.14 it pickled the light curve and the template cache with every period (about 1 MB per
-  task, more than 20 GB for a long grid), so adding cores barely helped. Reference full run (TIC 305048087, sector 2, same
-  signals): 765 s with 2 cores before, 418-443 s with 2 cores and 195 s with 8 cores after.
+- Most of the time of a search is `transitleastsquares`, which spreads the periods over `CPU_CORES` numba threads.
+- `sherlockpipe/__init__.py` selects the `workqueue` threading layer of numba (unless `NUMBA_THREADING_LAYER` is set): `wotan` >= 2
+  and `transitleastsquares` >= 2 run parallel kernels, and with the OpenMP layer a process forked after them is terminated when it
+  runs one, which leaves `multiprocessing.Pool.map` waiting for ever. `workqueue` does not admit parallel kernels called from
+  several threads at once, so do not call them from a thread pool. `tests/search/test_fork_after_numba.py` covers it.
 - Outside the search there are fixed costs that do not depend on the cores: imports, the `lcbuilder` queries to MAST, and the
   field-of-view plots of WATSON (`Watson.vetting_field_of_view` runs one sector at a time, `cpus = 1` and `cadence = 121`
   hard-coded, because the archive refuses parallel requests). Since `lcbuilder` 0.28.0 the build does not list everything the
@@ -511,7 +512,7 @@ Go through this list (`sherlockpipe.ir` was merged without the last three):
 
 Other rules:
 
-- **A dependency that changes what SHERLOCK does or shows** (`lcbuilder`, `exoml`, `dearwatson`, `foldedleastsquares`): the
+- **A dependency that changes what SHERLOCK does or shows** (`lcbuilder`, `exoml`, `dearwatson`, `transitleastsquares`): the
   pull request that bumps its pin here updates these documents too, and the dependency updates its own.
 - **Numbers in the documents** say where they come from: the target, the machine, the number of repetitions. A timing is
   not a promise: say the ratio and what it was compared with.

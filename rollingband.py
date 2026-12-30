@@ -1,6 +1,6 @@
 import os
 
-import foldedleastsquares
+import transitleastsquares
 import lcbuilder.constants
 import numpy as np
 import lightkurve as lk
@@ -20,7 +20,7 @@ if os.path.exists(tpfs_dir):
         tpf = lk.TessTargetPixelFile(tpfs_dir + "/" + tpf_file) if mission == lcbuilder.constants.MISSION_TESS else \
             lk.KeplerTargetPixelFile(tpfs_dir + "/" + tpf_file)
         for transit_mask in transits_mask:
-            mask = foldedleastsquares.transit_mask(tpf.time.value, transit_mask["P"], transit_mask["D"] / 60 / 24,
+            mask = transitleastsquares.transit_mask(tpf.time.value, transit_mask["P"], transit_mask["D"] / 60 / 24,
                                                    transit_mask["T0"])
             tpf = tpf[~mask]
         tpfs.append(tpf)

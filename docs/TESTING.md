@@ -110,5 +110,5 @@ stored results of a target) instead of a download: then they leave `network` and
   full EMLS search on synthetic data (20 to 110 s each) to `integration`, with a smaller grid where the check allows it.
 - Make the entrypoint E2E offline: a stored light curve as the target instead of a download, so that they run in the pull
   request and the network ones are a second, nightly check.
-- The tests of `lcbuilder`, `foldedleastsquares`, `exoml` and `watson` have the same problems (`pytest-forked` with pytest 9.2,
+- The tests of `lcbuilder`, `exoml` and `watson` have the same problems (`pytest-forked` with pytest 9.2,
   Vizier outages that fail the suite); the same tiers apply there.
