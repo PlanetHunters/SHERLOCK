@@ -1,22 +1,14 @@
-from sherlockpipe.search.GtlsSearcher import GtlsSearcher
+import pytest
+
 from sherlockpipe.search.TlsSearcher import TlsSearcher
 from sherlockpipe.search.sherlock_target import SherlockTarget
 
 
-def test_cpu_uses_foldedleastsquares_searcher():
-    target = SherlockTarget(object_info=None, search_engine="cpu")
+def test_the_default_searcher_is_tls():
+    target = SherlockTarget(object_info=None)
     assert isinstance(target.searchers["default"], TlsSearcher)
 
 
-def test_gpu_uses_gtls_searcher_without_importing_gtls():
-    target = SherlockTarget(object_info=None, search_engine="gpu")
-    assert isinstance(target.searchers["default"], GtlsSearcher)
-
-
-def test_gpu_approximate_is_rejected():
-    try:
-        SherlockTarget(object_info=None, search_engine="gpu_approximate")
-    except ValueError as error:
-        assert "not supported by GTLS" in str(error)
-    else:
-        raise AssertionError("gpu_approximate must not select an incomplete backend")
+def test_the_tailed_model_is_rejected():
+    with pytest.raises(ValueError, match="no longer available"):
+        SherlockTarget(object_info=None, fit_method="tailed")

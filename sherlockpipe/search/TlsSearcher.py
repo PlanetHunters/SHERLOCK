@@ -2,18 +2,19 @@ from lcbuilder.star.starinfo import StarInfo
 
 from sherlockpipe.scoring.helper import compute_border_score, harmonic_spectrum
 from sherlockpipe.search.Searcher import Searcher
+from sherlockpipe.search.transit_shape import remeasure_transits
 import numpy as np
-import foldedleastsquares as tls
+import transitleastsquares as tls
 
 from sherlockpipe.search.transitresult import TransitResult
 
 
 class TlsSearcher(Searcher):
     """
-    Transit Least Squares (TLS) search engine using ``foldedleastsquares``.
+    Transit Least Squares (TLS) search engine using ``transitleastsquares``.
 
-    Provides the default transit search for SHERLOCK, supporting custom transit templates,
-    limb-darkened models, and GPU-accelerated modes.
+    Provides the default transit search for SHERLOCK, with the limb-darkened ``default``, ``grazing`` and ``box``
+    models of TLS.
     """
     def search(self, sherlock_target, time, lc, star_info: StarInfo, transits_min_count: int,
                run_results, report, cadence, period_grid, detrend_source_period):
@@ -49,8 +50,7 @@ class TlsSearcher(Searcher):
             The best-fit TLS transit result.
         """
         model = tls.transitleastsquares(time, lc)
-        power_args = {"transit_template": sherlock_target.fit_method, "period_min": sherlock_target.period_min,
-                      "period_max": sherlock_target.period_max, "n_transits_min": transits_min_count,
+        power_args = {"transit_template": sherlock_target.fit_method, "n_transits_min": transits_min_count,
                       "T0_fit_margin": sherlock_target.t0_fit_margin, "show_progress_bar": False,
                       "use_threads": sherlock_target.cpu_cores, "oversampling_factor": sherlock_target.oversampling,
                       "duration_grid_step": sherlock_target.duration_grid_step,
@@ -63,20 +63,15 @@ class TlsSearcher(Searcher):
         power_args["M_star"] = star_info.mass
         power_args["M_star_min"] = star_info.mass_min
         power_args["M_star_max"] = star_info.mass_max
-        power_args[
-            'use_gpu'] = sherlock_target.search_engine == 'gpu' or sherlock_target.search_engine == 'gpu_approximate'
-        power_args['gpu_approximate'] = sherlock_target.search_engine == 'gpu_approximate'
-        if sherlock_target.custom_transit_template is not None:
-            power_args["transit_template_generator"] = sherlock_target.custom_transit_template
         results = model.power(**power_args)
-        return self._build_transit_result(power_args, results, time, cadence, run_results, report,
+        return self._build_transit_result(power_args, results, time, lc, cadence, run_results, report,
                                           detrend_source_period)
 
-    def _build_transit_result(self, power_args, results, time, cadence, run_results, report, detrend_source_period):
+    def _build_transit_result(self, power_args, results, time, lc, cadence, run_results, report, detrend_source_period):
         """
-        Converts a ``foldedleastsquares`` results object into SHERLOCK's :class:`TransitResult`. Shared by the CPU and
-        the GPU searches, so both report depths, transit counts and checks with the same definitions.
+        Converts a ``transitleastsquares`` results object into SHERLOCK's :class:`TransitResult`.
         """
+        remeasure_transits(results, time, lc)
         depths = (1 - results.transit_depths) * 1000
         depths_err = results.transit_depths_uncertainties * 1000
         if results.T0 != 0:
@@ -90,13 +85,7 @@ class TlsSearcher(Searcher):
         t0s = np.array(results.transit_times)
         in_transit = tls.transit_mask(time, results.period, results.duration, results.T0)
         transit_count = results.distinct_transit_count
-        # Recalculating duration because of tls issue https://github.com/hippke/tls/issues/83
-        intransit_folded_model = np.where(results['model_folded_model'] < 1.)[0]
-        if len(intransit_folded_model) > 1:
-            duration = results['period'] * (results['model_folded_phase'][intransit_folded_model[-1]]
-                                            - results['model_folded_phase'][intransit_folded_model[0]])
-        else:
-            duration = results['duration']
+        duration = results.duration
         border_score = compute_border_score(time, results, in_transit, cadence)
         harmonic = None
         if run_results is not None:

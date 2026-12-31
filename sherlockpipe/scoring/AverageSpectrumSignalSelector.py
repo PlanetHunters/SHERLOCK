@@ -1,6 +1,6 @@
 import numpy as np
 
-from foldedleastsquares.stats import spectra, period_uncertainty
+from transitleastsquares.stats import spectra, period_uncertainty
 from sherlockpipe.scoring.SignalSelector import SignalSelector
 from sherlockpipe.scoring.helper import harmonic_spectrum
 from sherlockpipe.search.transitresult import TransitResult

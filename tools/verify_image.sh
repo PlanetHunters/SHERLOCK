@@ -20,7 +20,7 @@ print("sherlockpipe", installed)
 pinned = {}
 for requirement in m.requires("sherlockpipe") or []:
     name, _, rest = requirement.partition("==")
-    if rest and name.strip().lower() in ("dearwatson", "alexfitter", "lcbuilder", "exoml", "foldedleastsquares", "tkmatrix"):
+    if rest and name.strip().lower() in ("dearwatson", "alexfitter", "lcbuilder", "exoml", "transitleastsquares", "tkmatrix"):
         pinned[name.strip()] = rest.split(";")[0].strip().strip("\"\x27")
 for name, wanted in sorted(pinned.items()):
     found = m.version(name)

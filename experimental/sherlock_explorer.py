@@ -1,6 +1,6 @@
 import logging
 
-import foldedleastsquares
+import transitleastsquares
 import lightkurve as lk
 import numpy as np
 import pandas as pd

@@ -35,16 +35,15 @@ setuptools.setup(
                         'batman-package', # Single-transit models
                         "celerite==0.4.3", # Allesfitter dependency
                         "corner==2.2.3", # Allesfitter dependency
-                        "dearwatson==2.5.4", # Vetting and the single-transit cards of MORIARTY
-                        "exoml==1.6.4", # MORIARTY (calibrated search_star); the same version that dearwatson pins
+                        "dearwatson==3.0.0", # Vetting and the single-transit cards of MORIARTY
+                        "exoml==1.7.0", # MORIARTY (calibrated search_star); the same version that dearwatson pins
                         "pypdfium2>=4.0", # Target info report: renders the TRICERATOPS field of view PDFs
                         "dynesty==2.1.5", # Allesfitter dependency
                         "emcee==3.1.6", # Allesfitter dependency
                         "mock==4.0.3",
-                        'numba', # ExoMoon analysis and gputls
-                        'numpy', # Core numerics and gputls
+                        'numba', # ExoMoon analysis
+                        'numpy', # Core numerics
                         'pytz', # Observation plan: Not using version because it gets the DB updated with each release
-                        'gputls==2.2.7', # GPU TLS backend; CuPy is CUDA-specific and optional
                         "requests==2.32.3", # OIs management
                         "rebound==4.4.1", # Stability
                         "reproject==0.13.0",
@@ -53,7 +52,7 @@ setuptools.setup(
                         "sklearn==0.0",
                         'statsmodels==0.13.5', # Allesfitter dependency, might conflict with lcbuilder dependency for autocorrelation
                         'timezonefinder==5.2.0', # Observation plan
-                        'tkmatrix==0.19.1', # Injection and recovery; it pins the same ellc, gputls and lcbuilder
+                        'tkmatrix==1.0.0', # Injection and recovery; it pins the same ellc and lcbuilder
                         'tqdm==4.56.0'
     ]
 )

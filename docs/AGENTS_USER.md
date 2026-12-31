@@ -49,14 +49,14 @@ exists; the TRICERATOPS validation is part of `sherlockpipe.vet`. Every command 
    find its TIC on <https://exofop.ipac.caltech.edu/> (for a KOI, its KIC), use `TIC 27989529` as the target and
    take the known planets' period, epoch and duration from the same page to fill `INITIAL_TRANSIT_MASK`.
 
-7. **Do not upgrade packages one by one.** SHERLOCK pins its dependencies in a chain (`foldedleastsquares` →
+7. **Do not upgrade packages one by one.** SHERLOCK pins its dependencies in a chain (`transitleastsquares` →
    `lcbuilder` → `exoml` → `dearwatson` → `sherlockpipe`, and `keras` stays below 3.16 because of `exoml`). A
    `pip install -U lcbuilder` or similar breaks the chain; to update, upgrade `sherlockpipe` itself in a clean
    environment: `python -m pip install -U sherlockpipe`.
 8. **Stop on the Poppler warning.** The vetting prints a warning at its start if `pdfinfo` or `pdftoppm` is missing.
    When you see it, stop, install Poppler and launch the vetting again: carrying on only means the report fails hours
    later. Check with `pdfinfo -v` before any vetting.
-9. **Record the versions.** When you report a result, give `python -m pip show sherlockpipe foldedleastsquares lcbuilder
+9. **Record the versions.** When you report a result, give `python -m pip show sherlockpipe transitleastsquares lcbuilder
    dearwatson exoml` and the properties file used (SHERLOCK saves it in the results directory as `properties.yaml`).
 
 ## Install
@@ -79,10 +79,8 @@ python -m sherlockpipe.update                      # first time only; downloads 
 For a source checkout use `python -m pip install -e .`. On a machine without a display set `MPLBACKEND=Agg`, otherwise
 matplotlib may try to open a window and the run can die with an X server error.
 
-**GPU search (optional).** Needs an NVIDIA GPU with a CUDA 13 driver. Install `cupy-cuda13x==14.1.1`,
-`nvidia-cuda-nvrtc==13.0.88` and `nvidia-cuda-runtime==13.0.96` and set `SEARCH_ENGINE: 'gpu'` and `GPU_DEVICE_ID: 0`
-in your YAML. The default is the CPU search. GPU candidates found with SHERLOCK 1.8.1 or earlier had wrong per-transit depths,
-transit count, odd/even mismatch, depth error and FAP: search them again.
+**GPU (optional).** The search runs on the CPU. Only the Bayesian fit (`sherlockpipe.fit --gpu`) uses an NVIDIA GPU, with CuPy
+installed separately (`cupy-cuda13x==14.1.1`, `nvidia-cuda-nvrtc==13.0.88`, `nvidia-cuda-runtime==13.0.96` for CUDA 13).
 
 ## Your first search
 
@@ -124,7 +122,7 @@ Settings you will want most (defaults in brackets; the full list, with comments,
 | `DETREND_METHOD` [`biweight`], `DETRENDS_NUMBER` [6] | `biweight` or `gp`, and how many window lengths are tried. |
 | `DETREND_L_MIN`, `DETREND_L_MAX` | Window range of the detrending; by default derived from the transit duration. |
 | `BEST_SIGNAL_ALGORITHM` [`quorum`] | How the best signal is chosen among the detrended curves (`basic`, `border-correct`, `quorum`, `basic-snr`, `border-correct-snr`, `quorum-snr`, `average-spectrum`). |
-| `CPU_CORES` [7], `DETREND_CORES` [7] | Parallel processes of the search and of the detrending. With `foldedleastsquares` 1.1.14 or newer (check `pip show foldedleastsquares`) the search scales with `CPU_CORES`; older versions gain little from extra cores. Leave some for the rest of the machine. |
+| `CPU_CORES` [7], `DETREND_CORES` [7] | Threads of the search and parallel processes of the detrending. Leave some for the rest of the machine. |
 | `EXPTIME` [empty: set it], `AUTHOR` [SPOC, TESS-SPOC, Kepler] | Which light curves are downloaded: the cadence in seconds and the pipeline. |
 | `INITIAL_TRANSIT_MASK` | Known transits to mask before searching: a list of `T0`, `P` (days) and `D` (minutes). |
 | `INITIAL_OIS_MASK` [False] | Mask the TOIs and KOIs SHERLOCK already knows. |

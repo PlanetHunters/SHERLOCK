@@ -14,7 +14,6 @@ from sherlockpipe.scoring.SnrBorderCorrectedSignalSelector import SnrBorderCorre
 from sherlockpipe.search.BlsSearcher import BlsSearcher
 from sherlockpipe.search.Searcher import Searcher
 from sherlockpipe.search.TlsSearcher import TlsSearcher
-from sherlockpipe.search.GtlsSearcher import GtlsSearcher
 from sherlockpipe.search_zones.HabitableSearchZone import HabitableSearchZone
 from sherlockpipe.search_zones.OptimisticHabitableSearchZone import OptimisticHabitableSearchZone
 
@@ -30,7 +29,7 @@ class SherlockTarget:
     def __init__(self, object_info,
                  detrend_method='biweight', detrend_l_min=None, detrend_l_max=None, detrends_number=10,
                  detrend_cores=multiprocessing.cpu_count() - 1,
-                 custom_selection_algorithm=None, custom_transit_template=None,
+                 custom_selection_algorithm=None,
                  search_zone=None, custom_search_zone=None,
                  snr_min=5, sde_min=5,
                  min_sectors=0, max_sectors=99999,
@@ -43,8 +42,7 @@ class SherlockTarget:
                  source_properties_file=None,
                  cache_dir=os.path.expanduser('~') + "/",
                  ignore_original=False, pickle_mode='none', use_harmonics_spectra=False,
-                  ois_mask=False, min_transits_count=2, compute_phase_coverage=False, search_engine='cpu',
-                  gpu_device_id=0):
+                  ois_mask=False, min_transits_count=2, compute_phase_coverage=False):
         """
         Configuration container for a single transiting planet search target.
 
@@ -64,8 +62,6 @@ class SherlockTarget:
             Number of CPU cores for detrending.
         custom_selection_algorithm : callable or None
             Custom signal selection algorithm.
-        custom_transit_template : callable or None
-            Custom transit template generator for TLS.
         search_zone : str or None
             Predefined search zone ('hz', 'ohz', or None).
         custom_search_zone : object or None
@@ -99,7 +95,7 @@ class SherlockTarget:
         min_quorum : int
             Minimum votes for quorum-based signal selectors.
         fit_method : str
-            Transit fit method ('tls', 'bls', 'bls-periodogram', 'grazing', 'tailed', etc.).
+            Transit fit method ('tls', 'bls', 'bls-periodogram', 'grazing', etc.).
         oversampling : float
             Oversampling factor for the period grid.
         t0_fit_margin : float
@@ -122,8 +118,6 @@ class SherlockTarget:
             Minimum number of transits required for a valid signal.
         compute_phase_coverage : bool
             If True, compute the phase coverage over the period grid.
-        search_engine : str
-            Search engine backend ('cpu', 'gpu', or 'gpu_approximate').
         """
         self.min_sectors = min_sectors
         self.max_sectors = max_sectors
@@ -145,7 +139,6 @@ class SherlockTarget:
         self.snr_min = snr_min
         self.custom_search_zone = custom_search_zone
         self.search_zone = search_zone
-        self.custom_transit_template = custom_transit_template
         self.custom_selection_algorithm = custom_selection_algorithm
         self.detrend_cores = detrend_cores if detrend_cores <= os.cpu_count() else os.cpu_count()
         self.detrends_number = detrends_number
@@ -179,15 +172,12 @@ class SherlockTarget:
         elif fit_method is not None and fit_method.lower() == 'grazing':
             self.fit_method = "grazing"
         elif fit_method is not None and fit_method.lower() == 'tailed':
-            self.fit_method = "tailed"
+            raise ValueError("FIT_METHOD 'tailed' is no longer available: use 'tls', 'grazing', 'bls' or 'bls-periodogram'")
         elif fit_method is not None and fit_method.lower() == 'bls-periodogram':
             self.fit_method = 'bls-periodogram'
         self.oversampling = oversampling
         if self.oversampling is not None:
             self.oversampling = self.oversampling
-        if custom_transit_template is not None:
-            self.fit_method = "custom"
-            self.user_transit_template = custom_transit_template
         self.object_info = object_info
         self.source_properties_file = source_properties_file
         self.cache_dir = cache_dir
@@ -196,13 +186,7 @@ class SherlockTarget:
         self.ois_mask = ois_mask
         self.min_transits_count = min_transits_count
         self.compute_phase_coverage = compute_phase_coverage
-        if search_engine not in ('cpu', 'gpu', 'gpu_approximate'):
-            raise ValueError("Provided search engine is not allowed: " + str(search_engine))
-        if search_engine == 'gpu_approximate':
-            raise ValueError("gpu_approximate is not supported by GTLS; use SEARCH_ENGINE='gpu'.")
-        self.search_engine = search_engine
-        self.gpu_device_id = gpu_device_id
         self.searchers: Dict[str, Searcher] = {
             'bls-periodogram': BlsSearcher(),
-            'default': GtlsSearcher() if search_engine == 'gpu' else TlsSearcher()
+            'default': TlsSearcher()
         }

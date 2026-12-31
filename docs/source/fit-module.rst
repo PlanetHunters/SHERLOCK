@@ -83,7 +83,7 @@ are missing, the command stops with the reason before it touches the results of 
   on the CPU with one process, so ``--cpus`` has no effect.
 - The model, the priors and the files are the ones of the CPU fit. Each random walk of the sampler takes 32 steps, about
   as many as on the CPU, and 100 with ``--fit_orbit``. The posteriors agree within the noise of the sampling but are not identical.
-- The GPU is the first one CuPy sees: choose another with ``CUDA_VISIBLE_DEVICES``. ``GPU_DEVICE_ID`` is only for the search.
+- The GPU is the first one CuPy sees: choose another with ``CUDA_VISIBLE_DEVICES``.
 - The TTV fit (``sherlockpipe.ttvs``) always runs on the CPU.
 
 Fit report
