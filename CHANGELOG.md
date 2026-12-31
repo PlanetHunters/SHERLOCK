@@ -11,6 +11,10 @@
 - `FIT_METHOD: tailed` and `CUSTOM_TRANSIT_TEMPLATE` stop with an error: TLS has the `default`, `grazing` and `box` models.
   `SherlockTarget` no longer takes `custom_transit_template`, `search_engine` or `gpu_device_id`.
 - TLS does not try periods longer than half of the time span of the light curve.
+- The duration of every TLS signal is now measured on the folded light curve (a trapezoid with free duration, ingress,
+  centre and depth, `search/transit_shape.py`), and the depths, odd/even mismatch, transit count, S/N and in-transit mask
+  follow it. TLS 2 alone gives durations that are too long for grazing transits and on coarse period grids, which dilutes
+  the depth.
 - The exomoon search keeps its own trend, the biweight of `wotan` 1.9 with which it was validated, now written out in
   `exomoon/biweight.py`; `wotan` 2 would differ at the 1e-6 level. Against `wotan` 1.9, 205225 points of 60 synthetic light
   curves differ at most in the last bit.

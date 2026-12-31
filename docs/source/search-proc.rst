@@ -136,6 +136,8 @@ of the kind of transit shape to be searched for into the folded light curve:
 The TLS search is the one of `transitleastsquares <https://github.com/hippke/tls>`_ and runs on the CPU with ``CPU_CORES``
 threads. The models ``tailed`` and the user templates (``CUSTOM_TRANSIT_TEMPLATE``) of earlier versions are no longer available,
 and ``SEARCH_ENGINE`` is ignored with a warning. TLS does not try periods longer than half of the time span of the light curve.
+SHERLOCK measures the duration of each signal again on the folded light curve, fitting a trapezoid, and computes the depths, the
+odd/even mismatch, the transit count, the S/N and the in-transit points with it. The model line of the plots is the one of TLS.
 
 The injected *Selection Algorithms* is the selection of the user of the way to decide which signal is the best one for each run
 (``BEST_SIGNAL_ALGORITHM``). The default is ``quorum``:

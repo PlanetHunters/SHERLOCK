@@ -78,6 +78,7 @@ sherlockpipe/
 │   ├── sherlock_target.py   # SherlockTarget configuration DTO
 │   ├── Searcher.py          # ABC for search algorithms
 │   ├── TlsSearcher.py       # TLS via transitleastsquares
+│   ├── transit_shape.py     # Duration measured on the folded curve; depths, S/N and in-transit points follow it
 │   ├── BlsSearcher.py       # BLS search
 │   ├── transitresult.py     # Transit search result container
 │   └── run.py               # Orchestrates search from YAML
