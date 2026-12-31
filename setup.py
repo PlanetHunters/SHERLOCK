@@ -35,8 +35,8 @@ setuptools.setup(
                         'batman-package', # Single-transit models
                         "celerite==0.4.3", # Allesfitter dependency
                         "corner==2.2.3", # Allesfitter dependency
-                        "dearwatson==3.0.0", # Vetting and the single-transit cards of MORIARTY
-                        "exoml==1.7.0", # MORIARTY (calibrated search_star); the same version that dearwatson pins
+                        "dearwatson==3.0.1", # Vetting and the single-transit cards of MORIARTY
+                        "exoml==1.7.1", # MORIARTY (calibrated search_star); the same version that dearwatson pins
                         "pypdfium2>=4.0", # Target info report: renders the TRICERATOPS field of view PDFs
                         "dynesty==2.1.5", # Allesfitter dependency
                         "emcee==3.1.6", # Allesfitter dependency
