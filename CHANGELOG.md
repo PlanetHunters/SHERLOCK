@@ -22,6 +22,8 @@
 ### Fixed
 
 - Process pools no longer hang after parallel `numba` code: the `workqueue` threading layer is selected.
+- The workers of a pool run the `numba` kernels (`wotan`, TLS) with one thread: each of them used every core of the
+  machine, whatever `CPU_CORES` said.
 
 ### Added
 
