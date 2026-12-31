@@ -193,15 +193,19 @@ class TestsSherlock(unittest.TestCase):
     @pytest.mark.network
     @pytest.mark.slow
     def test_run_with_autodetrend(self):
+        """AU Mic rotates in 4.86 days with an amplitude of several per cent."""
         run_dir = None
         try:
-            Sherlock([SherlockTarget(MissionObjectInfo([5], "TIC 259377017",
-                                                       cadence=[1800], author=[lcbuilder.constants.TESS_SPOC_AUTHOR],
+            Sherlock([SherlockTarget(MissionObjectInfo([1], "TIC 441420236",
+                                                       cadence=[120], author=[lcbuilder.constants.SPOC_AUTHOR],
                                                        auto_detrend_enabled=True),
                                      detrends_number=1, max_runs=1, oversampling=0.05)], True).run()
-            run_dir = "TIC259377017_[5]_explore"
+            run_dir = "TIC441420236_[1]_explore"
             self.assertTrue(os.path.exists(run_dir))
-            self.assertTrue(os.path.exists(run_dir + '/Phase_detrend_period_TIC259377017_[5]_8.50_days.png'))
+            plots = [name for name in os.listdir(run_dir) if name.startswith("Phase_detrend_period_")]
+            self.assertEqual(1, len(plots), plots)
+            period = float(plots[0].split("_")[-2])
+            self.assertAlmostEqual(4.86, period, delta=0.15)
         finally:
             self.__clean(run_dir)
 

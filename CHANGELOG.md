@@ -6,6 +6,8 @@
 
 - `lcbuilder` 1.0.1: `INITIAL_OIS_MASK` no longer erases the flux errors, and `AUTO_DETREND_ENABLED` only finds a
   periodicity when the amplitude of the peak is above 800 ppm and it is significant.
+- The test of the automatic detrend uses a star that varies (AU Mic). It expected a periodicity of 8.50 days in TOI-270,
+  whose peak of 83 ppm the earlier `lcbuilder` reported by mistake.
 - `tkmatrix` 1.0.2, `exoml` 1.7.1 and `dearwatson` 3.0.1, which require the same `lcbuilder`.
 
 ### Changed
