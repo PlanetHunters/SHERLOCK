@@ -52,3 +52,13 @@ def test_every_pool_of_the_package_has_the_initializer():
                 if not any(keyword.arg == "initializer" for keyword in node.keywords):
                     missing.append(f"{path.relative_to(root)}:{node.lineno}")
     assert not missing, f"Pool without an initializer: {missing}"
+
+
+def _numba_threads(_):
+    import numba
+    return numba.get_num_threads()
+
+
+def test_the_workers_run_the_numba_kernels_with_one_thread():
+    with multiprocessing.get_context("fork").Pool(2, initializer=one_blas_thread_per_worker) as pool:
+        assert set(pool.map(_numba_threads, range(4))) == {1}

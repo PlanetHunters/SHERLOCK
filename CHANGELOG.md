@@ -22,6 +22,8 @@
 ### Fixed
 
 - Process pools no longer hang after parallel `numba` code: the `workqueue` threading layer is selected.
+- The workers of a pool run the `numba` kernels (`wotan`, TLS) with one thread: each of them used every core of the
+  machine, whatever `CPU_CORES` said.
 
 ### Added
 
@@ -41,6 +43,16 @@
 
 ### Fixed
 
+- `BEST_SIGNAL_ALGORITHM: 'quorum-snr'` multiplied `border_score` by `zero_epsilon` (`1e-6`) instead of adding it, scaling every SNR down by `1e-6` so searches always stopped after run 1.
+- `TlsSearcher` divided `depth_err` by all predicted epochs across the time baseline (including epochs inside multi-year gaps with `NaN` depth), underestimating `depth_err` by 15–20x on separated TESS sectors. It now divides by the number of transits with data.
+- `MIN_TRANSITS_COUNT` had no effect because `Sherlock.__run_object` passed `1` hard-coded to `LcbuilderHelper.calculate_period_grid` and TLS ignores `n_transits_min` when a `period_grid` is supplied. It now passes `min_transits_count`.
+- Known-OI matching (`Sherlock.__find_matching_oi`) folded `abs(epoch - oi_epoch) % P` to `[0, P)` instead of `[-P/2, P/2]` (missing half of all matching TOIs/KOIs when the detected epoch fell slightly before the catalogue epoch) and only read `Epoch (BJD)`, missing CTOIs whose epoch is in `Transit Epoch (BJD)`.
+- K2 OI loading (`OisManager.update_epic_csvs`) misspelled `epic_hostname` as `epic_hosname` (leaving `Object Id` missing for every K2 target) and multiplied `pl_trandep` (in percent) by `1e6` instead of `1e4` (100x too large in ppm).
+- `TlsSearcher` crashed with `IndexError`/`TypeError` when TLS returned a no-transit-fit result (scalar `NaN` in `model_folded_model` and `transit_depths`), and `AverageSpectrumSignalSelector` re-searched a two-element period grid `[period, period + 1e-6]` without updating `result.fap` or `result.per_err` from the averaged spectrum.
+- Bayesian fit prior on $\cos i$ (`Fitter.fill_candidate_params`) was hard-coded to `uniform 0.0 0.06`, excluding grazing and high-impact-parameter orbits for short-period planets ($P \lesssim 6\ \mathrm{d}$ around a Sun-like star). The upper bound now scales with `(R_* + R_p) / a` (doubled when fitting eccentricity, capped at `1.0`).
+- `--properties` YAML loading in `sherlockpipe.vet`, `sherlockpipe.fit`, and `sherlockpipe.tidal` called `DataFrame.append` (removed in pandas 2), and `sherlockpipe.fit` also looked up `user_properties["planet"]` (instead of `"planets"`) and passed 2 arguments to 6-argument `HabitabilityCalculator.calculate_semi_major_axis`.
+- `BlsSearcher` included masked `NaN` points in `it_flux`/`oot_flux` (yielding `NaN` SNR on runs after a masked transit) and computed `rp_rs` as `(depth * R_star**2)**2` instead of `sqrt(depth / 1000)`.
+- `Sherlock.__detrend` built the detrending window grid with `np.arange(wl_min, wl_max, (wl_max - wl_min) / detrends_number)`, which could produce `detrends_number + 1` windows due to floating-point rounding. It now uses `np.linspace(..., endpoint=False)`.
 - The catalogs of objects of interest (TOIs, CTOIs, KOIs, K2) were overwritten before the answer of the service was checked, so an
   error page replaced the good copy in `.sherlockpipe/` and the next search that used it failed. Now the answer must be the expected
   table; otherwise the previous copy is kept, and without one the other catalogs are loaded.

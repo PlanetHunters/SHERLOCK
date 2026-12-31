@@ -442,7 +442,7 @@ verify the tag and PyPI). What matters here:
   as the free memory holds, ~2 GB each): 273 s -> 191 s with the 5 scenarios of the default.
 - **What kinds of problem were found, so that the next one is looked for by kind.** (1) Threads that wait for one another:
   BLAS, numba and OpenMP threads times the processes of a pool; every `Pool` starts its workers with
-  `sherlockpipe.threads.one_blas_thread_per_worker` and `test_threads.py` fails for one that does not. (2) Work that grows with
+  `sherlockpipe.threads.one_blas_thread_per_worker` (one BLAS and one numba thread) and `test_threads.py` fails for one that does not. (2) Work that grows with
   the data when it should not: drawing every point of 169 pixels, pickling 1 MB per period. (3) Serial waits for a network
   service. (4) The same work done twice: six identical PNGs, TRILEGAL once per scenario. (5) Something computed only to be
   logged. Measure the kind first: the CPU time of a run against its wall time separates waiting from computing, and the slope

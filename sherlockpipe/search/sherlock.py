@@ -325,7 +325,7 @@ class Sherlock:
                                                                 sherlock_target.period_max,
                                                                 sherlock_target.oversampling,
                                                                 lc_build.star_info,
-                                                                1)
+                                                                min_transits_count)
             id_run = 1
             best_signal_score = 1
             self.report[sherlock_id] = []
@@ -792,8 +792,8 @@ class Sherlock:
                      "RMS_10min (ppm)")
         logging.info("%-25s%-17s%-15s%-11.2f%-15.2f", "PDCSAP_FLUX", "---", "---", np.std(lc) * 1e6,
                      np.std(bin_means[~np.isnan(bin_means)]) * 1e6)
-        wl_step = (wl_max - wl_min) / sherlock_target.detrends_number
-        wl = np.arange(wl_min, wl_max, wl_step)  # we define all the posibles window_length that we apply
+        # all the window lengths that we apply (np.arange could return one more because of the rounding)
+        wl = np.linspace(wl_min, wl_max, sherlock_target.detrends_number, endpoint=False)
         final_lcs = np.zeros((len(wl), len(lc)))
         flatten_inputs = []
         flattener = Flattener()
@@ -966,9 +966,13 @@ class Sherlock:
             mission, mission_id, target_id = LcBuilder().parse_object_info(object_info.mission_id())
             corrected_epoch = LcbuilderHelper.normalize_mission_epoch(mission, epoch)
             existing_period_in_object = self.ois[(self.ois["Object Id"] == object_info.mission_id())]
-            exists_oi = False
             for index, row in existing_period_in_object.iterrows():
-                if HarmonicSelector.is_harmonic(0, (np.abs(corrected_epoch - row['Epoch (BJD)']) % row["Period (days)"]), period, row["Period (days)"]):
+                oi_period = row["Period (days)"]
+                # CTOIs have their epoch in its own column
+                oi_epoch = row['Epoch (BJD)'] if pandas.notna(row['Epoch (BJD)']) else row.get('Transit Epoch (BJD)', np.nan)
+                # signed distance to the closest transit of the OI, between -P/2 and P/2
+                phase = (corrected_epoch - oi_epoch + oi_period / 2) % oi_period - oi_period / 2
+                if HarmonicSelector.is_harmonic(0, phase, period, oi_period):
                     oi = row["OI"]
                     break
         return oi

@@ -65,12 +65,13 @@ class BlsSearcher(Searcher):
         transit_count = sum(
             [value != in_transit[index + 1] if index < len(in_transit) - 1 else False for index, value in
              enumerate(in_transit)]) // 2
-        oot_flux = lc[~in_transit]
-        it_flux = lc[in_transit]
+        # the transits masked in the previous runs are NaN
+        oot_flux = lc[~in_transit & np.isfinite(lc)]
+        it_flux = lc[in_transit & np.isfinite(lc)]
         results.snr = np.abs(np.mean(1 - it_flux)) / np.nanstd(oot_flux) * (len(it_flux) ** 0.5)
         depth = bls_results.depth[max_power_index].value * 1000
         depth_err = depth / results.snr
-        results.rp_rs = (depth * (star_info.radius ** 2)) ** 2
+        results.rp_rs = np.sqrt(depth / 1000)
         results.odd_even_mismatch = 0
         results.periods = bls_results.period.value
         results.period_uncertainty = np.abs(results.period - bls_results.period[max_power_index - 1].value) \

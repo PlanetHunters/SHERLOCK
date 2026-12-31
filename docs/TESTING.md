@@ -90,7 +90,7 @@ stored results of a target) instead of a download: then they leave `network` and
 - Never assert a number of seconds: it is a statement about the machine that runs the test. Compare with the alternative measured in
   the same process at the same moment (a ratio), or check a property that does not depend on the clock: the number of BLAS threads of
   a worker, the number of axes of a figure. `test_threads.py` walks the code and fails for a `Pool` without
-  `one_blas_thread_per_worker`, which is the kind of rule that a test can keep when a review would forget it.
+  `one_blas_thread_per_worker` (BLAS and numba threads), which is the kind of rule that a test can keep when a review would forget it.
 
 ## Where things live
 

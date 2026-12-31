@@ -77,10 +77,11 @@ class TlsSearcher(Searcher):
         if results.T0 != 0:
             depths_calc = results.transit_depths[~np.isnan(results.transit_depths)]
             depth = (1. - np.mean(depths_calc)) * 1000
-            depth_err = np.sqrt(np.nansum([depth_err ** 2 for depth_err in depths_err])) / len(depths_err)
+            # only the transits with data count: the epochs in the gaps of the light curve have no depth
+            depth_err = np.sqrt(np.nansum(depths_err ** 2)) / len(depths_calc)
         else:
             t0s = results.transit_times
-            depth = results.transit_depths
+            depth = np.nan if np.ndim(results.transit_depths) == 0 else (1. - np.nanmean(results.transit_depths)) * 1000
             depth_err = np.nan
         t0s = np.array(results.transit_times)
         in_transit = tls.transit_mask(time, results.period, results.duration, results.T0)
