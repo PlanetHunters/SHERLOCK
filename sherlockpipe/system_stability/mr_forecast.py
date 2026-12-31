@@ -1,16 +1,20 @@
 import logging
-from os import path
-from pathlib import Path
 
 import numpy as np
 from lcbuilder.helper import LcbuilderHelper
 from scipy.stats import truncnorm, norm
-import h5py
 from astropy import units as u
 
 
-resources_dir = path.join(path.dirname(__file__))
-resources_dir = str(Path(resources_dir).parent.absolute())
+# Median of each hyperparameter of the posterior of Chen & Kipping (2017), 1020431 samples in the fitting_parameters.h5 of
+# their forecaster: c, the slopes of the 4 populations, their intrinsic scatters and the 3 transition masses, in the order of
+# MrForecast._split_hyper_linear. The intrinsic scatter, which the forecast keeps, dominates the spread of a prediction; the
+# uncertainty of the hyperparameters changes it by a few per cent, and the whole posterior made the package 89 MB larger.
+HYPER_PARAMETERS = np.array([
+    0.0034788740918190175, 0.27895675752174043, 0.5862620475855488, -0.04341955869907067,
+    0.8802495162321282, 0.0395285152162671, 0.14571369533789483, 0.07367806368988417,
+    0.043869423680637044, 0.31402753182481735, 2.1230391390807473, 4.425742643575033,
+])
 
 class MrForecast:
     """
@@ -29,19 +33,14 @@ class MrForecast:
     @staticmethod
     def read_parameters():
         """
-        Read the M-R forecaster hyperparameter file.
+        The hyperparameters of the mass-radius relation.
 
         Returns
         -------
         ndarray
-            Array of hyperparameters from the fitted posterior distribution.
+            One row with the 12 hyperparameters (see ``HYPER_PARAMETERS``).
         """
-        ## read parameter file
-        hyper_file = resources_dir + '/resources/mr_forecaster/fitting_parameters.h5'
-        h5 = h5py.File(hyper_file, 'r')
-        all_hyper = h5['hyper_posterior'][:]
-        h5.close()
-        return all_hyper
+        return HYPER_PARAMETERS[None, :]
 
     ##############################################
 

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- The mass-radius forecast (`system_stability/mr_forecast.py`, used by the stability analysis and the exomoon search) takes
+  the median of each of the 12 hyperparameters of Chen & Kipping (2017) instead of sampling their posterior. Masses differ
+  by a few per cent, within their uncertainties of 50 % or more. The 89 MB `fitting_parameters.h5` is gone: the package
+  weighed 93 MB and did not fit in the quota of PyPI.
+- `tkmatrix` 1.0.1.
+
+
 ### Breaking
 
 - The transit search is upstream `transitleastsquares` 2.5.2 instead of the `foldedleastsquares` fork, and `wotan` is 2.1.6.
