@@ -82,7 +82,7 @@ keras-hub==0.21.1
 keras-nlp==0.21.1
 keyring==25.7.0
 kiwisolver==1.5.0
-lcbuilder==1.0.0
+lcbuilder==1.0.1
 libclang==18.1.1
 lightkurve==2.5.0
 llvmlite==0.44.0
@@ -194,7 +194,7 @@ termcolor==3.3.0
 tess-point==0.9.2
 threadpoolctl==3.6.0
 timezonefinder==5.2.0
-tkmatrix==1.0.1
+tkmatrix==1.0.2
 toolz==1.1.0
 torch==2.7.0
 tornado==6.5.6
