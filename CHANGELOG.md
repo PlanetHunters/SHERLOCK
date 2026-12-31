@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- `lcbuilder` 1.0.1: `INITIAL_OIS_MASK` no longer erases the flux errors, and `AUTO_DETREND_ENABLED` only finds a
+  periodicity when the amplitude of the peak is above 800 ppm and it is significant.
+- `tkmatrix` 1.0.2, `exoml` 1.7.1 and `dearwatson` 3.0.1, which require the same `lcbuilder`.
+
 ### Changed
 
 - The mass-radius forecast (`system_stability/mr_forecast.py`, used by the stability analysis and the exomoon search) takes
